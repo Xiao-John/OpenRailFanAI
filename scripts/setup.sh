@@ -157,20 +157,40 @@ fi
 # 额外：bash scripts/setup.sh --check-key   # 只检查是否已配置，不启动服务
 # ---------------------------------------------------------------------------
 _write_env_key() {
-  # $1 = key。用「先删后写」保证幂等，不产生重复行；.env 权限收紧到 600。
-  local key="$1" tmp
+  # $1 = key。拒绝会改变 dotenv 结构/语义的字符，再用「先删后写」保证幂等。
+  local key="$1" tmp forbidden
+  for forbidden in $'\n' $'\r' "'" '"' '$' '`' "\\"; do
+    if [[ "$key" == *"$forbidden"* ]]; then
+      echo "    [错误] LLM_API_KEY 含不支持的换行、引号或 shell 元字符，未写入 .env" >&2
+      return 1
+    fi
+  done
   tmp="$(mktemp)"
   grep -v -E '^[[:space:]]*LLM_API_KEY=' "$ENV_FILE" >"$tmp" || true
   printf 'LLM_API_KEY=%s\n' "$key" >>"$tmp"
   mv "$tmp" "$ENV_FILE"
   chmod 600 "$ENV_FILE" 2>/dev/null || true
+  export LLM_API_KEY="$key"
 }
 
 _key_status() {
-  # 输出 "ok" / "missing"；占位符视为未配置
+  # 输出 "ok" / "missing"；系统环境优先于 .env，占位符视为未配置。
   local k
-  k="$(grep -E '^[[:space:]]*LLM_API_KEY=' "$ENV_FILE" 2>/dev/null | tail -1 | cut -d= -f2- | tr -d '[:space:]' || true)"
-  if [ -z "$k" ] || [ "$k" = "your-api-key-here" ]; then echo "missing"; else echo "ok"; fi
+  if [ "${LLM_API_KEY+x}" = "x" ]; then
+    k="$LLM_API_KEY"
+  else
+    k="$(grep -E '^[[:space:]]*LLM_API_KEY=' "$ENV_FILE" 2>/dev/null | tail -1 | cut -d= -f2- || true)"
+    k="${k#"${k%%[![:space:]]*}"}"
+    k="${k%"${k##*[![:space:]]}"}"
+    case "$k" in
+      \'*\'|\"*\") k="${k:1:${#k}-2}" ;;
+    esac
+  fi
+  if [[ -z "$k" || "$k" =~ ^[[:space:]]*$ ]] || [ "$k" = "your-api-key-here" ]; then
+    echo "missing"
+  else
+    echo "ok"
+  fi
 }
 
 _scan_stray_keys() {
@@ -268,17 +288,12 @@ else
   echo "    （未找到 lsof，跳过端口占用检查）"
 fi
 
-# 无 Key -> 自动走 Mock（保证能整链演示）
-# 记录命令行/环境传入的端口（.env 里可能也有 PORT，稍后会覆盖它）
-_REQUESTED_PORT="$PORT"
-
-set -a; source "$ENV_FILE" 2>/dev/null; set +a
-# .env 通常含 PORT=8000，会覆盖外部传入值 —— 若调用方显式指定了 PORT，以调用方为准
-PORT="$_REQUESTED_PORT"
+# 后端 Settings 使用 python-dotenv 把根目录 .env 当数据读取；绝不交给 Bash 解释执行。
+# PORT 仍以命令行/系统环境为准，其余应用配置由后端从同一 .env 加载。
 export PORT
 
-# 同时检查系统环境变量（优先级高于 .env）
-if [ -n "${LLM_API_KEY:-}" ] && [ "$LLM_API_KEY" != "your-api-key-here" ]; then
+# 无 Key -> 自动走 Mock（保证能整链演示）；系统环境变量优先于 .env。
+if [ "$(_key_status)" = "ok" ]; then
   export LLM_MOCK="false"
 else
   export LLM_MOCK="true"
