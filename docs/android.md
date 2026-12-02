@@ -335,7 +335,7 @@ bash scripts/android/setup-emulator.sh --avd     # 装 emulator + 系统镜像�
 bash scripts/android/run-emulator.sh start      # headless 启动（约 6s 就绪）
 bash scripts/android/run-emulator.sh install    # 装 APK 并前台抓 logcat
 bash scripts/android/run-emulator.sh ui         # dump 界面文本
-bash scripts/android/run-emulator.sh screenshot /tmp/shot.png
+bash scripts/android/run-emulator.sh screenshot  # 保存到私有临时目录；也可显式传输出路径
 ```
 
 再配合 CDP 在设备上执行任意 JS（debug 构建自动开启 WebView 远程调试）：
