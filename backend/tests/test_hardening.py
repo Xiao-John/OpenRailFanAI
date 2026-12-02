@@ -312,6 +312,40 @@ def test_placeholder_api_key_is_not_ready():
     print(f"[PASS] 占位 Key 不算已配置（.env.example 值={m.group(1)!r} -> llm_ready=False）")
 
 
+def test_setup_treats_dotenv_as_data():
+    """setup.sh 不得把 API Key 或 dotenv 内容交给 Bash 再解释。"""
+    script = (REPO_ROOT / "scripts/setup.sh").read_text(encoding="utf-8")
+    active_script = "\n".join(
+        line for line in script.splitlines() if not line.lstrip().startswith("#")
+    )
+    assert not re.search(r"\bsource\s+[\"']?\$ENV_FILE", active_script), (
+        "setup.sh 仍会 source .env，dotenv 中的命令替换可被 Bash 执行"
+    )
+    assert not re.search(
+        r"(?:^|[;&]\s*)\.\s+[\"']?\$ENV_FILE", active_script, re.M
+    ), "setup.sh 仍会用点命令执行 .env"
+
+    writer = script[script.index("_write_env_key()") : script.index("_key_status()")]
+    for forbidden in ("$'\\n'", "$'\\r'", "\"'\"", "'\"'", "'$'", "'`'", '"\\\\"'):
+        assert forbidden in writer, f"LLM_API_KEY 写入校验缺少危险字符：{forbidden}"
+    assert writer.index("for forbidden") < writer.index("printf 'LLM_API_KEY=%s"), (
+        "LLM_API_KEY 在危险字符校验前已写入"
+    )
+    assert 'export LLM_API_KEY="$key"' in writer, (
+        "新导入的 Key 未覆盖当前进程继承的旧值"
+    )
+    assert 'if [ "$(_key_status)" = "ok" ]; then' in script, (
+        "Mock 判定未复用只读 Key 状态检查"
+    )
+
+    config = (REPO_ROOT / "backend/app/config.py").read_text(encoding="utf-8")
+    assert 'env_file = (".env", ".env.local", "../.env")' in config, (
+        "移除 shell source 后，后端不再加载根目录 .env"
+    )
+    assert "export PORT" in script, "命令行 PORT 未继续传给后端"
+    print("[PASS] setup.sh：dotenv 仅作数据解析，危险 Key 在写入前拒绝")
+
+
 def test_run_all_runs_all_suites_and_summarizes():
     """run_all.sh 必须跑完全部套件并汇总（不再首个失败即中断）。"""
     script = (REPO_ROOT / "backend/tests/run_all.sh").read_text(encoding="utf-8")
@@ -346,6 +380,7 @@ def main():
     test_no_cache_download_in_request_path()
     test_cache_ttl_and_corrupt_cache()
     test_placeholder_api_key_is_not_ready()
+    test_setup_treats_dotenv_as_data()
     test_run_all_runs_all_suites_and_summarizes()
     test_upgrade_python_has_rollback_trap()
     print("\nP2 加固回归测试全部通过 ✔")
