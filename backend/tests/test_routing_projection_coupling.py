@@ -1,4 +1,9 @@
-from app.display_result import _routing, _project_routing_records
+from app.display_result import (
+    _MAX_ROUTING_FIELD_CHARS,
+    _MAX_ROUTING_RECORDS,
+    _project_routing_records,
+    _routing,
+)
 
 def run():
     a = dict(train_code='G1', date='2026-10-04', time='06:30', emu_no='CR400BF5033', emu_no_display='CR400BF-5033')
@@ -17,6 +22,10 @@ def run():
     recent = _routing(dict(kind='emu', query='CR400BF5033', focus_date=None, query_mode='recent', records=[a, dict(a, date='2026-10-03')]))
     assert recent['kind'] == 'emu_routing' and len(recent['records']) == 2
     assert recent['records'][1]['date'] == '2026-10-03'
+    oversized = _routing(dict(kind='train', query='G1', focus_date='2026-10-04', records=[a] * (_MAX_ROUTING_RECORDS + 1)))
+    assert oversized['kind'] == 'error' and oversized['status'] == 'failed'
+    overlong = _routing(dict(kind='train', query='G1', focus_date='2026-10-04', records=[dict(a, emu_no='X' * (_MAX_ROUTING_FIELD_CHARS + 1))]))
+    assert overlong['kind'] == 'error' and overlong['status'] == 'failed'
     print('routing projection/coupling tests passed')
 
 if __name__ == '__main__': run()

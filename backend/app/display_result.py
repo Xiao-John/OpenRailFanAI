@@ -7,6 +7,34 @@ from app.dates import normalize_date
 from app.fare_result import project_fares
 
 DISPLAY_SCHEMA_VERSION = 1
+_MAX_ROUTING_RECORDS = 500
+_MAX_ROUTING_FIELD_CHARS = 128
+_ROUTING_RECORD_FIELDS = ("train_code", "date", "time", "emu_no", "emu_no_display")
+
+
+def _bounded_routing_records(value: object) -> list[dict[str, Any]]:
+    """Validate the complete routing collection before creating a persistent UI projection."""
+    if not isinstance(value, list) or len(value) > _MAX_ROUTING_RECORDS:
+        raise ValueError("routing record count exceeds display contract")
+    records: list[dict[str, Any]] = []
+    for item in value:
+        if not isinstance(item, dict):
+            continue
+        for field in _ROUTING_RECORD_FIELDS:
+            raw = item.get(field)
+            if isinstance(raw, (dict, list)) or (
+                raw is not None and len(str(raw)) > _MAX_ROUTING_FIELD_CHARS
+            ):
+                raise ValueError(f"routing field {field} exceeds display contract")
+        records.append(item)
+    return records
+
+
+def _bounded_routing_scalar(value: object) -> None:
+    if isinstance(value, (dict, list)) or (
+        value is not None and len(str(value)) > _MAX_ROUTING_FIELD_CHARS
+    ):
+        raise ValueError("routing metadata exceeds display contract")
 
 
 def _project_stop(item: dict[str, Any]) -> dict[str, Any]:
@@ -20,6 +48,7 @@ def _project_stop(item: dict[str, Any]) -> dict[str, Any]:
 
 
 def _project_routing_records(records: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    records = _bounded_routing_records(records)
     grouped: dict[tuple[Any, Any, Any], dict[str, Any]] = {}
     for index, item in enumerate(records):
         train, day, time = item.get("train_code"), item.get("date"), item.get("time")
@@ -97,7 +126,18 @@ def _schedule(data: dict[str, Any]) -> dict[str, Any]:
 
 
 def _routing(data: dict[str, Any]) -> dict[str, Any]:
-    records = data.get("records") or []
+    try:
+        records = _bounded_routing_records(data.get("records") or [])
+        for field in ("query", "kind", "focus_date", "query_mode"):
+            _bounded_routing_scalar(data.get(field))
+    except ValueError:
+        return {
+            "kind": "error",
+            "status": "failed",
+            "tool": "emu.routing",
+            "message": "交路结构化结果超过安全上限，已拒绝展示",
+            "sources": [],
+        }
     focus_date = data.get("focus_date")
     focus_records = [item for item in records if isinstance(item, dict) and (data.get("query_mode") == "recent" or item.get("date") == focus_date)]
     if focus_date and not focus_records:

@@ -21,8 +21,8 @@ from __future__ import annotations
 
 import json
 import re
-from urllib.parse import quote
 from datetime import date, datetime
+from urllib.parse import quote
 
 import httpx
 
@@ -41,8 +41,59 @@ from app.tools._rt12306 import (  # noqa: E402
 # 车组号（紧凑形态）：CR400BFA5054 / CR400AF0207 / CRH2A2034 等
 _EMU_NO_RE = re.compile(r"^(CR|CRH)[0-9A-Za-z]+$", re.I)
 
+_MAX_RESPONSE_BYTES = 1024 * 1024
+_MAX_UPSTREAM_RECORDS = 500
+_MAX_SHOWN_RECORDS = _MAX_UPSTREAM_RECORDS
+_MAX_DATE_CHARS = 32
+_MAX_CODE_CHARS = 64
+_MAX_OPERATOR_CHARS = 128
+_STREAM_CHUNK_BYTES = 64 * 1024
+
 
 _FOCUS_UNITS: dict[str, list[str]] = {}
+
+
+class _RailReResponseTooLarge(ValueError):
+    """rail.re response exceeded the fixed body ceiling."""
+
+
+class _RailRePayloadInvalid(ValueError):
+    """rail.re returned data outside the bounded routing contract."""
+
+
+async def _read_bounded_json(client: httpx.AsyncClient, url: str, timeout: float) -> object:
+    """Stream and decode one rail.re response without ever buffering an unbounded body."""
+    headers = dict(BROWSER_HEADERS)
+    headers.update({"Accept": "application/json", "Accept-Encoding": "identity"})
+    async with client.stream("GET", url, headers=headers, timeout=timeout) as resp:
+        resp.raise_for_status()
+        declared = resp.headers.get("content-length")
+        if declared:
+            try:
+                declared_size = int(declared)
+            except (TypeError, ValueError):
+                declared_size = None
+            if declared_size is not None and declared_size > _MAX_RESPONSE_BYTES:
+                raise _RailReResponseTooLarge
+
+        body = bytearray()
+        async for chunk in resp.aiter_bytes(chunk_size=_STREAM_CHUNK_BYTES):
+            if len(body) + len(chunk) > _MAX_RESPONSE_BYTES:
+                raise _RailReResponseTooLarge
+            body.extend(chunk)
+    return json.loads(body)
+
+
+def _bounded_field(value: object, field: str, max_chars: int, *, strip: bool = True) -> str:
+    """Convert an expected scalar field while rejecting oversized or nested values."""
+    if value is None:
+        return ""
+    if isinstance(value, (dict, list)):
+        raise _RailRePayloadInvalid(f"{field} must be scalar")
+    text = str(value)
+    if len(text) > max_chars:
+        raise _RailRePayloadInvalid(f"{field} exceeds {max_chars} characters")
+    return text.strip() if strip else text
 
 
 def _fmt_emu_no(raw: str) -> str:
@@ -80,7 +131,7 @@ class EmuRoutingTool(Tool):
         emu_raw = (
             params.get("emu_no") or params.get("unit") or params.get("car_code") or ""
         ).strip().upper()
-        limit = int(params.get("limit") or 20)
+        limit = max(1, min(int(params.get("limit") or 20), _MAX_SHOWN_RECORDS))
         recent = params.get("recent") is True
         # 目标日期（可选）：支持"今天/明天/2026-09-14"等表述；
         # 未指定时默认聚焦今天（见下方 focus_date 逻辑）
@@ -138,11 +189,13 @@ class EmuRoutingTool(Tool):
 
         try:
             client = await get_client()
-            resp = await client.get(
-                url, headers=BROWSER_HEADERS, timeout=settings.http_timeout
+            payload = await _read_bounded_json(client, url, settings.http_timeout)
+        except _RailReResponseTooLarge:
+            return ToolResult(
+                ok=False,
+                error=f"rail.re 返回数据超过 {_MAX_RESPONSE_BYTES // 1024} KiB 安全上限，已拒绝处理",
+                note="请缩小查询范围后重试；超限响应不会进入解析、展示或会话记录",
             )
-            resp.raise_for_status()
-            payload = resp.json()
         except httpx.HTTPStatusError as e:
             status = getattr(getattr(e, "response", None), "status_code", None)
             if status == 404:
@@ -179,29 +232,53 @@ class EmuRoutingTool(Tool):
                 error=f"rail.re 未返回 {train or emu_key} 的交路记录",
                 note="该车次/车组可能暂无收录记录",
             )
+        if len(payload) > _MAX_UPSTREAM_RECORDS:
+            return ToolResult(
+                ok=False,
+                error=f"rail.re 返回超过 {_MAX_UPSTREAM_RECORDS} 条交路记录的安全上限，已拒绝处理",
+                note="请使用更精确的车次或车组号查询；超限记录不会进入展示或会话记录",
+            )
+
+        # 归一化为统一记录结构
+        records: list[dict] = []
+        try:
+            for item in payload:
+                if not isinstance(item, dict):
+                    continue
+                raw_dt = _bounded_field(item.get("date"), "date", _MAX_DATE_CHARS)
+                d, t = _split_date_time(raw_dt)
+                emu_item = _bounded_field(
+                    item.get("emu_no"), "emu_no", _MAX_CODE_CHARS
+                ).upper()
+                train_item = _bounded_field(
+                    item.get("train_no"), "train_no", _MAX_CODE_CHARS
+                ).upper()
+                operator_item = _bounded_field(
+                    item.get("bureau") or item.get("operator"),
+                    "operator",
+                    _MAX_OPERATOR_CHARS,
+                    strip=False,
+                )
+                records.append({
+                    "date": d,
+                    "time": t,
+                    "emu_no": emu_item,
+                    "emu_no_display": _fmt_emu_no(emu_item),
+                    "train_code": train_item,
+                    "operator": operator_item,
+                })
+        except _RailRePayloadInvalid:
+            return ToolResult(
+                ok=False,
+                error="rail.re 返回的交路记录字段不符合安全大小或类型限制，已拒绝处理",
+                note="异常字段不会进入摘要、结构化展示或会话记录",
+            )
 
         # ---- 12306 官方车组号（第二来源）：与 rail.re 并行取，互不阻塞 ----
         # 目的：① 让"哪一组车"有**两个独立来源**可交叉印证；② rail.re 不可达时仍能答。
         official = None
         if kind == "train" and not recent:
             official = await rt.get_car_detail(train, focus_day_hint)
-
-        # 归一化为统一记录结构
-        records: list[dict] = []
-        for item in payload:
-            if not isinstance(item, dict):
-                continue
-            raw_dt = str(item.get("date") or "")
-            d, t = _split_date_time(raw_dt)
-            emu_item = str(item.get("emu_no") or "").strip().upper()
-            records.append({
-                "date": d,
-                "time": t,
-                "emu_no": emu_item,
-                "emu_no_display": _fmt_emu_no(emu_item),
-                "train_code": str(item.get("train_no") or "").strip().upper(),
-                "operator": (item.get("bureau") or item.get("operator") or ""),
-            })
 
         # 去重（同一天同一车组同一车次只保留一条），并按日期倒序
         seen: set[tuple[str, str, str, str]] = set()
