@@ -47,33 +47,47 @@ def _is_public_ip(addr: str) -> bool:
     )
 
 
-def assert_public_url(url: str) -> None:
-    """校验 URL 可安全抓取：仅 http/https，且解析出的**所有**地址都是公网地址。
-
-    拦截 SSRF 的经典目标：127.0.0.1、10/172.16/192.168 内网、
-    169.254.169.254 云元数据、file://、gopher:// 等。
-
-    已知局限：校验与真实连接之间存在 DNS 重绑定（TOCTOU）窗口——
-    对"用户直接给 URL"的抓取场景可接受；若未来接入 Agent 自动调用链，
-    应改为固定解析结果再连接（transport 级 pin）。
-    """
+def resolve_public_url(url: str) -> tuple[str, ...]:
+    """解析 URL 并返回全部公网地址，供需要防 DNS 重绑定的调用方固定连接目标。"""
     parsed = urlparse(url)
     if parsed.scheme.lower() not in _ALLOWED_SCHEMES:
         raise UnsafeUrlError(f"不支持的 URL 协议：{parsed.scheme or '(空)'}（仅允许 http/https）")
     host = parsed.hostname
     if not host:
         raise UnsafeUrlError("URL 缺少主机名")
-    port = parsed.port or (443 if parsed.scheme.lower() == "https" else 80)
     try:
-        infos = socket.getaddrinfo(host, port, proto=socket.IPPROTO_TCP)
+        port = parsed.port or (443 if parsed.scheme.lower() == "https" else 80)
+    except ValueError as e:
+        raise UnsafeUrlError(f"URL 端口无效：{e}") from e
+    try:
+        infos = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM, proto=socket.IPPROTO_TCP)
     except socket.gaierror as e:
         raise UnsafeUrlError(f"域名无法解析：{host}（{e}）") from e
+
+    addresses: list[str] = []
     for info in infos:
-        addr = info[4][0]
+        addr = info[4][0].split("%")[0]
         if not _is_public_ip(addr):
             raise UnsafeUrlError(
                 f"拒绝抓取非公网地址：{host} 解析为 {addr}（内网/环回/元数据地址）"
             )
+        if addr not in addresses:
+            addresses.append(addr)
+    if not addresses:
+        raise UnsafeUrlError(f"域名没有可用地址：{host}")
+    return tuple(addresses)
+
+
+def assert_public_url(url: str) -> None:
+    """校验 URL 可安全抓取：仅 http/https，且解析出的**所有**地址都是公网地址。
+
+    拦截 SSRF 的经典目标：127.0.0.1、10/172.16/192.168 内网、
+    169.254.169.254 云元数据、file://、gopher:// 等。
+
+    本函数只做校验；高风险调用方还必须使用 `resolve_public_url` 的返回值固定连接目标，
+    避免校验后由 HTTP 客户端重新解析而产生 DNS 重绑定（TOCTOU）窗口。
+    """
+    resolve_public_url(url)
 
 
 async def assert_public_url_async(url: str) -> None:

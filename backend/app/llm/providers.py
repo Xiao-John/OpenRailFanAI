@@ -668,8 +668,8 @@ def guard_request_base_url(provider: Provider, settings=None) -> None:
     （`http://169.254.169.254/...` 取云元数据、扫内网端口）。
     `/api/providers/test` 与 `/api/chat` 都必须走这里，否则就漏了一条路径。
 
-    非生产环境放行（本地开发常用 127.0.0.1 的 Ollama/LM Studio）；
-    生产环境除非显式开 `LLM_ALLOW_PRIVATE_BASE_URL`，一律只允许公网地址。
+    所有环境默认只允许公网地址；本地 Ollama/LM Studio 应使用配置级供应商，
+    或由部署者显式开启 `LLM_ALLOW_PRIVATE_BASE_URL` 这一高风险覆盖。
     """
     if provider.source != "request":
         return
@@ -677,7 +677,7 @@ def guard_request_base_url(provider: Provider, settings=None) -> None:
         from app.config import get_settings
 
         settings = get_settings()
-    if settings.llm_allow_private_base_url or not settings.is_production:
+    if settings.llm_allow_private_base_url:
         return
 
     from app.tools._http import UnsafeUrlError, assert_public_url

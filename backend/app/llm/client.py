@@ -41,13 +41,15 @@ import re
 import time
 from typing import Any, AsyncIterator
 
-from openai import AsyncOpenAI, DefaultAsyncHttpxClient
+import httpx as _httpx
+from openai import AsyncOpenAI, DefaultAsyncHttpxClient, _base_client
 
 from app.config import get_settings
 from app.llm.providers import ApiDialect, Provider, resolve_provider
 from app.llm.pool import shutdown_clients
 
 _log = logging.getLogger("railfan.llm")
+httpx = getattr(_base_client, "httpx2", _httpx)
 
 # ---- 系统角色提示（统一常量，避免各函数逐字重复）----
 _SYSTEM_ASSISTANT = "你是 RailFanAI，一位专业、严谨并乐于助人的中国铁路车迷助手。"
@@ -338,6 +340,63 @@ def _err_diagnostic(e: Exception, *, provider: Provider | None = None, dialect: 
 
 
 # ---------------------------------------------------------------- 客户端
+class _PublicEndpointTransport(httpx.AsyncBaseTransport):
+    """把每次 SDK 请求连接到本次校验通过的 IP，同时保留原始 Host 与 TLS SNI。
+
+    HTTP 客户端看到的是固定 IP，因此不会在校验后再次解析受攻击者控制的域名；
+    每个重定向都会形成新的请求并重新经过这里。按原始 authority 隔离底层连接池，
+    避免共享同一 IP 的不同域名复用错误的 TLS 连接。
+    """
+
+    def __init__(self) -> None:
+        self._transports: dict[tuple[str, bytes, int | None], Any] = {}
+
+    def _transport_for(self, url):
+        key = (url.scheme, url.raw_host, url.port)
+        transport = self._transports.get(key)
+        if transport is None:
+            # 显式 transport 会让 AsyncClient 不创建环境代理 mounts，避免代理重新解析域名；
+            # transport 自身仍保留 SSL_CERT_FILE（Android 用它指定可读取的 CA 证书束）。
+            transport = httpx.AsyncHTTPTransport()
+            self._transports[key] = transport
+        return transport
+
+    async def handle_async_request(self, request):
+        from app.tools._http import UnsafeUrlError, resolve_public_url
+
+        original_url = request.url
+        original_extensions = request.extensions
+        try:
+            addresses = await asyncio.to_thread(resolve_public_url, str(original_url))
+        except UnsafeUrlError as e:
+            # 统一为 HTTP 客户端连接错误，让 SDK 保持既有的 LLMUnavailable 错误契约。
+            raise httpx.ConnectError("拒绝连接非公网供应商地址", request=request) from e
+
+        transport = self._transport_for(original_url)
+        last_error = None
+        request.extensions = dict(original_extensions)
+        request.extensions["sni_hostname"] = original_url.raw_host.decode("ascii")
+        try:
+            # 保留 getaddrinfo 顺序并在连接失败时尝试下一个已验证地址，兼容双栈供应商。
+            for address in addresses:
+                request.url = original_url.copy_with(host=address)
+                try:
+                    return await transport.handle_async_request(request)
+                except (httpx.ConnectError, httpx.ConnectTimeout) as e:
+                    last_error = e
+            assert last_error is not None
+            raise last_error
+        finally:
+            # Client 用原始 URL 处理相对重定向、日志与响应 request，不暴露固定 IP。
+            request.url = original_url
+            request.extensions = original_extensions
+
+    async def aclose(self) -> None:
+        for transport in self._transports.values():
+            await transport.aclose()
+        self._transports.clear()
+
+
 def get_client(provider: Provider | None = None, *, require_model: bool = True) -> AsyncOpenAI:
     """构造 AsyncOpenAI 实例（按供应商配置）。
 
@@ -379,12 +438,20 @@ def get_client(provider: Provider | None = None, *, require_model: bool = True) 
     }
     if p.extra_headers:
         kwargs["default_headers"] = p.extra_headers
+    client_options: dict[str, Any] = {}
+    if p.source == "request" and not settings.llm_allow_private_base_url:
+        # Preflight validation gives callers an early 400; transport pinning closes the later
+        # DNS TOCTOU and revalidates every redirect and physical SDK retry.
+        client_options["transport"] = _PublicEndpointTransport()
+        client_options["follow_redirects"] = True
+        client_options["trust_env"] = False
     if _VALIDATED_FACTORY.get():
-        # Use the SDK's defaults (timeouts/limits/follow_redirects/proxy/TLS).
         # Hooks observe every physical SDK retry, rather than just our ladder.
-        kwargs["http_client"] = DefaultAsyncHttpxClient(
-            event_hooks={"request": [_on_http_request], "response": [_on_http_response]},
-        )
+        client_options["event_hooks"] = {
+            "request": [_on_http_request], "response": [_on_http_response]
+        }
+    if client_options:
+        kwargs["http_client"] = DefaultAsyncHttpxClient(**client_options)
     return AsyncOpenAI(**kwargs)
 
 

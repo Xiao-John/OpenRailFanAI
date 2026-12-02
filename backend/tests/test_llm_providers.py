@@ -727,7 +727,7 @@ def test_unknown_provider_raises_friendly_error():
 
 
 def test_request_base_url_ssrf_guard():
-    """请求体里的 base_url 是**用户可控的出站目标** → 生产环境必须按 SSRF 拦截。
+    """请求体里的 base_url 是**用户可控的出站目标** → 所有环境默认按 SSRF 拦截。
 
     这条曾经漏过：守卫只加在 /api/providers/test，而 /api/chat 同样能用
     base_url 驱动服务端发请求，等于留了一条没人管的 SSRF 路径。
@@ -735,7 +735,7 @@ def test_request_base_url_ssrf_guard():
     """
     from app.llm.providers import guard_request_base_url
 
-    # 请求级 + 生产 + 未放开内网 → 拒绝（云元数据地址是最典型的 SSRF 目标）
+    # 请求级 + 未放开内网 → 拒绝（云元数据地址是最典型的 SSRF 目标）
     prod = _settings(app_env="production", llm_allow_private_base_url=False)
     for bad in ("http://169.254.169.254/latest/meta-data/v1", "http://127.0.0.1:8000/v1",
                 "http://10.1.2.3/v1", "http://192.168.1.1/v1"):
@@ -748,17 +748,27 @@ def test_request_base_url_ssrf_guard():
         else:
             raise AssertionError(f"生产环境未拦截内网 base_url：{bad}")
 
-    # 请求级 + 生产 + 显式放开内网 → 放行（自建内网网关的正当用法）
+    # 开发环境也不能静默放行请求级私网目标；本地供应商应走配置来源。
+    dev = _settings(app_env="dev", llm_allow_private_base_url=False)
+    p = pv.resolve_provider("deepseek", {"base_url": "http://127.0.0.1:11434/v1", "api_key": "k", "model": "m"},
+                            settings=dev)
+    try:
+        guard_request_base_url(p, dev)
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("开发环境放行了请求级环回 base_url")
+
+    # 请求级公网字面量仍可使用。
+    p = pv.resolve_provider("deepseek", {"base_url": "https://93.184.216.34/v1", "api_key": "k", "model": "m"},
+                            settings=dev)
+    guard_request_base_url(p, dev)
+
+    # 请求级 + 显式放开内网 → 放行（部署者明确接受自建内网网关风险）
     opened = _settings(app_env="production", llm_allow_private_base_url=True)
     p = pv.resolve_provider("deepseek", {"base_url": "http://10.1.2.3/v1", "api_key": "k", "model": "m"},
                             settings=opened)
     guard_request_base_url(p, opened)   # 不抛异常即通过
-
-    # 非生产 → 放行（本地 Ollama / LM Studio 常用 127.0.0.1）
-    dev = _settings(app_env="dev")
-    p = pv.resolve_provider("deepseek", {"base_url": "http://127.0.0.1:11434/v1", "api_key": "k", "model": "m"},
-                            settings=dev)
-    guard_request_base_url(p, dev)
 
     # **管理员配置**的地址是可信配置（公司内网网关也要能配）→ 即便指向内网也不拦
     admin = _settings(app_env="production", llm_providers=json.dumps(
@@ -777,7 +787,7 @@ def test_request_base_url_ssrf_guard():
         assert "拒绝" in str(e), e
     else:
         raise AssertionError("get_client 未执行 SSRF 守卫（/api/chat 路径会漏）")
-    print("[PASS] SSRF 守卫：请求级 base_url 生产拦截/开发放行/管理员配置放行，且 /api/chat 同守卫")
+    print("[PASS] SSRF 守卫：请求级 base_url 全环境默认拦截私网，显式覆盖/管理员配置放行，且 /api/chat 同守卫")
 
 
 def test_truncation_flag_follows_finish_reason():
