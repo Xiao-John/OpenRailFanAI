@@ -1,5 +1,6 @@
 """Packaging checks: committed WAL, complete photo snapshot and atomic rejection."""
 import importlib.util
+import hashlib
 from pathlib import Path
 import sqlite3
 import tempfile
@@ -62,6 +63,40 @@ class StageDictionaryTest(unittest.TestCase):
         self.assertIsNone(stage.stage_dictionary(self.source, self.target)['photo_spots'])
         with self.assertRaisesRegex(ValueError, '机位攻略表'):
             stage.stage_dictionary(self.source, self.target, True)
+
+    def test_release_requires_matching_gtfs_provenance(self):
+        tag = 'gtfs-20261004-052300'
+        digest = hashlib.sha256(b'authenticated release asset').hexdigest()
+        self.db.execute("INSERT INTO meta VALUES('gtfs_tag',?)", (tag,))
+        self.db.commit()
+        with self.assertRaisesRegex(ValueError, 'SHA-256 来源记录'):
+            stage.stage_dictionary(self.source, self.target, require_verified_gtfs=True)
+        self.db.executemany("INSERT INTO meta VALUES(?,?)", (
+            ('gtfs_asset_sha256', digest),
+            ('gtfs_asset_url',
+             f'https://github.com/{stage.GTFS_REPO}/releases/download/{tag}/{stage.GTFS_ASSET}'),
+        ))
+        self.db.commit()
+        stage.stage_dictionary(self.source, self.target, require_verified_gtfs=True)
+        with sqlite3.connect(self.target) as snapshot:
+            meta = dict(snapshot.execute('SELECT key,value FROM meta'))
+        self.assertEqual(meta['gtfs_asset_sha256'], digest)
+        self.assertEqual(meta['gtfs_tag'], tag)
+
+    def test_release_rejects_provenance_for_another_tag(self):
+        stage.stage_dictionary(self.source, self.target)
+        previous = self.target.read_bytes()
+        self.db.executemany("INSERT INTO meta VALUES(?,?)", (
+            ('gtfs_tag', 'gtfs-20261004-052300'),
+            ('gtfs_asset_sha256', 'a' * 64),
+            ('gtfs_asset_url',
+             f'https://github.com/{stage.GTFS_REPO}/releases/download/'
+             f'gtfs-20261003-052300/{stage.GTFS_ASSET}'),
+        ))
+        self.db.commit()
+        with self.assertRaisesRegex(ValueError, 'SHA-256 来源记录'):
+            stage.stage_dictionary(self.source, self.target, require_verified_gtfs=True)
+        self.assertEqual(self.target.read_bytes(), previous)
 
     def test_refuses_source_as_destination(self):
         original = self.source.read_bytes()
