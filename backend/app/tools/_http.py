@@ -22,6 +22,8 @@ from app.config import get_settings
 _log = logging.getLogger("railfan.http")
 
 _ALLOWED_SCHEMES = ("http", "https")
+_MAX_GUARDED_REDIRECTS = 10
+_CROSS_ORIGIN_AUTH_HEADERS = ("Authorization", "Proxy-Authorization")
 
 # Main retains one shared client per live event loop; one app's shutdown must
 # never close another live loop's transport. LM keeps its existing lifecycle.
@@ -192,6 +194,60 @@ async def get_client() -> httpx.AsyncClient:
     return _client
 
 
+def _url_origin(url: httpx.URL) -> tuple[str, str, int | None]:
+    """Return a normalized origin tuple for redirect credential checks."""
+    scheme = url.scheme.lower()
+    port = url.port
+    if port is None:
+        port = 443 if scheme == "https" else 80 if scheme == "http" else None
+    return scheme, url.host.lower(), port
+
+
+async def _send_with_guarded_redirects(
+    client: httpx.AsyncClient,
+    request: httpx.Request,
+    *,
+    allow_private: bool,
+) -> httpx.Response:
+    """Send a streamed request, validating every redirect target before connecting.
+
+    ``response.next_request`` is built by HTTPX, so relative ``Location`` values,
+    redirect method changes, body replay, and target-scoped cookies keep their normal
+    client semantics. Automatic following remains disabled for every individual send,
+    which gives the SSRF guard a chance to reject each absolute next-hop URL first.
+    The caller owns and must close the returned final response.
+    """
+    current = request
+    redirects = 0
+    while True:
+        if not allow_private:
+            await assert_public_url_async(str(current.url))
+
+        response = await client.send(current, stream=True, follow_redirects=False)
+        next_request = response.next_request
+        if next_request is None:
+            return response
+
+        if redirects >= _MAX_GUARDED_REDIRECTS:
+            failed_request = response.request
+            await response.aclose()
+            raise httpx.TooManyRedirects(
+                f"超过 {_MAX_GUARDED_REDIRECTS} 次重定向上限",
+                request=failed_request,
+            )
+
+        # HTTPX rebuilds redirect requests and replaces caller-supplied Cookie with
+        # cookies scoped to the target. Enforce the stricter rule that explicit auth
+        # headers never cross an origin, including same-host HTTP -> HTTPS upgrades.
+        if _url_origin(current.url) != _url_origin(next_request.url):
+            for header in _CROSS_ORIGIN_AUTH_HEADERS:
+                next_request.headers.pop(header, None)
+
+        await response.aclose()
+        current = next_request
+        redirects += 1
+
+
 async def get_text(
     url: str,
     *,
@@ -223,8 +279,6 @@ async def get_text_ex(
     """同 `get_text`，但额外返回"是否因超限被截断"，供工具层如实告知用户。"""
     settings = get_settings()
     limit = int(max_bytes if max_bytes is not None else settings.http_max_bytes)
-    if not allow_private:
-        await assert_public_url_async(url)
 
     merged = dict(BROWSER_HEADERS)
     if headers:
@@ -238,9 +292,13 @@ async def get_text_ex(
     #      本地服务返回 502，表现为"莫名其妙的抓取失败"（实测踩过）。
     # 需要代理时应显式配置，而不是隐式继承环境。
     client = await get_client()
-    async with client.stream(
+    request = client.build_request(
         "GET", url, params=params, headers=merged, timeout=settings.http_timeout
-    ) as resp:
+    )
+    resp = await _send_with_guarded_redirects(
+        client, request, allow_private=allow_private
+    )
+    try:
         resp.raise_for_status()
         chunks: list[bytes] = []
         total = 0
@@ -253,6 +311,8 @@ async def get_text_ex(
             total += len(chunk)
         raw = b"".join(chunks)
         encoding = resp.encoding or "utf-8"
+    finally:
+        await resp.aclose()
     if truncated:
         _log.warning("响应体超过 %d 字节上限，已截断：%s", limit, url)
     return raw.decode(encoding, errors="replace"), truncated
@@ -341,8 +401,6 @@ async def post_text(
     """
     settings = get_settings()
     limit = int(max_bytes if max_bytes is not None else settings.http_max_bytes)
-    if not allow_private:
-        await assert_public_url_async(url)
 
     merged = dict(BROWSER_HEADERS)
     merged["Content-Type"] = "application/x-www-form-urlencoded"
@@ -352,9 +410,13 @@ async def post_text(
     # 原因见 `get_text_ex` 里的同一段说明。
     timeout_s = timeout or max(settings.http_timeout, 30.0)
     client = await get_client()
-    async with client.stream(
+    request = client.build_request(
         "POST", url, data=data, headers=merged, timeout=timeout_s
-    ) as resp:
+    )
+    resp = await _send_with_guarded_redirects(
+        client, request, allow_private=allow_private
+    )
+    try:
         resp.raise_for_status()
         chunks: list[bytes] = []
         total = 0
@@ -366,4 +428,6 @@ async def post_text(
             total += len(chunk)
         raw = b"".join(chunks)
         encoding = resp.encoding or "utf-8"
+    finally:
+        await resp.aclose()
     return raw.decode(encoding, errors="replace")
