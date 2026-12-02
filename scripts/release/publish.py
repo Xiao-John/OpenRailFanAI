@@ -90,21 +90,28 @@ def clean():
         raise RuntimeError('工作区存在未提交改动；停止以免包与源码脱节')
 
 
-def safe_stage():
-    git('add', '-A')
+def commit_generated_file(path, content, message):
+    clean()
+    name = path.as_posix()
+    (ROOT / path).write_text(content)
+    git('add', '--', name)
     names = git('diff', '--cached', '--name-only', '-z').split('\0')
-    for name in filter(None, names):
-        path = Path(name)
-        if path.name in {'.env', '.env.local', 'keystore.properties'} or path.suffix in {'.jks', '.keystore', '.pem', '.key', '.apk'}:
-            raise RuntimeError(f'暂存区包含不应公开的文件：{name}')
-        if not (ROOT / path).is_file() or (ROOT / path).stat().st_size > 2_000_000:
-            continue
-        raw = (ROOT / path).read_bytes()
-        if b'\0' in raw:
-            continue
-        if re.search(rb'ghp_[A-Za-z0-9]{36}\b|github_pat_[A-Za-z0-9_]{60,}\b|-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----', raw):
-            raise RuntimeError(f'文件疑似含真实凭据，停止：{name}')
+    unexpected = [staged for staged in filter(None, names) if staged != name]
+    if unexpected:
+        raise RuntimeError('暂存区包含待提交文件以外的路径，停止：' + ', '.join(unexpected))
+    if not any(names):
+        return
+    if git('show', ':' + name) != content.strip():
+        raise RuntimeError('暂存内容与脚本生成内容不一致，停止：' + name)
     git('diff', '--cached', '--check')
+    git('commit', '--only', '-m', message, '--', name)
+    if git('show', 'HEAD:' + name) != content.strip():
+        raise RuntimeError('提交内容与脚本生成内容不一致，禁止推送：' + name)
+
+
+def commit_release_version(version):
+    commit_generated_file(
+        Path('VERSION'), version + '\n', f'release: prepare Main {version}')
 
 
 def main():
@@ -162,10 +169,7 @@ def main():
         current = (ROOT / 'VERSION').read_text().strip()
         if current not in {previous, version}:
             raise RuntimeError('本地 VERSION 与发布配置不匹配')
-        (ROOT / 'VERSION').write_text(version + '\n')
-        safe_stage()
-        if git('diff', '--cached', '--name-only'):
-            git('commit', '-m', f'release: prepare Main {version}')
+        commit_release_version(version)
         source = git('rev-parse', 'HEAD'); save(source_commit=source, source_branch=branch)
     elif state.get('source_branch') != branch:
         raise RuntimeError('续传必须在开始发布的同一分支进行')
@@ -268,10 +272,10 @@ def main():
     print('[7/7] 保存发布回执并同步分支', flush=True)
     receipt_path = ROOT / f'docs/verification/release-{version}.json'
     if not state.get('receipt_commit'):
-        receipt_path.write_text(json.dumps(receipt, ensure_ascii=False, indent=2) + '\n')
-        git('add', str(receipt_path.relative_to(ROOT)))
-        if git('diff', '--cached', '--name-only'):
-            git('commit', '-m', f'docs: record Main {version} publication')
+        commit_generated_file(
+            receipt_path.relative_to(ROOT),
+            json.dumps(receipt, ensure_ascii=False, indent=2) + '\n',
+            f'docs: record Main {version} publication')
         save(receipt_commit=git('rev-parse', 'HEAD'))
     git('push', '--atomic', 'origin', *refs)
     clean()
