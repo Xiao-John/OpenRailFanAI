@@ -52,6 +52,7 @@ SUITES=(
   test_local_inference
   test_output_guard
   test_hardening
+  test_release_publish
   test_config_docs
   # 产品实测（96 条车迷测试集）问题修复回归
   test_product_fixes
