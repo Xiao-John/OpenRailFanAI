@@ -8,7 +8,7 @@
 #   bash scripts/android/run-emulator.sh start            # headless 启动并等待就绪
 #   bash scripts/android/run-emulator.sh install [apk]    # 安装并启动，前台抓 logcat
 #   bash scripts/android/run-emulator.sh logs             # 只抓 logcat（Python 关键行）
-#   bash scripts/android/run-emulator.sh screenshot out.png
+#   bash scripts/android/run-emulator.sh screenshot [out.png] # 省略路径时保存到私有临时目录
 #   bash scripts/android/run-emulator.sh ui               # dump 当前界面的文本（无截图也能看内容）
 #   bash scripts/android/run-emulator.sh stop
 set -euo pipefail
@@ -72,7 +72,14 @@ case "${1:-}" in
     ;;
 
   screenshot)
-    OUT="${2:-/tmp/railfan-shot.png}"
+    if [ -n "${2:-}" ]; then
+      OUT="$2"
+    else
+      # 私有随机目录阻止其他本地用户预先放置同名文件或符号链接。
+      umask 077
+      SHOT_DIR="$(mktemp -d "${TMPDIR:-/tmp}/railfan-shot.XXXXXX")"
+      OUT="$SHOT_DIR/screenshot.png"
+    fi
     "$ADB" exec-out screencap -p > "$OUT"
     echo "  已保存 $OUT"
     ;;

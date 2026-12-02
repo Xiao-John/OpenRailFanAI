@@ -73,8 +73,8 @@ cat <<EOF
     bash scripts/android/run-emulator.sh start
   安装并启动 APK（含 logcat）：
     bash scripts/android/run-emulator.sh install
-  截图：
-    bash scripts/android/run-emulator.sh screenshot /tmp/shot.png
+  截图（省略路径时保存到私有临时目录）：
+    bash scripts/android/run-emulator.sh screenshot
   停止：
     bash scripts/android/run-emulator.sh stop
 EOF
