@@ -64,8 +64,8 @@ class Settings(BaseSettings):
     # 提示词 token 的估算系数：中文约 1 token ≈ 1.5 字，故 字符数 / 该系数 ≈ token。
     # 只是估算（用于预算与告警），不求精确 —— 精确计数要额外调用 tokenizer。
     llm_chars_per_token: float = 1.5
-    # 是否允许把 LLM 请求发往内网/环回地址（自定义供应商 + 本地 Ollama 需要；
-    # 生产多租户部署下开启等于开放 SSRF，故默认关闭且仅对显式配置的供应商放行）
+    # 是否允许请求级 LLM 地址指向内网/环回（所有环境默认拒绝；配置级本地供应商不受影响；
+    # 开启会允许调用者选择任意私网目标，等于显式接受 SSRF 风险）
     llm_allow_private_base_url: bool = False
 
     # LLM_MOCK=true 时：不走真实模型，用确定性本地 mock 跑通整链（无 Key 演示/CI 用）

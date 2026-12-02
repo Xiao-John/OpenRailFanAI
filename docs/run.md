@@ -48,7 +48,7 @@ cd backend && python3 -m venv .venv
 | 多供应商 | 界面「⚙️ 设置」里点「添加提供方」即可选常用预设（OpenAI / DeepSeek / 硅基流动 / 阿里云百炼 / 智谱 GLM 优先展示，另含 moonshot/openrouter/gemini），填 Key 后**自动探测模型**并以下拉列出；也可「添加自定义提供方」。服务端侧 `LLM_PROVIDER` 选内置供应商；`LLM_PROVIDERS`（JSON）或 `LLM_PROVIDERS_FILE`（文件）添加/覆盖自定义供应商（字段级合并，可只写 `{"deepseek":{"model":"deepseek-reasoner"}}`）；`LLM_API_KEY` 作全局兜底 Key、`LLM_MODEL` 只填空不顶替 |
 | API 方言 | `LLM_API_DIALECT=auto`（默认）：先发 `/chat/completions`，遇 404/405 自动改发 `/responses` 并缓存；也可显式指定 `chat_completions`/`responses`。不支持的可选参数（`temperature`/`response_format`/`enable_thinking`）会被自动丢弃重试 |
 | 生成预算 | `LLM_MAX_TOKENS=4096`（单次输出上限，**含思考 token**——原值 1200 会让长回答在半句处被截断）、`LLM_CONTEXT_TOKENS=32000`（模型窗口，用于把输出预算收进窗口：实际上限 = min(最大输出, 窗口-输入-512)）、`LLM_CHARS_PER_TOKEN=1.5`（估算系数）。**界面「⚙️ 设置 → 编辑」里可按供应商覆盖前两项**（BYOK 场景下 `.env` 常不可达）。模型因上限停止时会返回 `truncated=true`，前端在气泡里如实提示 |
-| 供应商网络项 | `LLM_TIMEOUT_S=60.0`（推理模型首 token 慢，勿调太小）、`LLM_EXTRA_HEADERS`/`LLM_EXTRA_BODY`（JSON，自定义网关用）、`LLM_ALLOW_PRIVATE_BASE_URL=false`（`true` 才允许指向内网/本机；生产开启等于开放 SSRF） |
+| 供应商网络项 | `LLM_TIMEOUT_S=60.0`（推理模型首 token 慢，勿调太小）、`LLM_EXTRA_HEADERS`/`LLM_EXTRA_BODY`（JSON，自定义网关用）、`LLM_ALLOW_PRIVATE_BASE_URL=false`（`true` 才允许请求级地址指向内网/本机；所有环境开启都等于接受 SSRF 风险） |
 | `T12306_BASE` | 自备 12306 反代；**留空则 `t12306.search_tickets` 停用**（路由不主动调用） |
 | `RAILRE_API_BASE` / `RAILRE_BASE` / `JPRAILFAN_BASE` / `CNRAIL_BASE` | rail.re 交路 API / rail.re 主站 / 黄河铁路网 / cnrail 地图 |
 | `FREIGHT_95306_BASE` / `KMRAIL_BASE` / `SYTLJ_BASE` | 95306 / 昆铁货运 / 沈阳局余票（长期不可用，失败如实说明原因） |
@@ -98,7 +98,7 @@ LLM_PROVIDERS={"mygw":{"label":"公司网关","base_url":"llm.corp.com","api_key
 - **地址写法很宽松**：裸域名自动补 `/v1`；误粘完整 URL（`.../v1/chat/completions`）会自动剥掉后缀；带 `/api/paas/v4`、`/v1beta/openai` 这类自定义前缀的原样保留。
 - **两种 API 都支持**：只提供 `/responses` 的网关无需配置，`auto` 会在 `/chat/completions` 返回 404/405 时自动改试并记住结论。要固定可设 `LLM_API_DIALECT`。
 - **不确定能不能用**：启动后打开界面「⚙️ 设置 → 测试连接」，会返回可用性、实际使用的方言、延迟与可选模型清单。
-- **安全边界**：`APP_ENV=production` 时，**请求体带来的** `base_url`（界面自定义供应商、`/api/providers/test`）只允许公网地址，内网/环回/云元数据地址一律拒绝，除非显式设 `LLM_ALLOW_PRIVATE_BASE_URL=true`；`.env` / 配置文件里的地址属管理员可信配置，不受此限。
+- **安全边界**：所有环境下，**请求体带来的** `base_url`（界面自定义供应商、`/api/providers/test`）只允许公网地址，连接会固定到校验通过的 IP，重定向也重新校验；内网/环回/云元数据地址一律拒绝，除非显式设 `LLM_ALLOW_PRIVATE_BASE_URL=true`；`.env` / 配置文件里的地址属管理员可信配置，不受此限。
 - **不想配 `.env`**：界面「⚙️ 设置」里选供应商并填自己的 Key 即可（BYOK）。Key 默认只留在内存，勾选「记住 Key」才落盘（浏览器里是 localStorage；Android 应用里走系统密钥库加密后存应用私有文件），服务端不落库、不写日志。
 
 > ⚠️ **密钥**：`.env` 含真实 Key（已在 `.gitignore`），仅本地保存、不进库、不随包分发；**部署公网前必须改为环境变量注入并轮换 Key**。默认只绑定回环、CORS 仅同源，接口仍无鉴权（`/health` 返回 `auth: "disabled"`），不提供应用层限流。`HOST` 为非回环地址时，必须显式设置 `ALLOW_REMOTE_ACCESS=true` 才能加载配置；这只是风险确认，不是认证。此时同网段调用者可能使用服务器配置的模型密钥，须限制可信网络或配置反向代理认证与限流。通过 uvicorn 命令行覆盖 `--host` 会绕过 Settings 的 HOST 校验，部署者必须自行保持同样的边界。需要浏览器跨源访问时配置 `CORS_ALLOWED_ORIGINS`（逗号分隔）；原生 Android 不受 CORS 限制。`METRICS_ENABLED=false` 关闭指标端点并返回 404。

@@ -156,6 +156,44 @@ async def dns_off_loop():
     print("[PASS] DNS guard and client construction leave the event loop responsive")
 
 
+async def public_transport_pins_and_rechecks():
+    """请求级供应商必须连接已验证 IP，并在重定向目标解析到私网时拒绝。"""
+    seen, closed = [], []
+
+    class RecordingTransport(httpx.AsyncBaseTransport):
+        async def handle_async_request(self, request):
+            seen.append((request.url.host, request.headers["host"],
+                         request.extensions.get("sni_hostname")))
+            return httpx.Response(200)
+
+        async def aclose(self):
+            closed.append(True)
+
+    recorder = RecordingTransport()
+    from app.tools._http import UnsafeUrlError
+    with patch.object(llm.httpx, "AsyncHTTPTransport", lambda **_: recorder), \
+         patch("app.tools._http.resolve_public_url", side_effect=[
+             ("93.184.216.34",), UnsafeUrlError("private redirect")
+         ]):
+        transport = llm._PublicEndpointTransport()
+        request = httpx.Request("GET", "https://provider.example/v1/models")
+        await transport.handle_async_request(request)
+        assert seen == [("93.184.216.34", "provider.example", "provider.example")]
+        assert request.url.host == "provider.example", "调用方必须继续看到原始 URL"
+
+        redirected = httpx.Request("GET", "http://redirect.example/internal")
+        try:
+            await transport.handle_async_request(redirected)
+        except httpx.ConnectError as e:
+            assert isinstance(e.__cause__, UnsafeUrlError)
+        else:
+            raise AssertionError("重定向到私网的供应商请求未被传输层拒绝")
+        assert len(seen) == 1, "不安全重定向不得到达底层连接"
+        await transport.aclose()
+    assert closed == [True]
+    print("[PASS] 请求级供应商固定公网 IP，保留 Host/SNI，并拒绝私网重定向")
+
+
 async def physical_retry_and_missing_usage():
     created, attempts = [], 0
     def handler(request):
@@ -348,6 +386,7 @@ async def main():
     await cancelled_construction()
     await reuse_and_isolation()
     await dns_off_loop()
+    await public_transport_pins_and_rechecks()
     await physical_retry_and_missing_usage()
     await stream_outcomes()
     await failure_and_open_cancel()

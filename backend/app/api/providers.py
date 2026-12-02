@@ -8,8 +8,8 @@
 
 安全（重要）
     `base_url` 与 `api_key` 都来自请求体，属于**用户可控的出站目标**：
-    - SSRF：默认只允许公网地址；`LLM_ALLOW_PRIVATE_BASE_URL=true` 才放行内网
-      （本地 Ollama/LM Studio 需要）。生产环境（APP_ENV=production）下强制校验。
+    - SSRF：所有环境默认只允许公网地址；`LLM_ALLOW_PRIVATE_BASE_URL=true` 才放行请求级
+      内网目标。本地 Ollama/LM Studio 使用配置级供应商，不需要打开这一全局覆盖。
     - 泄密：响应只回"是否可用 + 方言 + 延迟 + 脱敏诊断"，**不回显 Key**，
       Key 也不写日志（`ChatRequest.api_key` 已设 repr=False）。
 """
