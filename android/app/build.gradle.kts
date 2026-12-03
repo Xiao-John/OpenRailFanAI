@@ -316,16 +316,17 @@ val stageDict by tasks.registering {
                 project.exec {
                     val args = mutableListOf(buildPythonPath,
                         repoRoot.resolve("scripts/android/stage-dictionary.py").absolutePath,
-                        src.absolutePath, dst.absolutePath)
+                        src.absolutePath, dst.absolutePath, "--require-verified-gtfs")
                     if (gradle.startParameter.taskNames.any { it.contains("release", ignoreCase = true) })
                         args.add("--require-photo-spots")
                     commandLine(args)
                 }
             } else {
                 project.exec {
-                    commandLine(System.getenv("CHAQUOPY_BUILD_PYTHON") ?: "python3", "-c",
-                        "import sqlite3,sys,os; src=sqlite3.connect('file:'+sys.argv[1]+'?mode=ro',uri=True); tmp=sys.argv[2]+'.tmp'; os.path.exists(tmp) and os.unlink(tmp); out=sqlite3.connect(tmp); src.backup(out); out.close(); src.close(); os.replace(tmp,sys.argv[2])",
-                        src.absolutePath, dst.absolutePath)
+                    val args = mutableListOf(System.getenv("CHAQUOPY_BUILD_PYTHON") ?: "python3",
+                        repoRoot.resolve("scripts/android/stage-dictionary.py").absolutePath,
+                        src.absolutePath, dst.absolutePath, "--require-verified-gtfs")
+                    commandLine(args)
                 }
             }
             logger.lifecycle("已打包本地字典：${dst.length() / 1024 / 1024} MB")

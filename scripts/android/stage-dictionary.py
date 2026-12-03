@@ -6,11 +6,27 @@ from pathlib import Path
 import argparse
 import json
 import os
+import re
 import sqlite3
 import tempfile
 
+GTFS_REPO = 'wensimehrp/chinese-railway-gtfs'
+GTFS_ASSET = 'output_gtfs.zip'
 
-def stage_dictionary(source: Path, destination: Path, require_photo_spots=False):
+
+def require_gtfs_provenance(meta):
+    tag = meta.get('gtfs_tag', '')
+    digest = meta.get('gtfs_asset_sha256', '')
+    url = meta.get('gtfs_asset_url', '')
+    expected_url = f'https://github.com/{GTFS_REPO}/releases/download/{tag}/{GTFS_ASSET}'
+    if (not re.fullmatch(r'gtfs-\d{8}-\d{6}', tag)
+            or not re.fullmatch(r'[0-9a-f]{64}', digest)
+            or url != expected_url):
+        raise ValueError('正式包词典缺少匹配 GTFS 版本的 GitHub SHA-256 来源记录')
+
+
+def stage_dictionary(source: Path, destination: Path, require_photo_spots=False,
+                     require_verified_gtfs=False):
     source, destination = source.resolve(), destination.resolve()
     if source == destination:
         raise ValueError('包内词典与源词典不能使用同一路径')
@@ -29,6 +45,8 @@ def stage_dictionary(source: Path, destination: Path, require_photo_spots=False)
             if not {'meta', 'g_stop', 'g_trip', 'g_stop_time'} <= tables:
                 raise ValueError('包内词典缺少时刻表或元数据')
             meta = dict(snapshot.execute('SELECT key,value FROM meta'))
+            if require_verified_gtfs:
+                require_gtfs_provenance(meta)
             photo_tables = {'photo_spot_doc', 'photo_spot_seed'}
             summary = {'gtfs_version': meta.get('gtfs_tag'), 'photo_spots': None}
             if require_photo_spots:
@@ -64,9 +82,11 @@ if __name__ == '__main__':
     parser.add_argument('source', type=Path)
     parser.add_argument('destination', type=Path)
     parser.add_argument('--require-photo-spots', action='store_true')
+    parser.add_argument('--require-verified-gtfs', action='store_true')
     args = parser.parse_args()
     try:
-        result = stage_dictionary(args.source, args.destination, args.require_photo_spots)
+        result = stage_dictionary(args.source, args.destination, args.require_photo_spots,
+                                  args.require_verified_gtfs)
     except (ValueError, sqlite3.Error) as error:
         parser.exit(1, f'词典打包失败：{error}\n')
     print(json.dumps(result, ensure_ascii=False))

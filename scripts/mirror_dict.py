@@ -23,9 +23,11 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import io
 import os
 import json
+import re
 import sqlite3
 import sys
 import time
@@ -37,17 +39,22 @@ import httpx
 REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO / "backend"))
 from app.data.photo_spots import SCHEMA as PHOTO_SCHEMA, migrate as migrate_photo_schema
+from app.updates import github as github_updates
 # 与后端配置一致（DICT_DB_PATH 可覆盖；默认 backend/data/dict.db，已 gitignore）。
 # 这里读环境变量而不是 import app.config：脚本要能在不装项目依赖时运行。
 _db = Path(os.environ.get("DICT_DB_PATH", "data/dict.db"))
 DB_PATH = _db if _db.is_absolute() else REPO / "backend" / _db
 
-GTFS_REPO = "wensimehrp/chinese-railway-gtfs"
+GTFS_REPO = github_updates.DICT_REPO
+GTFS_ASSET = "output_gtfs.zip"
+GTFS_MAX_BYTES = 32 * 1024 * 1024
 GH_MIRROR = "https://ghfast.top/"                     # 实测可用；ghproxy.net/gh.llkk.cc 均 000
 JPRAILFAN = "https://www.jprailfan.com/tools/stat/index.php"
 # 可识别 UA：便于对方站点在日志里认出我们、必要时联系我们（而不是当成匿名爬虫）
 UA = "RailFanAI/0.1 (self-hosted railfan assistant; +https://github.com/railfanai)"
 HEADERS = {"User-Agent": UA}
+GITHUB_API_HEADERS = {**HEADERS, "Accept": "application/vnd.github+json",
+                      "X-GitHub-Api-Version": "2022-11-28"}
 JP_LINES_KEY = "所有线路输出到本页"                    # key7 按钮值（实测必须带完整值才导出）
 JP_MIN_INTERVAL_S = 2.0                              # 对个人站点：请求间隔下限
 _last_jp_call = 0.0
@@ -169,6 +176,40 @@ def _polite_sleep() -> None:
     _last_jp_call = time.time()
 
 
+def _gtfs_asset(release: dict) -> tuple[str, dict]:
+    """Return authenticated GitHub asset metadata for the expected GTFS release."""
+    tag = release.get("tag_name")
+    if not isinstance(tag, str) or not re.fullmatch(r"gtfs-\d{8}-\d{6}", tag):
+        raise github_updates.UpdateError("release", "GTFS 发布版本无效")
+    if release.get("draft") or release.get("prerelease"):
+        raise github_updates.UpdateError("release", "GTFS 发布版本尚未正式发布")
+    raw = next((asset for asset in release.get("assets") or []
+                if isinstance(asset, dict) and asset.get("name") == GTFS_ASSET), None)
+    if raw is None:
+        raise github_updates.UpdateError("asset_missing", f"GTFS 发布缺少 {GTFS_ASSET}")
+    return tag, github_updates.asset_info(raw, GTFS_REPO, tag, GTFS_MAX_BYTES)
+
+
+def _verify_gtfs_blob(blob: bytes, asset: dict) -> None:
+    """Fail closed unless mirror bytes match authenticated GitHub metadata."""
+    if len(blob) != asset["size"]:
+        raise github_updates.UpdateError(
+            "size", f"GTFS 下载字节数不符（期望 {asset['size']}，实得 {len(blob)}）")
+    actual = hashlib.sha256(blob).hexdigest()
+    if actual != asset["sha256"]:
+        raise github_updates.UpdateError("checksum", "GTFS 下载文件 SHA-256 与 GitHub 发布信息不匹配")
+
+
+def _has_gtfs_provenance(conn: sqlite3.Connection) -> bool:
+    tag = get_meta(conn, "gtfs_tag") or ""
+    digest = get_meta(conn, "gtfs_asset_sha256") or ""
+    url = get_meta(conn, "gtfs_asset_url") or ""
+    expected_url = f"https://github.com/{GTFS_REPO}/releases/download/{tag}/{GTFS_ASSET}"
+    return (re.fullmatch(r"gtfs-\d{8}-\d{6}", tag) is not None
+            and re.fullmatch(r"[0-9a-f]{64}", digest) is not None
+            and url == expected_url)
+
+
 def fetch_gtfs(force: bool = False, max_age_days: int = 5) -> bool:
     """下载最新 GTFS 快照并入库。已新鲜则跳过（周更数据，无需每次抓）。"""
     conn = connect()
@@ -180,29 +221,27 @@ def fetch_gtfs(force: bool = False, max_age_days: int = 5) -> bool:
             age = (_dt.datetime.now(_dt.timezone.utc) - _dt.datetime.fromisoformat(last)).days
         except ValueError:
             age = 999
-        if age < max_age_days:
+        if age < max_age_days and _has_gtfs_provenance(conn):
             print(f"[gtfs] 本地快照 {age} 天前抓取（< {max_age_days} 天），跳过。用 --force 强制刷新。")
             return True
+        if age < max_age_days:
+            print("[gtfs] 本地快照缺少可验证来源，重新抓取。")
 
-    with httpx.Client(headers=HEADERS, timeout=60, follow_redirects=True) as c:
-        rel = c.get(f"https://api.github.com/repos/{GTFS_REPO}/releases/latest")
+    with httpx.Client(headers=HEADERS, timeout=60, follow_redirects=False) as c:
+        rel = c.get(f"https://api.github.com/repos/{GTFS_REPO}/releases/latest",
+                    headers=GITHUB_API_HEADERS)
         rel.raise_for_status()
         data = rel.json()
-        tag = data["tag_name"]
-        asset = next((a for a in data.get("assets") or [] if a["name"].endswith(".zip")), None)
-        if not asset:
-            print("[gtfs] release 里没有 zip 资产，放弃")
-            return False
-        url = GH_MIRROR + asset["browser_download_url"]
+        tag, asset = _gtfs_asset(data)
+        url = GH_MIRROR + asset["url"]
         print(f"[gtfs] 抓取 {tag}（{asset['size']} B，经镜像）…")
         t0 = time.time()
-        resp = c.get(url)
+        resp = c.get(url, headers={**HEADERS, "Accept": "application/octet-stream",
+                                   "Accept-Encoding": "identity"}, follow_redirects=True)
         resp.raise_for_status()
         blob = resp.content
     print(f"[gtfs] 下载完成 {len(blob)} B · {time.time()-t0:.1f}s")
-
-    if len(blob) != asset["size"]:
-        print(f"[gtfs] ⚠️ 字节数不符（期望 {asset['size']}，实得 {len(blob)}），仍继续解析")
+    _verify_gtfs_blob(blob, asset)
 
     with zipfile.ZipFile(io.BytesIO(blob)) as z:
         names = set(z.namelist())
@@ -237,6 +276,8 @@ def fetch_gtfs(force: bool = False, max_age_days: int = 5) -> bool:
     set_meta(conn, "gtfs_pulled_at", __import__("datetime").datetime.now(
         __import__("datetime").timezone.utc).isoformat())
     set_meta(conn, "gtfs_tag", tag)
+    set_meta(conn, "gtfs_asset_sha256", asset["sha256"])
+    set_meta(conn, "gtfs_asset_url", asset["url"])
     conn.commit()
     stats(conn)
     return True
