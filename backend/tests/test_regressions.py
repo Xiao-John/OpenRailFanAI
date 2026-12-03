@@ -5,10 +5,11 @@
 2. 结构化输出为"合法 JSON 但非对象"时必须走 LLMUnavailable 降级（不再 AttributeError 逃逸）
 3. 流式生成被中断时必须关闭上游流（httpx 连接/socket 泄漏）
 4. web.fetch 的 SSRF 防护（环回/内网/元数据/file 协议）
-5. 响应体大小上限与"已截断"如实告知
-6. web.search 相关性闸门 + 百度兜底（修复前百度永不触发）
-7. emu.routing 车型前缀 vs 单台车组（修复前把多台合并成单一结论）
-8. 日志净化（session_id 注入）
+5. web.fetch 的每跳重定向防护与正常公网重定向
+6. 响应体大小上限与"已截断"如实告知
+7. web.search 相关性闸门 + 百度兜底（修复前百度永不触发）
+8. emu.routing 车型前缀 vs 单台车组（修复前把多台合并成单一结论）
+9. 日志净化（session_id 注入）
 
 运行：cd backend && PYTHONPATH=. .venv/bin/python tests/test_regressions.py
 """
@@ -190,7 +191,7 @@ def test_stream_closes_upstream_on_interrupt():
         settings.llm_mock = old_mock
 
 
-# ---------- 4/5. SSRF 与响应体上限 ----------
+# ---------- 4-6. SSRF、逐跳重定向与响应体上限 ----------
 
 
 def test_ssrf_guard_blocks_non_public_targets():
@@ -261,7 +262,111 @@ def test_response_size_cap_and_truncation_flag():
         server.server_close()
 
 
-# ---------- 6. web.search 相关性闸门 + 百度兜底 ----------
+def test_guarded_redirect_rejects_private_next_hop():
+    """公网入口重定向到环回地址时，必须在第二次连接前拒绝。"""
+    import httpx
+
+    from app.tools import _http
+
+    requested: list[str] = []
+    checked: list[str] = []
+
+    async def handler(request: httpx.Request) -> httpx.Response:
+        requested.append(str(request.url))
+        return httpx.Response(
+            302,
+            headers={"Location": "http://127.0.0.1/latest/meta-data/"},
+        )
+
+    async def guard(candidate: str) -> None:
+        checked.append(candidate)
+        if httpx.URL(candidate).host == "127.0.0.1":
+            raise _http.UnsafeUrlError("拒绝抓取非公网地址")
+
+    async def scenario() -> None:
+        transport = httpx.MockTransport(handler)
+        async with httpx.AsyncClient(
+            transport=transport, follow_redirects=True, trust_env=False
+        ) as client:
+            async def fake_get_client() -> httpx.AsyncClient:
+                return client
+
+            with patch.object(_http, "get_client", fake_get_client), \
+                 patch.object(_http, "assert_public_url_async", guard):
+                try:
+                    await _http.get_text_ex("https://public.example/start")
+                except _http.UnsafeUrlError:
+                    return
+                raise AssertionError("私网重定向目标未被安全策略拒绝")
+
+    asyncio.run(scenario())
+    assert requested == ["https://public.example/start"]
+    assert checked == [
+        "https://public.example/start",
+        "http://127.0.0.1/latest/meta-data/",
+    ]
+
+
+def test_guarded_public_redirect_preserves_fetch_semantics():
+    """正常公网重定向仍返回正文，但显式凭据不得跨源转发。"""
+    import httpx
+
+    from app.tools import _http
+
+    requested: list[httpx.Request] = []
+    checked: list[str] = []
+
+    async def handler(request: httpx.Request) -> httpx.Response:
+        requested.append(request)
+        if request.url.host == "first.example":
+            return httpx.Response(
+                302,
+                headers={"Location": "https://second.example/final"},
+            )
+        return httpx.Response(
+            200,
+            content="正常重定向正文".encode(),
+            headers={"Content-Type": "text/plain; charset=utf-8"},
+        )
+
+    async def guard(candidate: str) -> None:
+        checked.append(candidate)
+
+    async def scenario() -> tuple[str, bool]:
+        transport = httpx.MockTransport(handler)
+        async with httpx.AsyncClient(
+            transport=transport, follow_redirects=True, trust_env=False
+        ) as client:
+            async def fake_get_client() -> httpx.AsyncClient:
+                return client
+
+            with patch.object(_http, "get_client", fake_get_client), \
+                 patch.object(_http, "assert_public_url_async", guard):
+                return await _http.get_text_ex(
+                    "https://first.example/start",
+                    headers={
+                        "Authorization": "Bearer secret",
+                        "Proxy-Authorization": "Basic secret",
+                        "Cookie": "session=secret",
+                    },
+                )
+
+    text, truncated = asyncio.run(scenario())
+    assert text == "正常重定向正文" and truncated is False
+    assert checked == [
+        "https://first.example/start",
+        "https://second.example/final",
+    ]
+    assert [request.url.host for request in requested] == [
+        "first.example",
+        "second.example",
+    ]
+    assert "Authorization" not in requested[1].headers
+    assert "Proxy-Authorization" not in requested[1].headers
+    assert "Cookie" not in requested[1].headers
+
+
+# ---------- 7. web.search 相关性闸门 + 百度兜底 ----------
 
 
 _BING_IRRELEVANT = """
@@ -328,7 +433,7 @@ def test_web_search_relevance_gate_and_baidu_fallback():
     print(f"[PASS] 全部引擎均无关 -> ok=False 且如实说明 -> {res3.error[:40]}…")
 
 
-# ---------- 7. emu.routing 车型前缀 vs 单台车组 ----------
+# ---------- 8. emu.routing 车型前缀 vs 单台车组 ----------
 
 
 _EMU_SERIES_PAYLOAD = [
@@ -393,7 +498,7 @@ def test_emu_routing_series_vs_exact_and_input_validation():
     print("[PASS] 车次/车组串槽位 -> 输入形态校验直接拒绝")
 
 
-# ---------- 8. 日志净化 ----------
+# ---------- 9. 日志净化 ----------
 
 
 def test_log_label_sanitized():
@@ -540,6 +645,8 @@ def main():
     test_stream_closes_upstream_on_interrupt()
     test_ssrf_guard_blocks_non_public_targets()
     test_response_size_cap_and_truncation_flag()
+    test_guarded_redirect_rejects_private_next_hop()
+    test_guarded_public_redirect_preserves_fetch_semantics()
     test_web_search_relevance_gate_and_baidu_fallback()
     test_web_search_fetches_top_pages()
     test_web_search_page_fetch_can_be_disabled()
