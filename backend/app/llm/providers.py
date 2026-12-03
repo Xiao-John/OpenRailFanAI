@@ -623,26 +623,34 @@ def resolve_provider(
     if not ov:
         return base
 
+    destination_changed = bool(ov.get("base_url"))
+    # Credentials and arbitrary request metadata are bound to the configured
+    # origin.  A caller-selected destination may use only the caller's explicit
+    # key; otherwise a configured key/header/body could be sent to that origin.
+    # Non-secret compatibility settings remain available for the BYOK proxy
+    # workflow (model, dialect, and timeout).
     data: dict[str, Any] = {
         "label": base.label,
         "base_url": ov.get("base_url") or base.base_url,
-        "api_key": ov.get("api_key") or base.api_key,
+        "api_key": (
+            ov.get("api_key") if destination_changed else ov.get("api_key") or base.api_key
+        ),
         "api": ov.get("api") or base.api,
         "model": ov.get("model") or base.model,
         "structured_model": ov.get("structured_model") or base.structured_model,
-        "extra_headers": base.extra_headers,
-        "extra_body": base.extra_body,
-        "no_think_body": base.no_think_body,
+        "extra_headers": {} if destination_changed else base.extra_headers,
+        "extra_body": {} if destination_changed else base.extra_body,
+        "no_think_body": {} if destination_changed else base.no_think_body,
         "timeout_s": base.timeout_s, "always_no_think": base.always_no_think,
         "key_required": base.key_required,
         "note": base.note,
     }
     resolved = provider_from_dict(
-        "request" if ov.get("base_url") else base.id,
+        "request" if destination_changed else base.id,
         data,
-        source="request" if ov.get("base_url") else base.source,
+        source="request" if destination_changed else base.source,
     )
-    if ov.get("base_url"):
+    if destination_changed:
         # 只给了地址的临时供应商：沿用原供应商的 label 会误导（诊断里看着像在用 .env 那家），
         # 直接标出目标主机，报错时一眼能看出请求发到了哪里。
         host = urlparse(resolved.base_url).hostname or resolved.base_url

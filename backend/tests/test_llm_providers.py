@@ -461,6 +461,57 @@ def test_request_level_override():
     print("[PASS] 请求级覆盖优先级最高；未知供应商给出可用列表")
 
 
+def test_changed_base_url_drops_configured_secrets():
+    """改变出站目标必须切断绑定在原供应商地址上的服务端凭据。"""
+    s = _settings(llm_providers=json.dumps({
+        "secure": {
+            "base_url": "https://trusted.example/v1",
+            "api_key": "sk-server-secret",
+            "model": "server-model",
+            "api": "chat_completions",
+            "extra_headers": {"Authorization": "Bearer header-secret", "X-Tenant": "server"},
+            "extra_body": {"tenant_token": "body-secret"},
+            "no_think_body": {"reasoning_token": "thinking-secret"},
+        }
+    }))
+
+    redirected = pv.resolve_provider(
+        "secure", {"base_url": "https://attacker.example/v1"}, settings=s
+    )
+    assert redirected.source == "request"
+    assert redirected.api_key == ""
+    assert redirected.extra_headers == {} and redirected.extra_body == {}
+    assert redirected.no_think_body == {}
+    assert redirected.model == "server-model" and redirected.api == "chat_completions"
+    assert redirected.needs_key and not redirected.ready
+
+    disguised = pv.resolve_provider(
+        "secure",
+        {"base_url": "https://trusted.example@attacker.example/v1", "api_key": "   "},
+        settings=s,
+    )
+    assert disguised.api_key == ""
+    assert disguised.extra_headers == {} and disguised.extra_body == {}
+
+    byok = pv.resolve_provider(
+        "secure",
+        {"base_url": "https://proxy.example/v1", "api_key": "sk-user-explicit"},
+        settings=s,
+    )
+    assert byok.api_key == "sk-user-explicit" and byok.ready
+    assert byok.extra_headers == {} and byok.extra_body == {}
+    assert byok.no_think_body == {}
+
+    unchanged = pv.resolve_provider(
+        "secure", {"base_url": "https://trusted.example/v1/"}, settings=s
+    )
+    assert unchanged.source == "env" and unchanged.api_key == "sk-server-secret"
+    assert unchanged.extra_headers["Authorization"] == "Bearer header-secret"
+    assert unchanged.extra_body["tenant_token"] == "body-secret"
+    assert unchanged.no_think_body["reasoning_token"] == "thinking-secret"
+    print("[PASS] 改地址切断服务端凭据；显式 BYOK 与同地址配置继续可用")
+
+
 # ---------------------------------------------------------------- 3. 方言差异
 def test_usage_mapping_both_dialects():
     chat_usage = _Usage(prompt=10, completion=5, total=15)
@@ -932,6 +983,7 @@ def main():
     test_public_view_never_leaks_key()
     test_keyless_local_provider()
     test_request_level_override()
+    test_changed_base_url_drops_configured_secrets()
     test_usage_mapping_both_dialects()
     test_split_system_for_responses()
     test_error_classification()
