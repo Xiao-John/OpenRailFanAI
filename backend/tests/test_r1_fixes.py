@@ -12,6 +12,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 from unittest.mock import patch
 
 from app.pipeline import retrieve as retrieve_mod
@@ -154,16 +155,31 @@ class _FakeClient:
         payload = self._payload.get(code, [])
         return _FakeResp(payload)
 
+    def stream(self, _method: str, url: str, **_kw):
+        code = url.rstrip("/").split("/")[-1]
+        return _FakeResp(self._payload.get(code, []))
+
 
 class _FakeResp:
     def __init__(self, payload):
         self._payload = payload
+        self._body = json.dumps(payload, ensure_ascii=False).encode()
+        self.headers = {"content-length": str(len(self._body))}
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *_exc):
+        return False
 
     def raise_for_status(self) -> None:
         return None
 
     def json(self):
         return self._payload
+
+    async def aiter_bytes(self, chunk_size=None):
+        yield self._body
 
 
 # ---------- 1. D06：次日值结构性隔离 ----------

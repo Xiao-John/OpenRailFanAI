@@ -24,10 +24,22 @@ from unittest.mock import patch
 
 
 class _FakeResponse:
-    def __init__(self, text: str = "", payload=None, status: int = 200):
+    def __init__(self, text: str = "", payload=None, status: int = 200,
+                 headers: dict[str, str] | None = None, chunks: list[bytes] | None = None):
         self.text = text
         self._payload = payload
         self.status_code = status
+        body = json.dumps(payload, ensure_ascii=False).encode() if payload is not None else text.encode()
+        self._chunks = chunks if chunks is not None else [body]
+        self.headers = ({"content-length": str(sum(map(len, self._chunks)))}
+                        if headers is None else headers)
+        self.read_chunks = 0
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *_exc):
+        return False
 
     def raise_for_status(self) -> None:
         if self.status_code >= 400:
@@ -35,6 +47,11 @@ class _FakeResponse:
 
     def json(self):
         return self._payload
+
+    async def aiter_bytes(self, chunk_size=None):
+        for chunk in self._chunks:
+            self.read_chunks += 1
+            yield chunk
 
 
 class _FakeAsyncClient:
@@ -50,6 +67,12 @@ class _FakeAsyncClient:
         return False
 
     async def get(self, url: str, **_kw):
+        for key, resp in self._mapping.items():
+            if key in url:
+                return resp
+        raise RuntimeError(f"未预置的 URL：{url}")
+
+    def stream(self, _method: str, url: str, **_kw):
         for key, resp in self._mapping.items():
             if key in url:
                 return resp
@@ -393,6 +416,45 @@ def test_emu_routing_series_vs_exact_and_input_validation():
     print("[PASS] 车次/车组串槽位 -> 输入形态校验直接拒绝")
 
 
+def test_emu_routing_rejects_oversized_upstream_data():
+    """rail.re bodies, record collections, and fields are rejected before projection."""
+    from app.tools import emu_routing
+
+    def invoke(response: _FakeResponse):
+        async def _fake_get_client():
+            return _FakeAsyncClient({"/train/G1": response})
+
+        with patch.object(emu_routing, "get_client", _fake_get_client):
+            return asyncio.run(emu_routing.EmuRoutingTool().invoke({"train": "G1"}))
+
+    declared = _FakeResponse(payload=[], headers={"content-length": "9"})
+    with patch.object(emu_routing, "_MAX_RESPONSE_BYTES", 8):
+        result = invoke(declared)
+    assert not result.ok and "安全上限" in result.error
+    assert declared.read_chunks == 0, "oversized Content-Length must reject before reading"
+
+    chunked = _FakeResponse(headers={}, chunks=[b"1234", b"56789"])
+    with patch.object(emu_routing, "_MAX_RESPONSE_BYTES", 8):
+        result = invoke(chunked)
+    assert not result.ok and "安全上限" in result.error
+    assert chunked.read_chunks == 2, "chunked bodies must be counted while streaming"
+
+    records = _FakeResponse(payload=[
+        {"date": "2026-09-14 10:00", "emu_no": "CR400BF5033", "train_no": "G1"},
+        {"date": "2026-09-13 10:00", "emu_no": "CR400BF5033", "train_no": "G1"},
+    ])
+    with patch.object(emu_routing, "_MAX_UPSTREAM_RECORDS", 1):
+        result = invoke(records)
+    assert not result.ok and "1 条" in result.error
+
+    overlong = _FakeResponse(payload=[{
+        "date": "2026-09-14 10:00", "emu_no": "CR400BF5033", "train_no": "G1",
+        "bureau": "X" * (emu_routing._MAX_OPERATOR_CHARS + 1),
+    }])
+    result = invoke(overlong)
+    assert not result.ok and "字段" in result.error
+
+
 # ---------- 8. 日志净化 ----------
 
 
@@ -545,6 +607,7 @@ def main():
     test_web_search_page_fetch_can_be_disabled()
     test_fetch_page_reports_truncation_and_errors()
     test_emu_routing_series_vs_exact_and_input_validation()
+    test_emu_routing_rejects_oversized_upstream_data()
     test_log_label_sanitized()
     print("\nM11.1 审计修复回归测试全部通过 ✔")
 

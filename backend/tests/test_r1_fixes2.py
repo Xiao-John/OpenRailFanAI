@@ -109,17 +109,36 @@ def test_railre_404_means_not_found_not_failure():
     """K01：404 必须给出"不存在"的明确结论，而不是泛泛的"查询失败"。"""
     import httpx
 
-    class _Client:
-        async def get(self, url, **_kw):
+    class _Response:
+        headers = {}
+
+        def __init__(self, url):
+            self.url = url
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *_exc):
+            return False
+
+        def raise_for_status(self):
+            url = self.url
             req = httpx.Request("GET", url)
             resp = httpx.Response(404, request=req)
             raise httpx.HTTPStatusError("404 Not Found", request=req, response=resp)
 
+        async def aiter_bytes(self, chunk_size=None):
+            if False:
+                yield b""
+
+    class _Client:
+        def stream(self, _method, url, **_kw):
+            return _Response(url)
+
     async def _fake_get_client():
         return _Client()
 
-    # P0-2 起工具层不再各自 `httpx.AsyncClient(...)`，而是向共享入口取 client，
-    # 所以假实现挂在 `get_client` 上（`httpx.HTTPStatusError` 仍是真实类，无需替换）。
+    # 工具层从共享入口取 client 并流式读取，所以假实现覆盖 stream 上下文。
     with patch.object(er, "get_client", _fake_get_client):
         res = asyncio.run(er.EmuRoutingTool().invoke({"train": "G99999"}))
     assert res.ok is False, res
