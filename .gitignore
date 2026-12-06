@@ -27,6 +27,8 @@ secrets/
 # Node
 node_modules/
 frontend/dist/
+ios/build/
+ios/*.xcodeproj/
 
 # 系统 / 编辑器
 .DS_Store
@@ -36,6 +38,8 @@ frontend/dist/
 
 # 导出产物（本地打包，不入库）
 dist/
+ios/build/
+ios/*.xcodeproj/
 
 # Local investigation archives and generated capture runs. Keep curated evidence explicitly tracked.
 /.ai/
