@@ -107,6 +107,9 @@ class ProfileStoreTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 self.store.set_avatar(content[:-2], mime, revision, True)
             self.assertEqual(self.store.get()['revision'], revision)
+        # Valid phone JPEGs often carry trailing MPF/UltraHDR bytes after EOI (FF D9).
+        saved_trailing = self.store.set_avatar(JPEG + b'\x00\x00MPF_GAINMAP', 'image/jpeg', revision, True)
+        self.assertEqual(saved_trailing['revision'], revision + 1)
 
     def test_webp_canvas_cannot_hide_oversized_encoded_frame(self):
         chunk = bytearray(WEBP[12:])

@@ -108,7 +108,7 @@ def _integrity(content, mime, info):
                 marker = content[position]
                 position += 1
                 if marker == 0xD9:
-                    ended = position == len(content)
+                    ended = True
                     break
                 if marker == 0x01:
                     continue
@@ -121,6 +121,8 @@ def _integrity(content, mime, info):
                     start = position
                     while position < len(content):
                         if content[position] != 255:
+                            position += 1
+                        elif position+1 < len(content) and content[position+1] == 255:
                             position += 1
                         elif position+1 < len(content) and (content[position+1] == 0 or 0xD0 <= content[position+1] <= 0xD7):
                             position += 2
