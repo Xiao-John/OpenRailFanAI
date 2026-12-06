@@ -1,0 +1,89 @@
+name: Build iOS Unsigned IPA
+
+on:
+  push:
+    paths:
+      - "ios/**"
+      - "scripts/ios/**"
+      - ".github/workflows/ios-ipa.yml"
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "Optional GitHub Release tag to attach the IPA to (e.g. v2.0.0)"
+        required: false
+        default: ""
+
+permissions:
+  contents: write
+
+jobs:
+  build-ios-ipa:
+    runs-on: macos-15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Stage iOS Python runtime, backend, webapp & icons
+        run: bash scripts/ios/prepare-ios.sh
+
+      - name: Generate Xcode project
+        working-directory: ios
+        run: xcodegen generate
+
+      - name: Build unsigned arm64 iOS app
+        working-directory: ios
+        run: |
+          xcodebuild \
+            -project OpenRailFanAI.xcodeproj \
+            -scheme OpenRailFanAI \
+            -configuration Release \
+            -sdk iphoneos \
+            -arch arm64 \
+            -derivedDataPath build/DerivedData \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            build
+
+      - name: Package unsigned IPA
+        run: |
+          VERSION="$(tr -d '[:space:]' < VERSION)"
+          [ -n "$VERSION" ] || VERSION="2.0.0"
+          APP_PATH="ios/build/DerivedData/Build/Products/Release-iphoneos/OpenRailFanAI.app"
+          test -d "$APP_PATH"
+          mkdir -p dist/ios Payload
+          rm -rf Payload/*
+          cp -R "$APP_PATH" Payload/OpenRailFanAI.app
+          IPA_NAME="OpenRailFanAI-${VERSION}-ios-unsigned.ipa"
+          zip -qry "dist/ios/${IPA_NAME}" Payload
+          rm -rf Payload
+          (cd dist/ios && shasum -a 256 "${IPA_NAME}" > "${IPA_NAME}.sha256")
+          ls -lh dist/ios/
+          cat "dist/ios/${IPA_NAME}.sha256"
+          echo "IPA_NAME=${IPA_NAME}" >> "$GITHUB_ENV"
+
+      - name: Upload IPA artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: OpenRailFanAI-ios-unsigned-ipa
+          path: |
+            dist/ios/*.ipa
+            dist/ios/*.sha256
+
+      - name: Attach IPA to GitHub Release (if release_tag provided)
+        if: ${{ inputs.release_tag != '' }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release upload "${{ inputs.release_tag }}" \
+            "dist/ios/${IPA_NAME}" \
+            "dist/ios/${IPA_NAME}.sha256" \
+            --clobber

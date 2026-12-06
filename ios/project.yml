@@ -1,0 +1,50 @@
+name: OpenRailFanAI
+options:
+  bundleIdPrefix: org.openrailfanai
+  deploymentTarget:
+    iOS: "15.0"
+  xcodeVersion: "16.0"
+
+targets:
+  OpenRailFanAI:
+    type: application
+    platform: iOS
+    deploymentTarget: "15.0"
+    info:
+      path: Info.plist
+    sources:
+      - path: Sources
+      - path: build/Resources/Assets.xcassets
+      - path: build/Resources/python-stdlib
+        type: folder
+      - path: build/Resources/app_packages
+        type: folder
+      - path: build/Resources/backend
+        type: folder
+      - path: build/Resources/webapp
+        type: folder
+      - path: build/Resources/dict
+        type: folder
+    dependencies:
+      - framework: build/Frameworks/Python.xcframework
+        embed: true
+      - sdk: libz.tbd
+      - sdk: libbz2.tbd
+      - sdk: libsqlite3.tbd
+      - sdk: libiconv.tbd
+      - sdk: Foundation.framework
+      - sdk: WebKit.framework
+      - sdk: SwiftUI.framework
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: org.openrailfanai.ios
+        MARKETING_VERSION: "2.0.0"
+        CURRENT_PROJECT_VERSION: "20000"
+        SWIFT_VERSION: "5.9"
+        SWIFT_OBJC_BRIDGING_HEADER: Sources/BridgingHeader.h
+        ENABLE_BITCODE: NO
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        OTHER_LDFLAGS: "-ObjC"
+        CODE_SIGNING_ALLOWED: NO
+        CODE_SIGNING_REQUIRED: NO
+        CODE_SIGN_IDENTITY: ""
