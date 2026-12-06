@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -20,6 +21,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -34,6 +36,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 
 internal data class FareSeat(val label: String, val amount: String)
 internal data class FareReceiptRow(val description: String, val seats: List<FareSeat>)
@@ -68,27 +72,200 @@ internal object FareReceiptParser {
     }
 }
 
+private fun parseMinutesOfDay(time: String?): Int {
+    val parts = time?.trim()?.split(":") ?: return Int.MAX_VALUE
+    if (parts.size < 2) return Int.MAX_VALUE
+    val h = parts[0].toIntOrNull() ?: return Int.MAX_VALUE
+    val m = parts[1].take(2).toIntOrNull() ?: return Int.MAX_VALUE
+    return h * 60 + m
+}
+
+private fun parseDurationMinutes(duration: String?): Int {
+    val s = duration?.trim().orEmpty()
+    if (s.isEmpty()) return Int.MAX_VALUE
+    Regex("(\\d+)\\s*(?:小时|时|h|H)\\s*(\\d+)?").find(s)?.let { m ->
+        val h = m.groupValues[1].toIntOrNull() ?: 0
+        val min = m.groupValues[2].toIntOrNull() ?: 0
+        return h * 60 + min
+    }
+    Regex("^(\\d{1,2}):(\\d{2})$").find(s)?.let { m ->
+        return (m.groupValues[1].toIntOrNull() ?: 0) * 60 + (m.groupValues[2].toIntOrNull() ?: 0)
+    }
+    Regex("(\\d+)\\s*(?:分|m|M)").find(s)?.let { m ->
+        return m.groupValues[1].toIntOrNull() ?: Int.MAX_VALUE
+    }
+    return Int.MAX_VALUE
+}
+
+private fun fareAmountValue(raw: String?): Double? {
+    val s = raw?.trim().orEmpty()
+    return Regex("([0-9]+(?:\\.[0-9]+)?)").find(s)?.groupValues?.get(1)?.toDoubleOrNull()
+}
+
+private fun formatYuan(amount: Double): String {
+    val rounded = if (amount % 1.0 == 0.0) amount.toInt().toString() else String.format(java.util.Locale.US, "%.1f", amount)
+    return "¥$rounded"
+}
+
+private fun primarySeatPrice(result: FareResult, seatFilter: String): Pair<String, Double>? {
+    if (seatFilter != "lowest") {
+        val exact = result.prices.firstOrNull { it.seat == seatFilter }
+        val amt = fareAmountValue(exact?.amount)
+        if (exact != null && amt != null) return exact.seat to amt
+        return null
+    }
+    return result.prices.mapNotNull { p ->
+        fareAmountValue(p.amount)?.let { p.seat to it }
+    }.minByOrNull { it.second }
+}
+
+private fun seatAvailabilityState(result: FareResult, seatFilter: String): String? {
+    val avail = result.availability ?: return null
+    if (avail.status != "success") return null
+    val seats = if (seatFilter == "lowest") avail.seats else avail.seats.filter { it.seat == seatFilter }
+    if (seats.isEmpty()) return null
+    if (seats.any { it.status == "available" || it.status == "has_ticket" || it.availability.orEmpty().contains("有") }) return "available"
+    if (seats.any { it.status == "limited" || (it.availability?.toIntOrNull() ?: 0) > 0 }) return "limited"
+    return "sold_out"
+}
+
+/**
+ * Aggregated compact comparison board for multi-train fare queries (`>= 2` trains).
+ * Replaces vertical stacking of full cards with a single scannable RailCard + top decision anchors
+ * + sort/seat/tier/availability filters + accordion rows + fullscreen comparison sheet.
+ */
 @Composable
-fun FareResultList(results: List<TicketFareDisplay>, modifier: Modifier = Modifier) {
+fun FareResultList(
+    results: List<TicketFareDisplay>,
+    modifier: Modifier = Modifier,
+    onTrainTap: (String) -> Unit = {},
+) {
+    if (results.size <= 1) {
+        results.firstOrNull()?.let { StructuredFareCard(it.value, modifier, onTrainTap = onTrainTap) }
+        return
+    }
     var selectedBucket by remember(results) { mutableStateOf("all") }
+    var sortBy by remember(results) { mutableStateOf("time") } // "time" | "price" | "duration"
+    var seatFilter by remember(results) { mutableStateOf("lowest") }
+    var onlyAvailable by remember(results) { mutableStateOf(false) }
+    var showAll by remember(results) { mutableStateOf(false) }
+    var expandedKey by remember(results) { mutableStateOf<String?>(null) }
+    var showFullscreen by remember(results) { mutableStateOf(false) }
+
+    val availableSeatClasses = remember(results) {
+        val preferredOrder = listOf("二等座", "一等座", "商务座", "特等座", "硬卧", "软卧", "硬座", "无座")
+        val found = results.flatMap { it.value.prices.map { p -> p.seat } }.distinct()
+        found.sortedBy { s -> preferredOrder.indexOf(s).let { if (it < 0) 999 else it } }
+    }
+    val hasAvailabilityData = remember(results) {
+        results.any { it.value.availability?.status == "success" && it.value.availability.seats.isNotEmpty() }
+    }
+
+    val lowestOverall = remember(results, seatFilter) {
+        results.mapNotNull { primarySeatPrice(it.value, seatFilter)?.second }.minOrNull()
+    }
+    val fastestMinutes = remember(results) {
+        results.map { parseDurationMinutes(it.value.duration) }.filter { it < Int.MAX_VALUE }.minOrNull()
+    }
+    val fastestLabel = remember(results, fastestMinutes) {
+        results.firstOrNull { parseDurationMinutes(it.value.duration) == fastestMinutes }?.value?.duration
+    }
+    val availableTrainCount = remember(results, seatFilter) {
+        results.count { seatAvailabilityState(it.value, seatFilter) in setOf("available", "limited") }
+    }
+
     val buckets = listOf(
         "all" to "全部",
-        "high_speed" to "高速 X·G·T·K",
-        "emu" to "动集 D·C·S",
-        "conventional" to "普速 Z·N·V·Y",
+        "high_speed" to "高速",
+        "emu" to "动集",
+        "conventional" to "普速",
     )
-    val filtered = if (selectedBucket == "all") {
-        results
-    } else {
-        results.filter { RailTheme.filterBucket(it.value.trainMeta?.tier, it.value.trainCode) == selectedBucket }
+
+    val filtered = remember(results, selectedBucket, seatFilter, onlyAvailable, sortBy) {
+        results.asSequence()
+            .filter { item ->
+                selectedBucket == "all" ||
+                    RailTheme.filterBucket(item.value.trainMeta?.tier, item.value.trainCode) == selectedBucket
+            }
+            .filter { item ->
+                !onlyAvailable || seatAvailabilityState(item.value, seatFilter) in setOf("available", "limited")
+            }
+            .sortedWith(
+                when (sortBy) {
+                    "price" -> compareBy<TicketFareDisplay> { primarySeatPrice(it.value, seatFilter)?.second ?: Double.MAX_VALUE }
+                        .thenBy { parseMinutesOfDay(it.value.startTime) }
+                    "duration" -> compareBy<TicketFareDisplay> { parseDurationMinutes(it.value.duration) }
+                        .thenBy { parseMinutesOfDay(it.value.startTime) }
+                    else -> compareBy<TicketFareDisplay> { parseMinutesOfDay(it.value.startTime) }
+                }
+            )
+            .toList()
     }
-    Column(modifier.fillMaxWidth().testTag("fare-result-list"), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        if (results.size >= 2) {
+
+    val first = results.first().value
+    val routeTitle = listOfNotNull(first.fromStation?.takeIf(String::isNotBlank), first.toStation?.takeIf(String::isNotBlank))
+        .joinToString(" → ").ifBlank { "车票比价" }
+
+    RailCard(
+        modifier = modifier.fillMaxWidth().testTag("fare-result-list"),
+        contentPadding = PaddingValues(16.dp),
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            RailCardHeader(
+                title = routeTitle,
+                icon = "ticket",
+                tone = RailTone.ACCENT,
+                subtitle = listOfNotNull(first.date?.takeIf(String::isNotBlank), "共 ${results.size} 趟").joinToString(" · "),
+                trailing = {
+                    if (results.size > 5) {
+                        RailButton(
+                            label = "全屏比价",
+                            onClick = { showFullscreen = true },
+                            style = RailButtonStyle.TONAL,
+                            icon = "external-link",
+                            compact = true,
+                        )
+                    }
+                },
+            )
+
+            // Decision insight anchors
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FareAnchorTile(
+                    label = "最低价",
+                    value = lowestOverall?.let(::formatYuan) ?: "—",
+                    active = sortBy == "price",
+                    tone = RailTone.POSITIVE,
+                    onClick = { sortBy = "price" },
+                    modifier = Modifier.weight(1f),
+                )
+                FareAnchorTile(
+                    label = "最快历时",
+                    value = fastestLabel ?: "—",
+                    active = sortBy == "duration",
+                    tone = RailTone.INFO,
+                    onClick = { sortBy = "duration" },
+                    modifier = Modifier.weight(1f),
+                )
+                FareAnchorTile(
+                    label = if (hasAvailabilityData) "有票车次" else "全部车次",
+                    value = if (hasAvailabilityData) "${availableTrainCount}趟" else "${results.size}趟",
+                    active = onlyAvailable,
+                    tone = RailTone.ACCENT,
+                    onClick = { if (hasAvailabilityData) onlyAvailable = !onlyAvailable else sortBy = "time" },
+                    modifier = Modifier.weight(1f),
+                )
+            }
+
+            // Sort + speed-tier filters
             Row(
                 Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).testTag("fare-filter-row"),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
+                RailChip("发车↑", selected = sortBy == "time", onClick = { sortBy = "time" })
+                RailChip("最低价↑", selected = sortBy == "price", onClick = { sortBy = "price" })
+                RailChip("历时↑", selected = sortBy == "duration", onClick = { sortBy = "duration" })
                 buckets.forEach { (key, label) ->
                     RailChip(
                         label = label,
@@ -97,20 +274,400 @@ fun FareResultList(results: List<TicketFareDisplay>, modifier: Modifier = Modifi
                         tag = "fare-filter-$key",
                     )
                 }
+                if (hasAvailabilityData) {
+                    RailChip("只看有票", selected = onlyAvailable, onClick = { onlyAvailable = !onlyAvailable })
+                }
             }
-        }
-        if (filtered.isEmpty()) {
-            RailCard(Modifier.fillMaxWidth(), contentPadding = PaddingValues(8.dp)) {
+
+            // Seat-class switcher
+            if (availableSeatClasses.size >= 2) {
+                Row(
+                    Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    RailChip("最低席别", selected = seatFilter == "lowest", onClick = { seatFilter = "lowest" })
+                    availableSeatClasses.forEach { seat ->
+                        RailChip(seat, selected = seatFilter == seat, onClick = { seatFilter = seat })
+                    }
+                }
+            }
+
+            if (filtered.isEmpty()) {
                 RailEmptyState(
                     icon = "filter",
                     title = "暂无匹配车次",
-                    body = "当前速度等级下暂无匹配车次",
+                    body = "调整速度等级或余票筛选后查看",
                     tone = RailTone.NEUTRAL,
+                    actionLabel = "重置筛选",
+                    onAction = { selectedBucket = "all"; onlyAvailable = false; seatFilter = "lowest" },
                 )
+            } else {
+                val visible = if (showAll || filtered.size <= 5) filtered else filtered.take(5)
+                Column {
+                    visible.forEachIndexed { idx, item ->
+                        val v = item.value
+                        val rowKey = "${v.trainCode.orEmpty()}_${v.startTime.orEmpty()}_$idx"
+                        val pricePair = primarySeatPrice(v, seatFilter)
+                        val isLowest = lowestOverall != null && pricePair?.second == lowestOverall
+                        val isFastest = fastestMinutes != null && parseDurationMinutes(v.duration) == fastestMinutes
+                        CompactFareRow(
+                            value = v,
+                            seatFilter = seatFilter,
+                            pricePair = pricePair,
+                            availState = seatAvailabilityState(v, seatFilter),
+                            isLowest = isLowest,
+                            isFastest = isFastest,
+                            expanded = expandedKey == rowKey,
+                            onToggle = { expandedKey = if (expandedKey == rowKey) null else rowKey },
+                            onTrainTap = onTrainTap,
+                        )
+                        if (idx < visible.lastIndex) RailDivider()
+                    }
+                }
+
+                if (filtered.size > 5) {
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        RailButton(
+                            label = if (showAll) "收起列表" else "展开全部（余 ${filtered.size - 5} 趟）",
+                            onClick = { showAll = !showAll },
+                            modifier = Modifier.weight(1f),
+                            style = RailButtonStyle.GHOST,
+                            icon = if (showAll) "chevron-up" else "chevron-down",
+                            compact = true,
+                        )
+                        RailButton(
+                            label = "全屏比价",
+                            onClick = { showFullscreen = true },
+                            style = RailButtonStyle.TONAL,
+                            icon = "external-link",
+                            compact = true,
+                        )
+                    }
+                }
             }
-        } else {
-            filtered.forEach { item ->
-                StructuredFareCard(item.value)
+        }
+    }
+
+    if (showFullscreen) {
+        FareFullscreenCompareDialog(
+            title = routeTitle,
+            date = first.date,
+            results = results,
+            initialSort = sortBy,
+            initialSeat = seatFilter,
+            initialBucket = selectedBucket,
+            initialOnlyAvailable = onlyAvailable,
+            availableSeatClasses = availableSeatClasses,
+            hasAvailabilityData = hasAvailabilityData,
+            onTrainTap = { code -> showFullscreen = false; onTrainTap(code) },
+            onDismiss = { showFullscreen = false },
+        )
+    }
+}
+
+@Composable
+private fun FareAnchorTile(
+    label: String,
+    value: String,
+    active: Boolean,
+    tone: RailTone,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val (bg, fg) = if (active) tone.colors() else RailTheme.surfaceVariant to RailTheme.inkPrimary
+    val shape = RoundedCornerShape(12.dp)
+    Column(
+        modifier
+            .heightIn(min = 54.dp)
+            .clip(shape)
+            .background(bg)
+            .clickable(role = Role.Button, onClick = onClick)
+            .padding(horizontal = 10.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+        BasicText(label, maxLines = 1, style = RailTheme.captionStyle(if (active) fg else RailTheme.inkTertiary))
+        BasicText(
+            value,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            style = RailTheme.tabularStyle(if (active) fg else RailTheme.inkPrimary, sizeSp = 15f, weight = FontWeight.Bold),
+        )
+    }
+}
+
+@Composable
+private fun CompactFareRow(
+    value: FareResult,
+    seatFilter: String,
+    pricePair: Pair<String, Double>?,
+    availState: String?,
+    isLowest: Boolean,
+    isFastest: Boolean,
+    expanded: Boolean,
+    onToggle: () -> Unit,
+    onTrainTap: (String) -> Unit,
+) {
+    Column(Modifier.fillMaxWidth()) {
+        Row(
+            Modifier.fillMaxWidth()
+                .heightIn(min = 64.dp)
+                .clip(RoundedCornerShape(12.dp))
+                .clickable(role = Role.Button, onClick = onToggle)
+                .padding(vertical = 10.dp, horizontal = 2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    BasicText(
+                        "${value.startTime ?: "--:--"} → ${value.arriveTime ?: "--:--"}",
+                        style = RailTheme.tabularStyle(RailTheme.inkPrimary, sizeSp = 15.5f, weight = FontWeight.Bold),
+                    )
+                    TrainTierBadge(
+                        trainCode = value.trainCode ?: "车次",
+                        trainMeta = value.trainMeta,
+                    )
+                }
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    BasicText(
+                        listOfNotNull(
+                            listOfNotNull(value.fromStation, value.toStation).takeIf { it.size == 2 }?.joinToString("→"),
+                            value.duration,
+                        ).joinToString(" · "),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false),
+                        style = RailTheme.captionStyle(RailTheme.inkSecondary),
+                    )
+                    if (isLowest) RailStatusPill("最低", tone = RailTone.POSITIVE)
+                    if (isFastest) RailStatusPill("最快", tone = RailTone.INFO)
+                }
+            }
+
+            Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                BasicText(
+                    pricePair?.let { formatYuan(it.second) } ?: "—",
+                    style = RailTheme.tabularStyle(
+                        if (isLowest) RailTheme.positive else RailTheme.inkPrimary,
+                        sizeSp = 17f,
+                        weight = FontWeight.Bold,
+                    ),
+                )
+                val seatNote = buildString {
+                    val label = if (seatFilter == "lowest") pricePair?.first.orEmpty() else seatFilter
+                    if (label.isNotBlank()) append(label)
+                    when (availState) {
+                        "available" -> append(if (isNotEmpty()) " · 有票" else "有票")
+                        "limited" -> append(if (isNotEmpty()) " · 少量" else "少量")
+                        "sold_out" -> append(if (isNotEmpty()) " · 候补" else "候补")
+                    }
+                }
+                if (seatNote.isNotBlank()) {
+                    BasicText(
+                        seatNote,
+                        style = RailTheme.captionStyle(
+                            when (availState) {
+                                "available" -> RailTheme.positive
+                                "limited" -> RailTheme.warning
+                                "sold_out" -> RailTheme.inkTertiary
+                                else -> RailTheme.inkSecondary
+                            }
+                        ),
+                    )
+                }
+            }
+            RailIcon(if (expanded) "chevron-up" else "chevron-down", Modifier.size(16.dp), RailTheme.inkTertiary)
+        }
+
+        RailReveal(expanded) {
+            Column(
+                Modifier.fillMaxWidth()
+                    .padding(bottom = 10.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(RailTheme.surfaceVariant)
+                    .padding(12.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Row(
+                    Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    value.prices.forEach { p ->
+                        val seatAvail = value.availability?.seats?.firstOrNull { it.seat == p.seat }
+                        Column(
+                            Modifier.clip(RoundedCornerShape(10.dp))
+                                .background(RailTheme.surface)
+                                .padding(horizontal = 10.dp, vertical = 7.dp),
+                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                        ) {
+                            BasicText(p.seat, style = RailTheme.captionStyle(RailTheme.inkSecondary))
+                            BasicText(
+                                fareAmountValue(p.amount)?.let(::formatYuan) ?: (p.amount ?: "—"),
+                                style = RailTheme.tabularStyle(RailTheme.inkPrimary, sizeSp = 14f, weight = FontWeight.Bold),
+                            )
+                            seatAvail?.let { sa ->
+                                BasicText(
+                                    sa.availability?.takeIf(String::isNotBlank) ?: sa.status,
+                                    style = RailTheme.captionStyle(
+                                        when (sa.status) {
+                                            "available", "has_ticket" -> RailTheme.positive
+                                            "limited" -> RailTheme.warning
+                                            else -> RailTheme.inkTertiary
+                                        }
+                                    ),
+                                )
+                            }
+                        }
+                    }
+                }
+                value.trainCode?.takeIf(String::isNotBlank)?.let { code ->
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                        RailButton(
+                            label = "查看 $code 详情",
+                            onClick = { onTrainTap(code) },
+                            style = RailButtonStyle.TONAL,
+                            icon = "train",
+                            compact = true,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun FareFullscreenCompareDialog(
+    title: String,
+    date: String?,
+    results: List<TicketFareDisplay>,
+    initialSort: String,
+    initialSeat: String,
+    initialBucket: String,
+    initialOnlyAvailable: Boolean,
+    availableSeatClasses: List<String>,
+    hasAvailabilityData: Boolean,
+    onTrainTap: (String) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    var sortBy by remember { mutableStateOf(initialSort) }
+    var seatFilter by remember { mutableStateOf(initialSeat) }
+    var bucket by remember { mutableStateOf(initialBucket) }
+    var onlyAvailable by remember { mutableStateOf(initialOnlyAvailable) }
+    var timeSlot by remember { mutableStateOf("all") } // all | morning | afternoon | evening
+    var fromFilter by remember { mutableStateOf("all") }
+    var expandedKey by remember { mutableStateOf<String?>(null) }
+
+    val fromStations = remember(results) {
+        results.mapNotNull { it.value.fromStation?.takeIf(String::isNotBlank) }.distinct()
+    }
+    val lowestOverall = remember(results, seatFilter) {
+        results.mapNotNull { primarySeatPrice(it.value, seatFilter)?.second }.minOrNull()
+    }
+    val fastestMinutes = remember(results) {
+        results.map { parseDurationMinutes(it.value.duration) }.filter { it < Int.MAX_VALUE }.minOrNull()
+    }
+
+    val filtered = remember(results, bucket, seatFilter, onlyAvailable, timeSlot, fromFilter, sortBy) {
+        results.asSequence()
+            .filter { bucket == "all" || RailTheme.filterBucket(it.value.trainMeta?.tier, it.value.trainCode) == bucket }
+            .filter { !onlyAvailable || seatAvailabilityState(it.value, seatFilter) in setOf("available", "limited") }
+            .filter { fromFilter == "all" || it.value.fromStation == fromFilter }
+            .filter {
+                val mins = parseMinutesOfDay(it.value.startTime)
+                when (timeSlot) {
+                    "morning" -> mins < 12 * 60
+                    "afternoon" -> mins in (12 * 60) until (18 * 60)
+                    "evening" -> mins >= 18 * 60
+                    else -> true
+                }
+            }
+            .sortedWith(
+                when (sortBy) {
+                    "price" -> compareBy<TicketFareDisplay> { primarySeatPrice(it.value, seatFilter)?.second ?: Double.MAX_VALUE }
+                        .thenBy { parseMinutesOfDay(it.value.startTime) }
+                    "duration" -> compareBy<TicketFareDisplay> { parseDurationMinutes(it.value.duration) }
+                        .thenBy { parseMinutesOfDay(it.value.startTime) }
+                    else -> compareBy<TicketFareDisplay> { parseMinutesOfDay(it.value.startTime) }
+                }
+            )
+            .toList()
+    }
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false),
+    ) {
+        Column(
+            Modifier.fillMaxSize()
+                .background(RailTheme.canvas)
+                .padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            RailTopBar(
+                title = title,
+                subtitle = listOfNotNull(date, "筛选后 ${filtered.size} / ${results.size} 趟").joinToString(" · "),
+                onBack = onDismiss,
+            )
+            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                RailChip("发车↑", selected = sortBy == "time", onClick = { sortBy = "time" })
+                RailChip("最低价↑", selected = sortBy == "price", onClick = { sortBy = "price" })
+                RailChip("历时↑", selected = sortBy == "duration", onClick = { sortBy = "duration" })
+                if (hasAvailabilityData) RailChip("只看有票", selected = onlyAvailable, onClick = { onlyAvailable = !onlyAvailable })
+            }
+            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                listOf("all" to "全天", "morning" to "上午", "afternoon" to "下午", "evening" to "晚间").forEach { (k, l) ->
+                    RailChip(l, selected = timeSlot == k, onClick = { timeSlot = k })
+                }
+                if (fromStations.size >= 2) {
+                    RailChip("全部发站", selected = fromFilter == "all", onClick = { fromFilter = "all" })
+                    fromStations.forEach { st ->
+                        RailChip(st, selected = fromFilter == st, onClick = { fromFilter = st })
+                    }
+                }
+            }
+            if (availableSeatClasses.size >= 2) {
+                Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    RailChip("最低席别", selected = seatFilter == "lowest", onClick = { seatFilter = "lowest" })
+                    availableSeatClasses.forEach { seat ->
+                        RailChip(seat, selected = seatFilter == seat, onClick = { seatFilter = seat })
+                    }
+                }
+            }
+            RailCard(Modifier.weight(1f).fillMaxWidth(), contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp)) {
+                if (filtered.isEmpty()) {
+                    RailEmptyState(icon = "filter", title = "没有符合条件的车次", body = "放宽时段、车站或余票筛选后再试")
+                } else {
+                    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
+                        filtered.forEachIndexed { idx, item ->
+                            val v = item.value
+                            val key = "fs_${v.trainCode}_${v.startTime}_$idx"
+                            val pricePair = primarySeatPrice(v, seatFilter)
+                            CompactFareRow(
+                                value = v,
+                                seatFilter = seatFilter,
+                                pricePair = pricePair,
+                                availState = seatAvailabilityState(v, seatFilter),
+                                isLowest = lowestOverall != null && pricePair?.second == lowestOverall,
+                                isFastest = fastestMinutes != null && parseDurationMinutes(v.duration) == fastestMinutes,
+                                expanded = expandedKey == key,
+                                onToggle = { expandedKey = if (expandedKey == key) null else key },
+                                onTrainTap = onTrainTap,
+                            )
+                            if (idx < filtered.lastIndex) RailDivider()
+                        }
+                    }
+                }
             }
         }
     }

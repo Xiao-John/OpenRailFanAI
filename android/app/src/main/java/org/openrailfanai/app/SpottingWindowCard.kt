@@ -35,7 +35,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 
-private const val SPOTTING_COLLAPSE_LIMIT = 10
+private const val SPOTTING_COLLAPSE_LIMIT = 5
 
 private fun spottingLightIcon(windowLabel: String?, sampleTime: String?): String {
     val label = windowLabel.orEmpty()

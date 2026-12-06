@@ -699,7 +699,9 @@ private fun BatchCard(
 ) {
     val scheduleItems = value.items.filterIsInstance<TrainScheduleDisplay>()
     val succeeded = scheduleItems.count { it.value.status == "success" }
-    Column(modifier.fillMaxWidth().testTag("batch-result"), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    var expandedTrain by remember(value) { mutableStateOf<String?>(null) }
+    var showAll by remember(value) { mutableStateOf(false) }
+    Column(modifier.fillMaxWidth().testTag("batch-result"), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         RailCard(
             modifier = Modifier.fillMaxWidth(),
             contentPadding = PaddingValues(16.dp),
@@ -712,43 +714,90 @@ private fun BatchCard(
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     RailIconTile("list", tone = RailTone.ACCENT, size = 36.dp, iconSize = 18.dp)
-                    BasicText(
-                        "时刻查询",
-                        Modifier.weight(1f).testTag("batch-heading"),
-                        style = RailTheme.titleStyle(),
-                    )
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        BasicText(
+                            "时刻对比",
+                            Modifier.testTag("batch-heading"),
+                            style = RailTheme.titleStyle(),
+                        )
+                        BasicText(
+                            "点击任意车次展开完整停站时刻",
+                            style = RailTheme.captionStyle(),
+                        )
+                    }
                     RailStatusPill(
                         text = "$succeeded / ${value.items.size} 已返回",
                         tone = if (succeeded == value.items.size) RailTone.POSITIVE else RailTone.WARNING,
                         modifier = Modifier.testTag("batch-count"),
                     )
                 }
+                val visibleItems = if (showAll || scheduleItems.size <= 5) scheduleItems else scheduleItems.take(5)
                 Column(Modifier.fillMaxWidth()) {
-                    scheduleItems.forEachIndexed { index, item ->
-                        val trainCode = item.value.trainCode ?: "unknown"
-                        Row(
-                            Modifier.fillMaxWidth()
-                                .heightIn(min = 44.dp)
-                                .testTag("batch-row-$trainCode"),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                        ) {
-                            BasicText(
-                                item.value.trainCode ?: "—",
-                                Modifier.weight(1f).testTag("batch-train-$trainCode"),
-                                style = RailTheme.tabularStyle(RailTheme.inkPrimary, sizeSp = 15f, weight = FontWeight.SemiBold),
-                            )
-                            BatchItemStatus(item.value.status, trainCode)
+                    visibleItems.forEachIndexed { index, item ->
+                        val s = item.value
+                        val trainCode = s.trainCode ?: "unknown"
+                        val key = "${trainCode}_$index"
+                        val isOpen = expandedTrain == key
+                        Column(Modifier.fillMaxWidth()) {
+                            Row(
+                                Modifier.fillMaxWidth()
+                                    .heightIn(min = 58.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .clickable(role = Role.Button) { expandedTrain = if (isOpen) null else key }
+                                    .testTag("batch-row-$trainCode")
+                                    .padding(vertical = 8.dp, horizontal = 2.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    ) {
+                                        BasicText(
+                                            s.trainCode ?: "—",
+                                            Modifier.testTag("batch-train-$trainCode"),
+                                            style = RailTheme.tabularStyle(RailTheme.inkPrimary, sizeSp = 15f, weight = FontWeight.Bold),
+                                        )
+                                        if (!s.startTime.isNullOrBlank() || !s.arriveTime.isNullOrBlank()) {
+                                            BasicText(
+                                                "${s.startTime ?: "--:--"} → ${s.arriveTime ?: "--:--"}",
+                                                style = RailTheme.tabularStyle(RailTheme.inkSecondary, sizeSp = 13.5f, weight = FontWeight.Medium),
+                                            )
+                                        }
+                                    }
+                                    val sub = listOfNotNull(
+                                        listOfNotNull(s.fromStation, s.toStation).takeIf { it.size == 2 }?.joinToString("→"),
+                                        s.duration,
+                                        s.stops.takeIf { it.isNotEmpty() }?.let { "${it.size}站" },
+                                    ).joinToString(" · ")
+                                    if (sub.isNotBlank()) {
+                                        BasicText(sub, maxLines = 1, overflow = TextOverflow.Ellipsis, style = RailTheme.captionStyle())
+                                    }
+                                }
+                                BatchItemStatus(s.status, trainCode)
+                                RailIcon(if (isOpen) "chevron-up" else "chevron-down", Modifier.size(16.dp), RailTheme.inkTertiary)
+                            }
+                            RailReveal(isOpen) {
+                                Box(Modifier.fillMaxWidth().padding(bottom = 10.dp)) {
+                                    ScheduleCard(s, request, Modifier, onTrainTap = onTrainTap)
+                                }
+                            }
                         }
-                        if (index < scheduleItems.lastIndex) RailDivider()
+                        if (index < visibleItems.lastIndex) RailDivider()
                     }
                 }
+                if (scheduleItems.size > 5) {
+                    RailButton(
+                        label = if (showAll) "收起列表" else "展开全部 ${scheduleItems.size} 趟",
+                        onClick = { showAll = !showAll },
+                        modifier = Modifier.fillMaxWidth(),
+                        style = RailButtonStyle.GHOST,
+                        icon = if (showAll) "chevron-up" else "chevron-down",
+                        compact = true,
+                    )
+                }
             }
-        }
-
-        // The summary reports task status; each item still owns its complete timetable.
-        scheduleItems.forEach { item ->
-            ScheduleCard(item.value, request, Modifier, onTrainTap = onTrainTap)
         }
 
         val failed = scheduleItems.filter { it.value.status == "failed" }
