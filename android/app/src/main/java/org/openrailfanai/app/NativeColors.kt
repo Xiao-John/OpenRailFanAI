@@ -10,13 +10,13 @@ object NativeColors {
     var preference by mutableStateOf("auto")
     var systemDark by mutableStateOf(false)
     val dark: Boolean get() = preference == "dark" || (preference == "auto" && systemDark)
-    val ink: Color get() = if (dark) Color(0xFFE6ECF8) else Color(0xFF0B1738)
-    val muted: Color get() = if (dark) Color(0xFFA8B7D1) else Color(0xFF526783)
-    val line: Color get() = if (dark) Color(0xFF35435A) else Color(0xFFC5D1E2)
-    val blue: Color get() = Color(0xFF2563EB)
-    val panel: Color get() = if (dark) Color(0xFF202B3C) else Color(0xFFF2F6FB)
-    val surface: Color get() = if (dark) Color(0xFF172131) else Color.White
-    val background: Color get() = if (dark) Color(0xFF101827) else Color(0xFFF8FAFD)
-    val selected: Color get() = if (dark) Color(0xFF203B69) else Color(0xFFEAF2FF)
-    val danger: Color get() = Color(0xFFF0524F)
+    val ink: Color get() = RailTheme.inkPrimary
+    val muted: Color get() = RailTheme.inkSecondary
+    val line: Color get() = RailTheme.outlineSubtle
+    val blue: Color get() = RailTheme.accent
+    val panel: Color get() = RailTheme.surfaceVariant
+    val surface: Color get() = RailTheme.surface
+    val background: Color get() = RailTheme.canvas
+    val selected: Color get() = RailTheme.accentContainer
+    val danger: Color get() = RailTheme.danger
 }

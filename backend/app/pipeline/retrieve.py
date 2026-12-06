@@ -41,7 +41,7 @@ _log = logging.getLogger("railfan.retrieve")
 
 # 车型/车组号（CR400AF / CRH2A / CR400BFA5054 等）—— 不是站名
 _EMU_LIKE_RE = re.compile(r"^(CR|CRH)[0-9A-Za-z\-]*$", re.I)
-_MULTI_TRAIN_RE = re.compile(r"(?<![A-Za-z0-9])(?:0?[GDCTZKYSLBN]\d{1,5}[A-Z]?|\d{1,4}(?=次))(?![A-Za-z0-9])", re.I)
+_MULTI_TRAIN_RE = re.compile(r"(?<![A-Za-z0-9])(?:0?[GDCTZKYSLBNV]\d{1,5}[A-Z]?|\d{1,4}(?=次))(?![A-Za-z0-9])", re.I)
 _FARE_RE = re.compile(r"(票价|票多少钱|多少钱|价格|票面价)")
 
 # 站名/电报码类事实词：这类问题即使被判为 knowledge，也必须走站点库精确查表
@@ -232,6 +232,9 @@ def _parse_train_type(*texts: str | None) -> str:
     blob = " ".join(t for t in texts if t)
     for words, ttype in _TYPE_KEYWORDS:
         if any(w in blob for w in words):
+            from app.fuck_cr import Mode, selected_mode
+            if selected_mode() is Mode.PHASE1:
+                return {"K": "K,V", "T": "T,N", "K,T,Z": "K,T,Z,N,V,Y"}.get(ttype, ttype)
             return ttype
     return ""
 
@@ -245,7 +248,7 @@ def _train_code_from_message(message: str) -> str | None:
     code = extract_train_code(message)
     if code:
         return code
-    m = re.match(r"^\s*(\d{1,4})(?!\d)", message or "")
+    m = re.match(r"^\s*(\d{1,4})(?![A-Za-z0-9_-])", message or "")
     if m:
         num = m.group(1)
         if not re.match(r"^(?:19|20)\d{2}$", num):     # 年份形态不算车次
@@ -420,7 +423,7 @@ async def retrieve(
 
     requested_trains = list(dict.fromkeys(
         m.group(0).upper() for m in _MULTI_TRAIN_RE.finditer(message or "")
-        if not re.fullmatch(r"(?:19|20)\d{2}", m.group(0))
+        if rt.is_train_code(m.group(0))
     ))
     if not requested_trains and tgt:
         requested_trains = [tgt]
@@ -756,7 +759,7 @@ async def retrieve(
     plan = _plan(intent)
     if isinstance(display_action, dict) and display_action.get("kind") == "train_schedule_batch":
         trains = list(dict.fromkeys(str(code).strip().upper() for code in display_action.get("trains", [])
-                                    if re.fullmatch(r"(?:0?[GDCTZKYSLBN]\d{1,5}[A-Z]?|\d{1,4})", str(code).strip(), re.I)))
+                                    if rt.is_train_code(str(code))))
         date_value = display_action.get("date")
         plan = [("train.schedule", {"train": code, "date": date_value, "include_reference": True})
                 for code in trains]
@@ -785,7 +788,7 @@ async def retrieve(
     # 结构化 UI 动作优先于模型意图路由，车次列表始终由参数提供。
     if isinstance(display_action, dict) and display_action.get("kind") == "train_schedule_batch":
         action_trains = list(dict.fromkeys(str(code).strip().upper() for code in display_action.get("trains", [])
-                                           if re.fullmatch(r"(?:0?[GDCTZKYSLBN]\d{1,5}[A-Z]?|\d{1,4})", str(code).strip(), re.I)))
+                                           if rt.is_train_code(str(code))))
         plan = [("train.schedule", {"train": code, "date": display_action.get("date"), "include_reference": True})
                 for code in action_trains]
     elif isinstance(display_action, dict) and display_action.get("kind") == "emu_routing":

@@ -58,6 +58,14 @@ _ENDPOINT_SUFFIXES = ("/chat/completions", "/responses", "/completions")
 # model 为空串表示"该供应商模型名需用户自填"（多为按账号/组织命名，
 # 例如 SiliconFlow 的 `deepseek-ai/DeepSeek-V3`），避免写死一个错的名字把人误导。
 BUILTIN_PROVIDERS: dict[str, dict[str, Any]] = {
+    "xiaomimimo": {
+        "label": "小米 Xiaomi MiMo",
+        "base_url": "https://api.xiaomimimo.com/v1",
+        "model": "mimo-v2.6-flash",
+        "api": "chat_completions",
+        "no_think_body": {"thinking": {"type": "disabled"}},
+        "note": "小米官方直连，默认 MiMo-V2.6-Flash；使用按量付费 API Key",
+    },
     "deepseek": {
         "label": "DeepSeek 官方",
         # 注意：官方 base_url **不带 /v1**（见 api-docs.deepseek.com 首次调用 API）
@@ -137,7 +145,7 @@ BUILTIN_PROVIDERS: dict[str, dict[str, Any]] = {
 # 「添加提供方」里首屏推荐的几家：常见、开箱可用。
 # 其余预设（openrouter / gemini / moonshot / 本地推理…）不占首屏 —— 设置页给的是选择，不是考据。
 FEATURED_PROVIDERS: tuple[str, ...] = (
-    "openai", "deepseek", "siliconflow", "dashscope", "zhipu",
+    "openai", "deepseek", "xiaomimimo", "siliconflow", "dashscope", "zhipu",
 )
 
 
@@ -235,6 +243,7 @@ class Provider:
     api: ApiDialect = "auto"
     model: str = ""
     structured_model: str = ""
+    supports_tools: bool | None = None  # None probes native support; False selects JSON protocol.
     extra_headers: dict[str, Any] = field(default_factory=dict)
     extra_body: dict[str, Any] = field(default_factory=dict)
     # 关闭"思考"时要下发的字段（结构化调用用）。留空则用通用默认 {"enable_thinking": false}。
@@ -307,6 +316,7 @@ class Provider:
             "api": self.api,
             "model": self.model,
             "structured_model": self.structured_model,
+            "supports_tools": self.supports_tools,
             "has_key": bool(self.api_key),
             "key_required": self.needs_key,
             "ready": self.ready,
@@ -327,6 +337,10 @@ def provider_from_dict(pid: str, data: dict[str, Any], *, source: str) -> Provid
     api = str(data.get("api") or data.get("dialect") or "auto").strip().lower()
     if api not in DIALECTS:
         raise ValueError(f"供应商 {pid} 的 api 非法：{api}（可选 {'/'.join(DIALECTS)}）")
+
+    supports_tools = data.get("supports_tools", data.get("supportsTools"))
+    if supports_tools is not None and not isinstance(supports_tools, bool):
+        raise ValueError("supports_tools 必须是布尔值或 null")
 
     always_no_think = bool(data.get("always_no_think", data.get("alwaysNoThink", False)))
     timeout_raw = data.get("timeout_s", data.get("timeoutS", 0)) or 0
@@ -353,6 +367,7 @@ def provider_from_dict(pid: str, data: dict[str, Any], *, source: str) -> Provid
         key_required=key_required,
         timeout_s=timeout_s,
         always_no_think=always_no_think,
+        supports_tools=supports_tools,
         source=source,
         note=str(data.get("note") or ""),
     )
@@ -365,7 +380,7 @@ def _canonical_keys(data: dict[str, Any]) -> dict[str, Any]:
         "extraHeaders": "extra_headers", "extraBody": "extra_body",
         "noThinkBody": "no_think_body",
         "keyRequired": "key_required", "dialect": "api",
-        "alwaysNoThink": "always_no_think",
+        "alwaysNoThink": "always_no_think", "supportsTools": "supports_tools",
         "timeout": "timeout_s", "timeoutS": "timeout_s",
     }
     return {alias.get(k, k): v for k, v in data.items() if k != "id"}
@@ -378,7 +393,7 @@ def _provider_to_dict(p: Provider) -> dict[str, Any]:
         "model": p.model, "structured_model": p.structured_model,
         "extra_headers": p.extra_headers, "extra_body": p.extra_body,
         "no_think_body": p.no_think_body, "timeout_s": p.timeout_s,
-        "always_no_think": p.always_no_think,
+        "always_no_think": p.always_no_think, "supports_tools": p.supports_tools,
         "key_required": p.key_required, "note": p.note,
     }
 
@@ -634,7 +649,7 @@ def resolve_provider(
         "extra_body": base.extra_body,
         "no_think_body": base.no_think_body,
         "timeout_s": base.timeout_s, "always_no_think": base.always_no_think,
-        "key_required": base.key_required,
+        "key_required": base.key_required, "supports_tools": base.supports_tools,
         "note": base.note,
     }
     resolved = provider_from_dict(

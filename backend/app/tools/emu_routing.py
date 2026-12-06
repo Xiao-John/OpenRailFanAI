@@ -20,6 +20,7 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 from urllib.parse import quote
 from datetime import date, datetime
@@ -27,7 +28,7 @@ from datetime import date, datetime
 import httpx
 
 from app.config import get_settings
-from app.dates import normalize_date, railway_today
+from app.dates import normalize_date, railway_today, resolve_date
 from app.tools._http import BROWSER_HEADERS, format_error, get_client
 from app.tools import _rt12306 as rt
 from app.tools.base import Tool, ToolResult
@@ -35,7 +36,7 @@ from app.tools.base import Tool, ToolResult
 # 车次号与动车组判定统一来自 _rt12306（含普速 K/T/Z 与纯数字车次），避免两处口径漂移
 from app.tools._rt12306 import (  # noqa: E402
     _EMU_TYPE_RE,
-    _TRAIN_CODE_RE,
+    is_train_code,
 )
 
 # 车组号（紧凑形态）：CR400BFA5054 / CR400AF0207 / CRH2A2034 等
@@ -86,10 +87,16 @@ class EmuRoutingTool(Tool):
         # 未指定时默认聚焦今天（见下方 focus_date 逻辑）
         target_date = normalize_date(params.get("date") or params.get("time"), default_today=False)
 
+        raw_day = params.get("date") or params.get("time")
+        if raw_day and not resolve_date(raw_day)[1]:
+            return ToolResult(ok=False, status="error", error="无法识别业务日期，请提供 YYYY-MM-DD")
+        if target_date and target_date > railway_today().isoformat():
+            return ToolResult(ok=False, status="error", error="未来日期尚无交路记录，请查询今天或历史日期")
+
         # 未显式给出时，从 target/query 猜测类型
         raw_query = (params.get("query") or params.get("target") or "").strip()
         if not train and not emu_raw and raw_query:
-            if re.match(r"^0?[GDC]\d{1,4}", raw_query, re.I):
+            if is_train_code(raw_query):
                 train = raw_query.upper()
             else:
                 emu_raw = raw_query.upper()
@@ -100,13 +107,16 @@ class EmuRoutingTool(Tool):
         # ---- 输入形态校验（避免"车次/车组"串槽位后发出无意义请求）----
         emu_key = re.sub(r"[\s\-]", "", emu_raw)      # 去空格与连字符，得到紧凑形态
         if train:
-            if not _TRAIN_CODE_RE.match(train):
+            if not is_train_code(train):
                 return ToolResult(
                     ok=False,
                     error=f"车次号格式不正确：{train}",
                     note="车次形如 G1 / D27 / C1234 / K53 / 1461；若要查车组请用 emu_no 参数",
                 )
-            if not _EMU_TYPE_RE.match(train):
+            from app.rail_code import routing_supported
+            supported = (bool(_EMU_TYPE_RE.match(train)) if os.environ.get("APP_VARIANT", "main").lower() == "lm"
+                         else routing_supported(train, target_date or railway_today().isoformat()))
+            if not supported:
                 # 普速（K/T/Z/纯数字等）：rail.re 交路库只收录动车组担当，
                 # 这里**如实说明数据源边界**，而不是报"格式不正确"或"查询失败"。
                 return ToolResult(
@@ -148,7 +158,9 @@ class EmuRoutingTool(Tool):
             if status == 404:
                 # 明确的"不存在"结论（R1 K01：直连 rail.re 对 G99999 返回 404）
                 return ToolResult(
-                    ok=False,
+                    ok=False, status="empty",
+                    data={"kind": kind, "query": train or emu_key, "focus_date": target_date or railway_today().isoformat(), "records": []},
+                    sources=[url],
                     error=f"rail.re 交路库中不存在{kind_label} {train or emu_key}（HTTP 404）",
                     note=(
                         "该车次/车组在 rail.re 交路库中没有记录：可能是车次号有误、"
@@ -173,9 +185,13 @@ class EmuRoutingTool(Tool):
                 note="站点可能不可达；rail.re 需浏览器级请求头与境内网络",
             )
 
-        if not isinstance(payload, list) or not payload:
+        if not isinstance(payload, list):
+            return ToolResult(ok=False, status="error", error="rail.re 交路响应格式无效")
+        if not payload:
             return ToolResult(
-                ok=False,
+                ok=False, status="empty",
+                data={"kind": kind, "query": train or emu_key, "focus_date": target_date or railway_today().isoformat(), "records": []},
+                sources=[url],
                 error=f"rail.re 未返回 {train or emu_key} 的交路记录",
                 note="该车次/车组可能暂无收录记录",
             )

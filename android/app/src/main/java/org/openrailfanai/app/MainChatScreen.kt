@@ -65,6 +65,13 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.sp
 import org.json.JSONObject
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.first
@@ -82,6 +89,7 @@ internal fun MainChatScreen(
     input: String,
     onInputChange: (String) -> Unit,
     onOpenHistory: () -> Unit,
+    onRailCodeLookup: (() -> Unit)? = null,
     onNewConversation: () -> Unit,
     onSubmit: () -> Unit,
     onStop: () -> Unit,
@@ -112,6 +120,15 @@ internal fun MainChatScreen(
     thinkingEnabled: Boolean = false,
     onThinkingEnabledChange: (Boolean) -> Unit = {},
     thinkingDefaultCollapsed: Boolean = true,
+    onTrainTap: (String) -> Unit = {},
+    onSaveRailLogEntry: (RailLogEntry) -> Unit = {},
+    pendingUiContext: UiContextPayload? = null,
+    onClearUiContext: () -> Unit = {},
+    memorySessionId: String? = null,
+    excludedMemoryIds: Set<String> = emptySet(),
+    onToggleExcludeMemory: (String) -> Unit = {},
+    onClearExcludedMemories: () -> Unit = {},
+    assistantProfile: AssistantProfile = AssistantProfile(),
 ) {
     var saveMemory by remember { mutableStateOf<Pair<String, String>?>(null) }
     // 同一个阈值同时控制输入消息和回复的记忆入口。
@@ -219,45 +236,52 @@ internal fun MainChatScreen(
         }
     }
 
-    val pageModifier = modifier.fillMaxSize().background(NativeColors.background)
+    val pageModifier = modifier.fillMaxSize().background(RailTheme.canvas)
         .sidebarSwipe(opening = true, onSwipe = onOpenHistory)
     // Insets are consumed here once; the composer ends at the live safe bottom,
     // without adding a fixed gap copied from the mockup's device illustration.
     Column((if (applySystemInsets) pageModifier.windowInsetsPadding(systemInsets).imePadding() else pageModifier)
         .captureLayoutConstraints("main-safe-content", onLayoutDiagnostics)
         .testTag("main-safe-content")) {
-      Column(Modifier.fillMaxSize().railEntrance().padding(horizontal = 15.dp).testTag("main-page-content")) {
+      Column(Modifier.fillMaxSize().railEntrance().padding(horizontal = RailTheme.gutter).testTag("main-page-content")) {
         Box(
             Modifier.fillMaxWidth().height(56.dp).captureLayoutConstraints("main-topbar", onLayoutDiagnostics).testTag("main-topbar"),
         ) {
             Box(
-                Modifier.align(androidx.compose.ui.Alignment.CenterStart).requiredSize(48.dp)
+                Modifier.align(androidx.compose.ui.Alignment.CenterStart).requiredSize(44.dp)
+                    .clip(CircleShape)
                     .clickable(onClick = onOpenHistory).semantics { contentDescription = "打开侧栏"; role = Role.Button }
                     .testTag("main-sidebar-control"), contentAlignment = androidx.compose.ui.Alignment.Center,
             ) {
-                RailIcon("sidebar", Modifier.size(24.dp), NativeColors.ink, "main-sidebar-icon")
+                RailIcon("sidebar", Modifier.size(22.dp), RailTheme.inkPrimary, "main-sidebar-icon")
             }
             Row(
                 Modifier.align(androidx.compose.ui.Alignment.Center),
-                horizontalArrangement = Arrangement.spacedBy(5.appDp),
+                horizontalArrangement = Arrangement.spacedBy(7.dp),
                 verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
             ) {
-                // Source viewBox 38×40, projected from the complete 438px canvas.
-                RailIcon("train-logo", Modifier.width(36.50.appDp).height(38.42.appDp), NativeColors.blue, "main-brand-icon")
-                BasicText("RailFanAI", Modifier.testTag("main-brand-label"), style = TextStyle(color = NativeColors.ink, fontSize = 20.appSp,
-                    fontWeight = androidx.compose.ui.text.font.FontWeight.Bold))
+                RailIcon("train-logo", Modifier.width(26.dp).height(28.dp), RailTheme.accent, "main-brand-icon")
+                BasicText("RailFanAI", Modifier.testTag("main-brand-label"), style = TextStyle(
+                    color = RailTheme.inkPrimary,
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = (-0.3).sp,
+                ))
             }
             Box(
-                Modifier.align(androidx.compose.ui.Alignment.CenterEnd).requiredSize(48.dp)
+                Modifier.align(androidx.compose.ui.Alignment.CenterEnd).requiredSize(44.dp)
+                    .clip(CircleShape)
                     .clickable(onClick = onNewConversation).semantics { contentDescription = "新建对话"; role = Role.Button }
                     .testTag("main-new-control"),
                 contentAlignment = androidx.compose.ui.Alignment.Center,
             ) {
-                RailIcon("plus", Modifier.size(24.dp), NativeColors.ink, "main-new-icon")
+                RailIcon("plus", Modifier.size(22.dp), RailTheme.inkPrimary, "main-new-icon")
             }
         }
         if (!connected && status.isNotBlank()) {
-            BasicText(status, style = TextStyle(color = NativeColors.muted, fontSize = 14.appSp))
+            Box(Modifier.fillMaxWidth().padding(bottom = 6.dp), contentAlignment = androidx.compose.ui.Alignment.Center) {
+                RailStatusPill(status, tone = RailTone.WARNING, dot = true)
+            }
         }
         Box(Modifier.weight(1f).fillMaxWidth()
             .onSizeChanged { size ->
@@ -278,40 +302,46 @@ internal fun MainChatScreen(
             }
             .captureLayoutConstraints("main-list-container", onLayoutDiagnostics).testTag("main-list-container")) {
         if (messages.isEmpty() && !chatState.busy) {
-            ChatWelcome(onDraft = { draft -> onFollowup(draft); inputFocusRequester.requestFocus() })
+            ChatWelcome(
+                onDraft = { draft -> onFollowup(draft); inputFocusRequester.requestFocus() },
+                onRailCodeLookup = onRailCodeLookup,
+            )
         } else LazyColumn(
             state = listState,
             modifier = Modifier.fillMaxSize().captureLayoutConstraints("main-message-list", onLayoutDiagnostics).testTag("main-message-list"),
-            verticalArrangement = Arrangement.spacedBy(14.appDp),
+            contentPadding = PaddingValues(top = 6.dp, bottom = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             messages.forEachIndexed { index, message ->
                 item(key = "message-$index-${message.role}") {
                     if (message.role == "user") {
-                        val promptStyle = TextStyle(color = Color.White, fontSize = 17.5.appSp)
-                        val promptHorizontalPadding = 16.5.appDp
-                        Box(Modifier.fillMaxWidth().padding(top = 12.5.appDp)
+                        val promptStyle = TextStyle(color = RailTheme.onAccent, fontSize = 15.5.sp, lineHeight = 22.sp)
+                        val bubbleShape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp, bottomStart = 20.dp, bottomEnd = 6.dp)
+                        Box(Modifier.fillMaxWidth().padding(top = 8.dp)
                             .captureLayoutConstraints("main-user-prompt-row", onLayoutDiagnostics).testTag("main-user-prompt-row")) {
-                            Row(Modifier.fillMaxWidth().padding(end = 42.appDp), horizontalArrangement = Arrangement.End) {
+                            Row(Modifier.fillMaxWidth().padding(start = 40.dp, end = 40.dp), horizontalArrangement = Arrangement.End) {
                                 Box(
-                                    Modifier.heightIn(min = 50.appDp)
+                                    Modifier.heightIn(min = 44.dp)
                                         .captureLayoutConstraints("main-user-prompt-frame", onLayoutDiagnostics)
-                                        .background(NativeColors.blue, RoundedCornerShape(16.appDp)).testTag("main-user-prompt-frame"),
+                                        .clip(bubbleShape)
+                                        .background(RailTheme.accentFill)
+                                        .testTag("main-user-prompt-frame"),
                                     contentAlignment = androidx.compose.ui.Alignment.CenterStart,
                                 ) {
-                                    BasicText(message.content, Modifier.padding(horizontal = promptHorizontalPadding, vertical = 12.appDp)
+                                    BasicText(message.content, Modifier.padding(horizontal = 15.dp, vertical = 11.dp)
                                         .captureLayoutConstraints("main-user-prompt-text", onLayoutDiagnostics).testTag("main-user-prompt"),
                                         style = promptStyle)
                                 }
                             }
-                            Box(Modifier.align(androidx.compose.ui.Alignment.CenterEnd)
-                                .size(36.appDp).background(NativeColors.selected, CircleShape).testTag("main-user-avatar"),
+                            Box(Modifier.align(androidx.compose.ui.Alignment.BottomEnd)
+                                .size(32.dp).clip(CircleShape).background(RailTheme.surfaceVariant).testTag("main-user-avatar"),
                                 contentAlignment = androidx.compose.ui.Alignment.Center) {
-                                RailIcon("person", Modifier.size(22.appDp), NativeColors.blue, "main-user-avatar-icon")
+                                RailIcon("person", Modifier.size(17.dp), RailTheme.inkSecondary, "main-user-avatar-icon")
                             }
                         }
-                        Row(Modifier.fillMaxWidth().padding(end = 42.appDp), horizontalArrangement = Arrangement.End) {
+                        Row(Modifier.fillMaxWidth().padding(end = 40.dp), horizontalArrangement = Arrangement.End) {
                             ResultAction("修改", "edit", "user-edit-$index", iconOnly = memoryIconOnly) { onFollowup(message.content); inputFocusRequester.requestFocus() }
-                            Spacer(Modifier.width(12.dp))
+                            Spacer(Modifier.width(4.dp))
                             ResultAction("记忆", "memory", "user-memory-$index", iconOnly = memoryIconOnly) {
                                 saveMemory = message.content to "用户选定的输入消息"
                             }
@@ -319,18 +349,42 @@ internal fun MainChatScreen(
                     } else {
                         val metadata = message.meta
                         val storedResults = DisplayResultParser.parseArray(metadata?.optJSONArray("displayResults"))
+                        val storedToolSteps = ToolStepParser.parseArray(metadata?.optJSONArray("toolSteps"))
+                        val storedAnswerPolicy = metadata?.optString("answerPolicy")?.takeIf(String::isNotBlank)
+                        val storedLatencyMs = metadata?.takeIf { it.has("latencyMs") && !it.isNull("latencyMs") }?.optDouble("latencyMs")
+                        val storedMemoryContext = MemoryContextParser.parse(metadata?.optJSONObject("memoryContext"))
+                        val messageProfile = metadata?.optJSONObject("assistant")?.let(AssistantProfileRepository::parseProfile) ?: assistantProfile
                         val presentationBody = farePresentationBody(message.content, storedResults)
-                        if (presentationBody.isNotBlank() || message.meta?.optString("thinking").orEmpty().isNotBlank()) Row(Modifier.fillMaxWidth(), verticalAlignment = androidx.compose.ui.Alignment.Top) {
-                            Box(Modifier.size(50.appDp), contentAlignment = androidx.compose.ui.Alignment.TopStart) {
-                                Box(Modifier.size(40.appDp).background(NativeColors.selected, CircleShape).testTag("main-assistant-avatar"),
-                                    contentAlignment = androidx.compose.ui.Alignment.Center) {
-                                    RailIcon("train-logo", Modifier.width(28.82.appDp).height(30.74.appDp), NativeColors.blue, "main-assistant-avatar-icon")
-                                }
+                        val hasTopContent = presentationBody.isNotBlank() ||
+                            message.meta?.optString("thinking").orEmpty().isNotBlank() ||
+                            storedToolSteps.isNotEmpty() ||
+                            (storedMemoryContext != null && !storedMemoryContext.stale && storedMemoryContext.refs.isNotEmpty())
+                        if (hasTopContent) Row(Modifier.fillMaxWidth(), verticalAlignment = androidx.compose.ui.Alignment.Top) {
+                            Box(Modifier.width(42.dp).heightIn(min = 34.dp), contentAlignment = androidx.compose.ui.Alignment.TopStart) {
+                                AssistantAvatar(tagged = true, profile = messageProfile, baseUrl = photoBackendUrl)
                             }
-                            Column(Modifier.weight(1f).animateContentSize()) {
+                            Column(Modifier.weight(1f).animateContentSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                if (storedToolSteps.isNotEmpty()) {
+                                    AgentTraceStrip(storedToolSteps, busy = false, latencyMs = storedLatencyMs)
+                                }
+                                if (storedMemoryContext != null && !storedMemoryContext.stale && storedMemoryContext.refs.isNotEmpty()) {
+                                    MemoryContextStrip(
+                                        info = storedMemoryContext,
+                                        excludedIds = excludedMemoryIds,
+                                        onToggleExclude = onToggleExcludeMemory,
+                                    )
+                                }
                                 ThinkingDisclosure(message.meta?.optString("thinking").orEmpty(), thinkingDefaultCollapsed,
                                     "stored-thinking-$index")
                                 if (presentationBody.isNotBlank()) MarkdownAnswer(presentationBody, Modifier.testTag("main-answer-$index"), firstTextTag = "main-answer-$index-text")
+                                if (storedAnswerPolicy in setOf("knowledge", "mixed")) {
+                                    RailStatusPill(
+                                        text = "含模型知识，请核实",
+                                        modifier = Modifier.testTag("answer-policy-badge-$index"),
+                                        tone = RailTone.WARNING,
+                                        icon = "info",
+                                    )
+                                }
                             }
                         }
                         val storedRequest = ChatUiState(
@@ -340,22 +394,32 @@ internal fun MainChatScreen(
                                 (0 until values.length()).map { values.optString(it) }
                             }.orEmpty(),
                             usageJson = metadata?.optJSONObject("usage")?.toString() ?: "{}",
-                            latencyMs = metadata?.takeIf { it.has("latencyMs") && !it.isNull("latencyMs") }?.optDouble("latencyMs"),
+                            latencyMs = storedLatencyMs,
                             processLogs = metadata?.optJSONArray("processLogs")?.let { values ->
                                 (0 until values.length()).map { values.optString(it) }
                             }.orEmpty(),
+                            toolSteps = storedToolSteps,
+                            answerPolicy = storedAnswerPolicy,
                         )
-                        storedResults.forEachIndexed { resultIndex, result ->
-                                Row(Modifier.fillMaxWidth().captureLayoutConstraints("result-card-host", onLayoutDiagnostics)) {
+                        val storedFareCards = storedResults.filterIsInstance<TicketFareDisplay>()
+                        val useGroupedFares = storedFareCards.size >= 2
+                        val renderedResults = if (useGroupedFares) storedResults.filterNot { it is TicketFareDisplay } else storedResults
+                        if (useGroupedFares) {
+                            Row(Modifier.fillMaxWidth().padding(top = if (hasTopContent) 8.dp else 0.dp).captureLayoutConstraints("result-card-host", onLayoutDiagnostics)) {
+                                Box(Modifier.width(42.dp).heightIn(min = 32.dp), contentAlignment = androidx.compose.ui.Alignment.TopStart) {
+                                    if (!hasTopContent) AssistantAvatar(tagged = true, profile = messageProfile, baseUrl = photoBackendUrl)
+                                }
+                                FareResultList(storedFareCards, Modifier.weight(1f))
+                            }
+                        }
+                        renderedResults.forEachIndexed { resultIndex, result ->
+                                Row(Modifier.fillMaxWidth().padding(top = if (hasTopContent || useGroupedFares || resultIndex > 0) 8.dp else 0.dp).captureLayoutConstraints("result-card-host", onLayoutDiagnostics)) {
                                     Box(
-                                        Modifier.width(50.appDp).heightIn(min = 32.appDp),
+                                        Modifier.width(42.dp).heightIn(min = 32.dp),
                                         contentAlignment = androidx.compose.ui.Alignment.TopStart,
                                     ) {
-                                        if (presentationBody.isBlank() && message.meta?.optString("thinking").orEmpty().isBlank() && resultIndex == 0) {
-                                            Box(Modifier.size(40.appDp).background(NativeColors.selected, CircleShape).testTag("main-assistant-avatar"),
-                                                contentAlignment = androidx.compose.ui.Alignment.Center) {
-                                                RailIcon("train-logo", Modifier.width(28.82.appDp).height(30.74.appDp), NativeColors.blue, "main-assistant-avatar-icon")
-                                            }
+                                        if (!hasTopContent && !useGroupedFares && resultIndex == 0) {
+                                            AssistantAvatar(tagged = true, profile = messageProfile, baseUrl = photoBackendUrl)
                                         }
                                     }
                                     DisplayResultCard(
@@ -368,29 +432,32 @@ internal fun MainChatScreen(
                                         onSettings(category)
                                     },
                                     datePicker = datePicker,
+                                    onFollowup = { draft -> onFollowup(draft); inputFocusRequester.requestFocus() },
+                                    onTrainTap = onTrainTap,
+                                    onSaveRailLogEntry = onSaveRailLogEntry,
+                                    memoryBaseUrl = photoBackendUrl,
+                                    memorySessionId = memorySessionId,
+                                    excludedMemoryIds = excludedMemoryIds,
+                                    onToggleExcludeMemory = onToggleExcludeMemory,
                                     )
                                 }
 
                         }
                         metadata?.optJSONObject("photoSpots")?.let { snapshot ->
-                            Row(Modifier.fillMaxWidth()) {
-                                Box(Modifier.width(50.appDp)) {
+                            Row(Modifier.fillMaxWidth().padding(top = 8.dp)) {
+                                Box(Modifier.width(42.dp)) {
                                     if (presentationBody.isBlank() && message.meta?.optString("thinking").orEmpty().isBlank() && storedResults.isEmpty()) {
-                                        Box(Modifier.size(40.appDp).background(NativeColors.selected, CircleShape).testTag("main-assistant-avatar"), contentAlignment = androidx.compose.ui.Alignment.Center) {
-                                            RailIcon("train-logo", Modifier.width(28.82.appDp).height(30.74.appDp), NativeColors.blue)
-                                        }
+                                        AssistantAvatar(tagged = true)
                                     }
                                 }
                                 PhotoSpotResults(snapshot, photoBackendUrl, Modifier.weight(1f))
                             }
                         }
                         metadata?.optString("error")?.takeIf { it.isNotBlank() && storedResults.none { result -> result is ErrorDisplay } }?.let { errorMessage ->
-                            Row(Modifier.fillMaxWidth()) {
-                                Box(Modifier.width(50.appDp)) {
+                            Row(Modifier.fillMaxWidth().padding(top = 8.dp)) {
+                                Box(Modifier.width(42.dp)) {
                                     if (message.content.isBlank() && storedResults.isEmpty() && metadata?.optString("thinking").orEmpty().isBlank()) {
-                                        Box(Modifier.size(40.appDp).background(NativeColors.selected, CircleShape), contentAlignment = androidx.compose.ui.Alignment.Center) {
-                                            RailIcon("train-logo", Modifier.width(28.82.appDp).height(30.74.appDp), NativeColors.blue)
-                                        }
+                                        AssistantAvatar(tagged = false)
                                     }
                                 }
                                 DisplayResultCard(
@@ -408,38 +475,54 @@ internal fun MainChatScreen(
                             metadata?.optString("error")?.takeIf(String::isNotBlank)).filterNotNull().distinct().joinToString("\n\n")
                         val originalQuery = metadata?.optString("query")?.takeIf(String::isNotBlank)
                             ?: messages.take(index).lastOrNull { it.role == "user" }?.content.orEmpty()
-                        FlowRow(Modifier.fillMaxWidth().padding(start = 50.appDp, top = 2.appDp)
-                            .captureLayoutConstraints("result-actions", onLayoutDiagnostics).testTag("result-actions"),
-                            horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                            ResultAction("复制", "copy", "result-copy", iconOnly = memoryIconOnly) { onCopy(replyText) }
-                            ResultAction("重新生成", "refresh", "result-regenerate", iconOnly = memoryIconOnly) { onRegenerateMessage?.invoke(message) ?: onRegenerate(originalQuery) }
-                            ResultAction("分享", "share", "result-share", iconOnly = memoryIconOnly) { onShare(replyText) }
-                            ResultAction("记忆", "memory", "result-memory-$index", iconOnly = memoryIconOnly) {
-                                saveMemory = replyText to "用户选定的助手回复，未经独立核实"
+                        Row(
+                            Modifier.fillMaxWidth().padding(start = 42.dp, top = 2.dp),
+                            verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+                        ) {
+                            FlowRow(
+                                Modifier.weight(1f).captureLayoutConstraints("result-actions", onLayoutDiagnostics).testTag("result-actions"),
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                ResultAction("复制", "copy", "result-copy", iconOnly = memoryIconOnly) { onCopy(replyText) }
+                                ResultAction("重新生成", "refresh", "result-regenerate", iconOnly = memoryIconOnly) { onRegenerateMessage?.invoke(message) ?: onRegenerate(originalQuery) }
+                                ResultAction("分享", "share", "result-share", iconOnly = memoryIconOnly) { onShare(replyText) }
+                                ResultAction("记忆", "memory", "result-memory-$index", iconOnly = memoryIconOnly) {
+                                    saveMemory = replyText to "用户选定的助手回复，未经独立核实"
+                                }
                             }
-                        }
-                        Box(Modifier.fillMaxWidth().padding(start = 50.appDp, bottom = 2.dp), contentAlignment = androidx.compose.ui.Alignment.CenterEnd) {
                             val tokens = replyTokenUsage(metadata)
-                            BasicText(tokens?.let { "${formatTokenCount(it)} Token" } ?: "Token 未返回",
+                            BasicText(
+                                tokens?.let { "${formatTokenCount(it)} Token" } ?: "Token 未返回",
                                 Modifier.testTag("reply-token-usage-$index"),
-                                style = TextStyle(color = NativeColors.muted, fontSize = 16.appSp))
+                                style = RailTheme.tabularStyle(RailTheme.inkTertiary, sizeSp = 11.5f, weight = FontWeight.Normal),
+                            )
                         }
 
                     }
                 }
             }
             if (chatState.busy) item(key = "live-assistant") {
+                val liveProfile = chatState.assistantProfileJson
+                    ?.let { runCatching { AssistantProfileRepository.parseProfile(JSONObject(it)) }.getOrNull() }
+                    ?: assistantProfile
                 Row(Modifier.fillMaxWidth(), verticalAlignment = androidx.compose.ui.Alignment.Top) {
-                    Box(Modifier.width(50.appDp)) {
-                        Box(Modifier.size(40.appDp).background(NativeColors.selected, CircleShape).testTag("main-live-assistant-avatar"),
-                            contentAlignment = androidx.compose.ui.Alignment.Center) {
-                            RailIcon("train-logo", Modifier.width(28.82.appDp).height(30.74.appDp), NativeColors.blue)
-                        }
+                    Box(Modifier.width(42.dp)) {
+                        AssistantAvatar(tagged = false, profile = liveProfile, baseUrl = photoBackendUrl, liveTag = true)
                     }
-                    Column(Modifier.weight(1f).animateContentSize()) {
+                    Column(Modifier.weight(1f).animateContentSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if (chatState.toolSteps.isNotEmpty()) {
+                            AgentTraceStrip(chatState.toolSteps, busy = true)
+                        }
+                        chatState.memoryContext?.takeIf { !it.stale && it.refs.isNotEmpty() }?.let { mc ->
+                            MemoryContextStrip(
+                                info = mc,
+                                excludedIds = excludedMemoryIds,
+                                onToggleExclude = onToggleExcludeMemory,
+                            )
+                        }
                         ThinkingDisclosure(chatState.thinking, thinkingDefaultCollapsed, "live-thinking",
                             busy = chatState.busy, stateKey = chatState.requestId.orEmpty())
-                        RailReveal(chatState.answer.isBlank()) {
+                        RailReveal(chatState.answer.isBlank() && chatState.toolSteps.isEmpty() && unpersistedResults.isEmpty()) {
                             QueryLoadingCard(chatState.recognized, chatState.stage)
                         }
                         if (chatState.answer.isNotBlank()) MarkdownAnswer(chatState.answer)
@@ -447,29 +530,38 @@ internal fun MainChatScreen(
                 }
             }
             if (chatState.phase == ChatPhase.STOPPED && chatState.answer.isNotBlank() && !stoppedAnswerPersisted) item {
-                MarkdownAnswer(chatState.answer)
+                Row(Modifier.fillMaxWidth()) {
+                    Spacer(Modifier.width(42.dp))
+                    Box(Modifier.weight(1f)) { MarkdownAnswer(chatState.answer) }
+                }
             }
             itemsIndexed(if (chatState.busy || chatState.phase == ChatPhase.STOPPED) unpersistedResults else emptyList()) { resultIndex, result ->
                 Row(Modifier.fillMaxWidth()) {
-                    Box(Modifier.width(50.appDp)) {
+                    Box(Modifier.width(42.dp)) {
                         if (!chatState.busy && resultIndex == 0 && chatState.answer.isBlank()) {
-                            Box(Modifier.size(40.appDp).background(NativeColors.selected, CircleShape), contentAlignment = androidx.compose.ui.Alignment.Center) {
-                                RailIcon("train-logo", Modifier.width(28.82.appDp).height(30.74.appDp), NativeColors.blue)
-                            }
+                            AssistantAvatar(tagged = false)
                         }
                     }
                 DisplayResultCard(
                     result, chatState, onAction, onRetry,
                     onSettings = { onSettings(chatState.error?.let(::mainErrorCategory)) },
                     modifier = Modifier.weight(1f),
+                    onFollowup = { draft -> onFollowup(draft); inputFocusRequester.requestFocus() },
+                    onTrainTap = onTrainTap,
+                    onSaveRailLogEntry = onSaveRailLogEntry,
+                    memoryBaseUrl = photoBackendUrl,
+                    memorySessionId = memorySessionId,
+                    excludedMemoryIds = excludedMemoryIds,
+                    onToggleExcludeMemory = onToggleExcludeMemory,
                 )
                 }
             }
         }
         // Float only the button above the list: no opaque full-width band or reserved row.
-        RailReveal(chatState.reading, Modifier.align(androidx.compose.ui.Alignment.BottomCenter).padding(bottom = 4.dp)) {
-                        Box(
+        RailReveal(chatState.reading, Modifier.align(androidx.compose.ui.Alignment.BottomCenter).padding(bottom = 8.dp)) {
+            Box(
                 Modifier.heightIn(min = 44.dp)
+                    .clip(CircleShape)
                     .clickable {
                         scope.launch {
                             scrollingToLatest = true
@@ -485,19 +577,24 @@ internal fun MainChatScreen(
                         role = Role.Button
                     }
                     .testTag("return-to-bottom"),
-                contentAlignment = androidx.compose.ui.Alignment.BottomCenter,
+                contentAlignment = androidx.compose.ui.Alignment.Center,
             ) {
-                            Row(
+                Row(
                     Modifier
                         .testTag("return-to-bottom-visual")
-                        .background(NativeColors.surface, RoundedCornerShape(24.appDp))
-                        .border(1.appDp, NativeColors.line, RoundedCornerShape(24.appDp))
-                        .padding(start = 22.appDp, end = 34.appDp, top = 10.appDp, bottom = 10.appDp),
+                        .railElevation(CircleShape, level = 2)
+                        .clip(CircleShape)
+                        .background(RailTheme.surface)
+                        .padding(horizontal = 16.dp, vertical = 9.dp),
                     verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.appDp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    RailIcon("down", Modifier.size(18.appDp), NativeColors.blue, "return-to-bottom-icon")
-                    BasicText(if (hasNewReadingContent) "有新内容 · 回到底部" else "回到底部", Modifier.testTag("return-to-bottom-label"), style = TextStyle(color = NativeColors.blue, fontSize = 16.appSp))
+                    RailIcon("down", Modifier.size(16.dp), RailTheme.accent, "return-to-bottom-icon")
+                    BasicText(
+                        if (hasNewReadingContent) "有新内容 · 回到底部" else "回到底部",
+                        Modifier.testTag("return-to-bottom-label"),
+                        style = RailTheme.labelStyle(RailTheme.accent).copy(fontWeight = FontWeight.SemiBold),
+                    )
                 }
             }
         }
@@ -505,65 +602,159 @@ internal fun MainChatScreen(
         followupSchedule?.let { schedule ->
             ScheduleFollowupActions(schedule.value, chatState.reading, inputFocusRequester, onFollowup, onLayoutDiagnostics)
         }
-        Box(Modifier.fillMaxWidth().padding(top = 4.dp, end = 8.dp), contentAlignment = androidx.compose.ui.Alignment.CenterEnd) {
-            BasicText("本对话累计 ${formatTokenCount(tokenTotal)} Token", Modifier.testTag("conversation-token-total"),
-                style = TextStyle(color = NativeColors.muted, fontSize = 16.appSp))
-        }
-        pendingAttachment?.let { attachment ->
-            Row(Modifier.fillMaxWidth().background(NativeColors.panel, RoundedCornerShape(12.dp)).padding(start = 12.dp)
-                .testTag("pending-attachment"), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                RailIcon("file", Modifier.size(20.dp), NativeColors.blue)
-                Column(Modifier.weight(1f).padding(vertical = 8.dp)) {
-                    BasicText(attachment.name, maxLines = 1, overflow = TextOverflow.Ellipsis, style = TextStyle(color = NativeColors.ink, fontSize = 14.appSp))
-                    BasicText("${if (attachment.image) "图片" else "文档"} · ${attachment.sizeLabel} · 发送后处理", style = TextStyle(color = NativeColors.muted, fontSize = 13.appSp))
-                }
-                Box(Modifier.size(48.dp).clickable(enabled = !chatState.busy, role = Role.Button, onClick = onRemoveAttachment)
-                    .semantics { contentDescription = "移除附件" }.testTag("remove-attachment"), contentAlignment = androidx.compose.ui.Alignment.Center) {
-                    RailIcon("close", Modifier.size(20.dp), NativeColors.muted)
-                }
+        if (messages.isNotEmpty() || tokenTotal > 0L) {
+            Box(Modifier.fillMaxWidth().padding(top = 2.dp, end = 6.dp), contentAlignment = androidx.compose.ui.Alignment.CenterEnd) {
+                BasicText(
+                    "本对话累计 ${formatTokenCount(tokenTotal)} Token",
+                    Modifier.testTag("conversation-token-total"),
+                    style = RailTheme.tabularStyle(RailTheme.inkTertiary, sizeSp = 11.5f, weight = FontWeight.Normal),
+                )
             }
         }
-        val composerShape = RoundedCornerShape(30.appDp)
+        if (excludedMemoryIds.isNotEmpty()) {
+            val exShape = RoundedCornerShape(14.dp)
+            Row(
+                Modifier.fillMaxWidth()
+                    .padding(top = 6.dp)
+                    .clip(exShape)
+                    .background(RailTheme.warningContainer)
+                    .padding(start = 10.dp, end = 4.dp, top = 4.dp, bottom = 4.dp)
+                    .testTag("pending-memory-exclude"),
+                verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                RailIconTile("bookmark", tone = RailTone.WARNING, size = 30.dp, iconSize = 15.dp)
+                BasicText(
+                    "下轮对话将排除 ${excludedMemoryIds.size} 条记忆",
+                    Modifier.weight(1f),
+                    style = RailTheme.labelStyle(RailTheme.warning).copy(fontWeight = FontWeight.SemiBold),
+                )
+                RailIconButton(
+                    icon = "close",
+                    contentDescription = "清除排除列表",
+                    onClick = onClearExcludedMemories,
+                    tint = RailTheme.warning,
+                    enabled = !chatState.busy,
+                    size = 44.dp,
+                    iconSize = 18.dp,
+                )
+            }
+        }
+        pendingUiContext?.let { ctx ->
+            val ctxShape = RoundedCornerShape(14.dp)
+            Row(
+                Modifier.fillMaxWidth()
+                    .padding(top = 6.dp)
+                    .clip(ctxShape)
+                    .background(RailTheme.accentContainer)
+                    .padding(start = 10.dp, end = 4.dp, top = 4.dp, bottom = 4.dp)
+                    .testTag("pending-ui-context"),
+                verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                RailIconTile("sparkles", tone = RailTone.VIOLET, size = 30.dp, iconSize = 15.dp)
+                Column(Modifier.weight(1f).padding(vertical = 4.dp)) {
+                    BasicText("已附带页面上下文", style = RailTheme.captionStyle(RailTheme.accentOnContainer).copy(fontWeight = FontWeight.SemiBold))
+                    BasicText(ctx.summary, maxLines = 1, overflow = TextOverflow.Ellipsis, style = RailTheme.cardBodyStyle(RailTheme.inkPrimary))
+                }
+                RailIconButton(
+                    icon = "close",
+                    contentDescription = "移除页面上下文",
+                    onClick = onClearUiContext,
+                    tint = RailTheme.accentOnContainer,
+                    enabled = !chatState.busy,
+                    size = 44.dp,
+                    iconSize = 18.dp,
+                )
+            }
+        }
+        pendingAttachment?.let { attachment ->
+            val attShape = RoundedCornerShape(14.dp)
+            Row(
+                Modifier.fillMaxWidth()
+                    .padding(top = 6.dp)
+                    .clip(attShape)
+                    .background(RailTheme.surfaceVariant)
+                    .padding(start = 10.dp, end = 4.dp, top = 4.dp, bottom = 4.dp)
+                    .testTag("pending-attachment"),
+                verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                RailIconTile(if (attachment.image) "image" else "file", tone = RailTone.INFO, size = 32.dp, iconSize = 16.dp)
+                Column(Modifier.weight(1f).padding(vertical = 4.dp)) {
+                    BasicText(attachment.name, maxLines = 1, overflow = TextOverflow.Ellipsis, style = RailTheme.labelStyle(RailTheme.inkPrimary))
+                    BasicText("${if (attachment.image) "图片" else "文档"} · ${attachment.sizeLabel} · 发送后处理", style = RailTheme.captionStyle(RailTheme.inkSecondary))
+                }
+                RailIconButton(
+                    icon = "close",
+                    contentDescription = "移除附件",
+                    onClick = onRemoveAttachment,
+                    tint = RailTheme.inkSecondary,
+                    enabled = !chatState.busy,
+                    size = 44.dp,
+                    iconSize = 18.dp,
+                    tag = "remove-attachment",
+                )
+            }
+        }
+        val composerShape = RoundedCornerShape(RailTheme.composerRadius)
         Row(
             Modifier.fillMaxWidth()
-                .padding(top = 8.dp).heightIn(min = 56.dp)
-                .background(NativeColors.surface, composerShape)
-                .border(1.dp, NativeColors.line, composerShape)
+                .padding(top = 8.dp).heightIn(min = 54.dp)
+                .railElevation(composerShape, level = 2)
+                .clip(composerShape)
+                .background(RailTheme.surface)
                 .captureLayoutConstraints("main-fixed-input", onLayoutDiagnostics).testTag("main-fixed-input"),
             verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.appDp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
         ) {
-            if (onImportAttachment != null) Box(Modifier.padding(start = 4.dp).size(44.dp)
-                .clickable(enabled = !chatState.busy, role = Role.Button) {
-                    focusManager.clearFocus()
-                    keyboard?.hide()
-                    showImport = !showImport
-                }
-                .semantics { contentDescription = "导入附件" }.testTag("import-attachment"), contentAlignment = androidx.compose.ui.Alignment.Center) {
-                RailIcon(if (showImport) "close" else "plus", Modifier.size(22.dp), NativeColors.muted)
+            if (onImportAttachment != null) Box(
+                Modifier.padding(start = 5.dp).size(44.dp)
+                    .clip(CircleShape)
+                    .background(if (showImport) RailTheme.accentContainer else Color.Transparent)
+                    .clickable(enabled = !chatState.busy, role = Role.Button) {
+                        focusManager.clearFocus()
+                        keyboard?.hide()
+                        showImport = !showImport
+                    }
+                    .semantics { contentDescription = "导入附件" }.testTag("import-attachment"),
+                contentAlignment = androidx.compose.ui.Alignment.Center,
+            ) {
+                RailIcon(if (showImport) "close" else "plus", Modifier.size(20.dp), if (showImport) RailTheme.accentOnContainer else RailTheme.inkSecondary)
             }
             BasicTextField(
                 value = input,
                 onValueChange = onInputChange,
                 maxLines = 5,
-                textStyle = TextStyle(color = NativeColors.ink, fontSize = 16.appSp),
+                textStyle = RailTheme.bodyStyle(RailTheme.inkPrimary),
+                cursorBrush = SolidColor(RailTheme.accent),
                 modifier = Modifier.weight(1f)
-                    .heightIn(min = 56.dp, max = 144.dp)
-                    .padding(horizontal = 16.dp, vertical = 16.dp)
+                    .heightIn(min = 52.dp, max = 140.dp)
+                    .padding(start = if (onImportAttachment != null) 4.dp else 18.dp, end = 6.dp, top = 14.dp, bottom = 14.dp)
                     .onFocusChanged { if (it.isFocused) showImport = false }
                     .focusRequester(inputFocusRequester)
                     .semantics { contentDescription = "消息输入框" }.testTag("main-input-field"),
                 decorationBox = { inner ->
-                    if (input.isEmpty()) BasicText(if (messages.isEmpty()) "输入你的问题…" else "继续追问…", Modifier.testTag("main-input-placeholder"),
-                        style = TextStyle(color = NativeColors.muted, fontSize = 16.appSp))
+                    if (input.isEmpty()) BasicText(
+                        if (messages.isEmpty()) "输入你的问题…" else "继续追问…",
+                        Modifier.testTag("main-input-placeholder"),
+                        style = RailTheme.bodyStyle(RailTheme.inkTertiary),
+                    )
                     inner()
                 },
             )
+            val sendEnabled = if (chatState.busy) true else connected && input.isNotBlank()
+            val sendBg = when {
+                chatState.busy -> RailTheme.danger
+                sendEnabled -> RailTheme.accentFill
+                else -> RailTheme.surfaceVariant
+            }
+            val sendTint = if (chatState.busy || sendEnabled) RailTheme.onAccent else RailTheme.inkTertiary
             Box(
-                Modifier.padding(end = 4.dp).size(48.dp)
-                    .background(if (chatState.busy || (connected && input.isNotBlank())) NativeColors.blue else NativeColors.blue.copy(alpha = .35f), CircleShape)
-                    .clickable(enabled = if (chatState.busy) true else connected && input.isNotBlank(), role = Role.Button) {
+                Modifier.padding(end = 5.dp).size(44.dp)
+                    .clip(CircleShape)
+                    .background(sendBg)
+                    .clickable(enabled = sendEnabled, role = Role.Button) {
                         if (chatState.busy) onStop() else onSubmit()
                     }
                     .semantics {
@@ -572,16 +763,25 @@ internal fun MainChatScreen(
                     }.testTag("main-submit-control"),
                 contentAlignment = androidx.compose.ui.Alignment.Center,
             ) {
-                RailIcon(if (chatState.busy) "stop" else "send",
-                    Modifier.size(22.dp), Color.White,
-                    if (chatState.busy) "main-stop-icon" else "main-send-icon")
+                RailIcon(
+                    if (chatState.busy) "stop" else "send",
+                    Modifier.size(19.dp),
+                    sendTint,
+                    if (chatState.busy) "main-stop-icon" else "main-send-icon",
+                )
             }
         }
-        Row(Modifier.fillMaxWidth().heightIn(min = 44.dp).padding(start = 8.dp).clip(RoundedCornerShape(10.dp))
-            .toggleable(value = thinkingEnabled, enabled = !chatState.busy, role = Role.Switch, onValueChange = onThinkingEnabledChange)
-            .testTag("thinking-enabled-control"), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-            BasicText("思考", style = TextStyle(color = NativeColors.ink, fontSize = 14.appSp))
-            Spacer(Modifier.width(8.dp))
+        Row(
+            Modifier.fillMaxWidth().heightIn(min = 44.dp).padding(start = 6.dp, top = 2.dp)
+                .clip(RoundedCornerShape(10.dp))
+                .toggleable(value = thinkingEnabled, enabled = !chatState.busy, role = Role.Switch, onValueChange = onThinkingEnabledChange)
+                .testTag("thinking-enabled-control"),
+            verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            RailIcon("sparkles", Modifier.size(15.dp), if (thinkingEnabled) RailTheme.violet else RailTheme.inkTertiary)
+            BasicText("思考", style = RailTheme.labelStyle(if (thinkingEnabled) RailTheme.inkPrimary else RailTheme.inkSecondary))
+            Spacer(Modifier.width(2.dp))
             SettingsSwitch(thinkingEnabled, !chatState.busy, onThinkingEnabledChange)
         }
         RailReveal(showImport && onImportAttachment != null, modifier = Modifier.fillMaxWidth()) {
@@ -592,15 +792,59 @@ internal fun MainChatScreen(
                 onFile = { showImport = false; onImportAttachment?.invoke(false) },
             )
         }
-        if (chatState.busy) Box(Modifier.fillMaxWidth().padding(bottom = 4.appDp), contentAlignment = androidx.compose.ui.Alignment.Center) {
-            BasicText("可停止生成，已返回内容会保留", Modifier.testTag("query-preserve-note"),
-                style = TextStyle(color = NativeColors.muted, fontSize = 13.25.appSp, letterSpacing = .25.appSp))
+        if (chatState.busy) Box(Modifier.fillMaxWidth().padding(bottom = 4.dp), contentAlignment = androidx.compose.ui.Alignment.Center) {
+            BasicText(
+                "可停止生成，已返回内容会保留",
+                Modifier.testTag("query-preserve-note"),
+                style = RailTheme.captionStyle(RailTheme.inkTertiary),
+            )
         }
       }
     }
 
-    saveMemory?.let { (text, source) -> SaveMessageMemoryDialog(text, source) { saveMemory = null } }
+    saveMemory?.let { (text, source) ->
+        SaveMessageMemoryDialog(
+            text = text,
+            source = source,
+            baseUrl = photoBackendUrl,
+            sessionId = memorySessionId.orEmpty().ifBlank { "chat" },
+            onDismiss = { saveMemory = null },
+        )
+    }
 
+}
+
+@Composable
+private fun AssistantAvatar(
+    tagged: Boolean,
+    profile: AssistantProfile = AssistantProfile(),
+    baseUrl: String? = null,
+    liveTag: Boolean = false,
+) {
+    val base = Modifier.size(34.dp).clip(CircleShape).background(RailTheme.accentContainer)
+    val mod = when {
+        liveTag -> base.testTag("main-live-assistant-avatar")
+        tagged -> base.testTag("main-assistant-avatar")
+        else -> base
+    }
+    if (profile.avatar.kind != "logo" && !baseUrl.isNullOrBlank()) {
+        AssistantAvatarImage(
+            avatar = profile.avatar,
+            baseUrl = baseUrl,
+            size = 34.dp,
+            revision = profile.revision,
+            modifier = mod,
+        )
+    } else {
+        Box(mod, contentAlignment = androidx.compose.ui.Alignment.Center) {
+            RailIcon(
+                "train-logo",
+                Modifier.width(20.dp).height(21.dp),
+                RailTheme.accent,
+                if (tagged) "main-assistant-avatar-icon" else null,
+            )
+        }
+    }
 }
 
 @Composable
@@ -616,15 +860,22 @@ private fun ThinkingDisclosure(
     LaunchedEffect(busy, defaultCollapsed, stateKey) {
         if (!busy) expanded = !defaultCollapsed
     }
-    val shape = RoundedCornerShape(12.dp)
-    Column(Modifier.fillMaxWidth().padding(bottom = 8.dp)
-        .background(NativeColors.panel, shape).border(1.dp, NativeColors.line, shape)
-        .clip(shape).testTag(tag)) {
-        Row(Modifier.fillMaxWidth().heightIn(min = 44.dp).clickable(role = Role.Button) { expanded = !expanded }
-            .semantics { contentDescription = if (expanded) "收起思考内容" else "展开思考内容"; role = Role.Button }
-            .padding(horizontal = 12.dp), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-            BasicText("思考内容", Modifier.weight(1f), style = TextStyle(color = NativeColors.muted, fontSize = 14.appSp))
-            RailIcon(if (expanded) "chevron-down" else "chevron", Modifier.size(16.dp), NativeColors.muted)
+    val shape = RoundedCornerShape(14.dp)
+    Column(Modifier.fillMaxWidth().padding(bottom = 4.dp)
+        .clip(shape)
+        .background(RailTheme.surfaceVariant)
+        .testTag(tag)) {
+        Row(
+            Modifier.fillMaxWidth().heightIn(min = 44.dp)
+                .clickable(role = Role.Button) { expanded = !expanded }
+                .semantics { contentDescription = if (expanded) "收起思考内容" else "展开思考内容"; role = Role.Button }
+                .padding(horizontal = 12.dp),
+            verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            RailIcon("sparkles", Modifier.size(15.dp), RailTheme.violet)
+            BasicText("思考内容", Modifier.weight(1f), style = RailTheme.labelStyle(RailTheme.inkSecondary))
+            RailIcon(if (expanded) "chevron-down" else "chevron", Modifier.size(16.dp), RailTheme.inkTertiary)
         }
         RailReveal(expanded) {
             MarkdownAnswer(text, Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, bottom = 12.dp))
@@ -635,84 +886,153 @@ private fun ThinkingDisclosure(
 /** 输入框下方的推入式工具区；占据正常布局空间，不盖住消息或另开悬浮窗口。 */
 @Composable
 private fun AttachmentImportPanel(cameraAvailable: Boolean, onCamera: () -> Unit, onGallery: () -> Unit, onFile: () -> Unit) {
-    Column(Modifier.fillMaxWidth().padding(top = 16.dp, bottom = 8.dp).testTag("attachment-import-panel"),
-        verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            AttachmentImportAction("拍照", "camera", "attachment-camera", Modifier.weight(1f), cameraAvailable, onCamera)
-            AttachmentImportAction("相册", "image", "attachment-gallery", Modifier.weight(1f), true, onGallery)
-            AttachmentImportAction("文件", "paperclip", "attachment-file", Modifier.weight(1f), true, onFile)
+    Column(Modifier.fillMaxWidth().padding(top = 12.dp, bottom = 8.dp).testTag("attachment-import-panel"),
+        verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            AttachmentImportAction("拍照", "camera", RailTone.WARNING, "attachment-camera", Modifier.weight(1f), cameraAvailable, onCamera)
+            AttachmentImportAction("相册", "image", RailTone.INFO, "attachment-gallery", Modifier.weight(1f), true, onGallery)
+            AttachmentImportAction("文件", "paperclip", RailTone.ACCENT, "attachment-file", Modifier.weight(1f), true, onFile)
         }
-        BasicText("每次一份，最大 8 MiB；选好后可编辑问题，发送后处理。",
-            style = TextStyle(color = NativeColors.muted, fontSize = 13.appSp))
-        BasicText("关闭设置中的“图片”开关时，只在设备上识别文字。",
-            style = TextStyle(color = NativeColors.muted, fontSize = 13.appSp))
+        BasicText(
+            "每次一份，最大 8 MiB；选好后可编辑问题，发送后处理。关闭“图片”开关时仅在端侧识字。",
+            style = RailTheme.captionStyle(RailTheme.inkTertiary),
+        )
     }
 }
 
 @Composable
-private fun AttachmentImportAction(label: String, icon: String, tag: String, modifier: Modifier, enabled: Boolean, onClick: () -> Unit) {
-    Column(modifier.heightIn(min = 92.dp).background(NativeColors.panel, RoundedCornerShape(20.dp))
-        .clip(RoundedCornerShape(20.dp))
-        .clickable(enabled = enabled, role = Role.Button, onClick = onClick).testTag(tag)
-        .padding(vertical = 16.dp, horizontal = 8.dp),
-        horizontalAlignment = androidx.compose.ui.Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(10.dp, androidx.compose.ui.Alignment.CenterVertically)) {
-        RailIcon(icon, Modifier.size(28.dp), if (enabled) NativeColors.ink else NativeColors.muted)
-        BasicText(label, style = TextStyle(color = if (enabled) NativeColors.ink else NativeColors.muted,
-            fontSize = 17.appSp, fontWeight = androidx.compose.ui.text.font.FontWeight.Medium))
+private fun AttachmentImportAction(
+    label: String,
+    icon: String,
+    tone: RailTone,
+    tag: String,
+    modifier: Modifier,
+    enabled: Boolean,
+    onClick: () -> Unit,
+) {
+    RailCard(
+        modifier = modifier.heightIn(min = 92.dp),
+        onClick = if (enabled) onClick else null,
+        elevation = 1,
+        contentPadding = PaddingValues(vertical = 14.dp, horizontal = 8.dp),
+        tag = tag,
+    ) {
+        Column(
+            Modifier.fillMaxWidth(),
+            horizontalAlignment = androidx.compose.ui.Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            RailIconTile(icon, tone = if (enabled) tone else RailTone.NEUTRAL, size = 40.dp, iconSize = 20.dp)
+            BasicText(
+                label,
+                style = RailTheme.labelStyle(if (enabled) RailTheme.inkPrimary else RailTheme.inkTertiary).copy(fontWeight = FontWeight.SemiBold),
+            )
+        }
     }
 }
 
 /** Empty conversations expose working examples rather than a blank message list. */
 @Composable
-private fun ChatWelcome(onDraft: (String) -> Unit) {
-    Column(Modifier.fillMaxSize().padding(horizontal = 16.dp).testTag("chat-welcome"),
+private fun ChatWelcome(onDraft: (String) -> Unit, onRailCodeLookup: (() -> Unit)? = null) {
+    Column(
+        Modifier.fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 4.dp, vertical = 16.dp)
+            .testTag("chat-welcome"),
         verticalArrangement = Arrangement.Center,
-        horizontalAlignment = androidx.compose.ui.Alignment.CenterHorizontally) {
-        RailIcon("train-logo", Modifier.size(56.dp), NativeColors.blue)
+        horizontalAlignment = androidx.compose.ui.Alignment.CenterHorizontally,
+    ) {
+        Box(
+            Modifier.size(64.dp)
+                .clip(RoundedCornerShape(20.dp))
+                .background(RailTheme.accentContainer),
+            contentAlignment = androidx.compose.ui.Alignment.Center,
+        ) {
+            RailIcon("train-logo", Modifier.width(34.dp).height(36.dp), RailTheme.accent)
+        }
         Spacer(Modifier.height(16.dp))
-        BasicText("想查哪趟列车？", style = TextStyle(color = NativeColors.ink, fontSize = 24.appSp,
-            fontWeight = androidx.compose.ui.text.font.FontWeight.Bold))
-        Spacer(Modifier.height(8.dp))
-        BasicText("票价、时刻、车组交路，直接问我。", style = TextStyle(color = NativeColors.muted, fontSize = 14.appSp))
-        Spacer(Modifier.height(24.dp))
+        BasicText(
+            "想查哪趟列车？",
+            style = RailTheme.displayStyle(RailTheme.inkPrimary).copy(fontSize = 26.sp, lineHeight = 32.sp, textAlign = TextAlign.Center),
+        )
+        Spacer(Modifier.height(6.dp))
+        BasicText(
+            "时刻、余票、交路与 CR 2026 新旧车次，直接问我。",
+            style = RailTheme.cardBodyStyle(RailTheme.inkSecondary).copy(textAlign = TextAlign.Center),
+        )
+        if (onRailCodeLookup != null) {
+            Spacer(Modifier.height(16.dp))
+            Row(
+                Modifier.heightIn(min = 44.dp)
+                    .clip(CircleShape)
+                    .background(RailTheme.accentContainer)
+                    .clickable(role = Role.Button, onClick = onRailCodeLookup)
+                    .padding(horizontal = 18.dp, vertical = 10.dp)
+                    .testTag("welcome-rail-code-lookup"),
+                verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                RailIcon("compare", Modifier.size(16.dp), RailTheme.accentOnContainer)
+                BasicText(
+                    "CR 2026 新旧车次互查",
+                    style = RailTheme.labelStyle(RailTheme.accentOnContainer).copy(fontWeight = FontWeight.SemiBold),
+                )
+                RailIcon("arrow-right", Modifier.size(15.dp), RailTheme.accentOnContainer)
+            }
+        }
+        Spacer(Modifier.height(22.dp))
+        data class WelcomeExample(val label: String, val hint: String, val icon: String, val tone: RailTone, val query: String)
         val examples = listOf(
-            Triple("查票价", "search", "明天北京南到上海虹桥的 G1 票价"),
-            Triple("查时刻", "calendar", "G1 今天的时刻表"),
-            Triple("查交路", "train-logo", "CR400BF-5033 今天的交路"),
-            Triple("找机位", "search", "我想找一个拍 CR400AF 的机位"),
+            WelcomeExample("查票价", "京沪高铁余票与票价", "ticket", RailTone.ACCENT, "明天北京南到上海虹桥的高铁余票和票价"),
+            WelcomeExample("查时刻", "K285 今日时刻与新号", "clock", RailTone.INFO, "K285 今天几点开（自动核验新号）"),
+            WelcomeExample("查交路", "CR400BF-5033 担当", "train", RailTone.POSITIVE, "CR400BF-5033 今天的交路"),
+            WelcomeExample("找机位", "拍 CR400AF 沿线机位", "aperture", RailTone.VIOLET, "我想找一个拍 CR400AF 的机位"),
         )
         examples.chunked(2).forEach { row ->
             Row(Modifier.fillMaxWidth().padding(bottom = 10.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                row.forEach { (label, icon, query) ->
-                    Row(Modifier.weight(1f).heightIn(min = 56.dp)
-                        .background(NativeColors.surface, RoundedCornerShape(16.dp))
-                        .border(1.dp, NativeColors.line, RoundedCornerShape(16.dp))
-                        .clip(RoundedCornerShape(16.dp))
-                        .clickable(role = Role.Button) { onDraft(query) }.padding(12.dp)
-                        .testTag("welcome-$label"),
-                        verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        RailIcon(icon, Modifier.size(20.dp), NativeColors.blue)
-                        BasicText(label, style = TextStyle(color = NativeColors.ink, fontSize = 15.appSp))
+                row.forEach { ex ->
+                    RailCard(
+                        modifier = Modifier.weight(1f),
+                        onClick = { onDraft(ex.query) },
+                        elevation = 1,
+                        contentPadding = PaddingValues(14.dp),
+                        tag = "welcome-${ex.label}",
+                    ) {
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            RailIconTile(ex.icon, tone = ex.tone, size = 34.dp, iconSize = 17.dp)
+                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                BasicText(ex.label, maxLines = 1, overflow = TextOverflow.Ellipsis, style = RailTheme.titleStyle().copy(fontSize = 15.5.sp))
+                                BasicText(ex.hint, maxLines = 1, overflow = TextOverflow.Ellipsis, style = RailTheme.captionStyle(RailTheme.inkTertiary))
+                            }
+                        }
                     }
                 }
             }
         }
-        BasicText("点选示例后可修改，再发送查询", Modifier.padding(top = 6.dp),
-            style = TextStyle(color = NativeColors.muted, fontSize = 14.appSp))
+        BasicText(
+            "点选示例后可修改，再发送查询",
+            Modifier.padding(top = 6.dp),
+            style = RailTheme.captionStyle(RailTheme.inkTertiary),
+        )
     }
 }
 
 @Composable
 private fun ResultAction(label: String, icon: String, tag: String, iconOnly: Boolean = false, onClick: () -> Unit) {
-    Box(Modifier.heightIn(min = 44.dp).widthIn(min = 44.dp).clickable(role = Role.Button, onClick = onClick)
-        .semantics { contentDescription = label; role = Role.Button }.testTag("$tag-action"),
-        contentAlignment = if (iconOnly) androidx.compose.ui.Alignment.Center else androidx.compose.ui.Alignment.TopStart) {
-        Row(Modifier.padding(top = if (iconOnly) 0.dp else 9.appDp), horizontalArrangement = Arrangement.spacedBy(10.appDp),
-            verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-            RailIcon(icon, Modifier.size(18.appDp), NativeColors.muted, "$tag-icon")
-            if (!iconOnly) BasicText(label, Modifier.testTag("$tag-label"), style = TextStyle(color = NativeColors.muted, fontSize = 16.appSp))
+    Box(
+        Modifier.heightIn(min = 44.dp).widthIn(min = 44.dp)
+            .clip(RoundedCornerShape(10.dp))
+            .clickable(role = Role.Button, onClick = onClick)
+            .semantics { contentDescription = label; role = Role.Button }.testTag("$tag-action"),
+        contentAlignment = androidx.compose.ui.Alignment.Center,
+    ) {
+        Row(
+            Modifier.padding(horizontal = if (iconOnly) 0.dp else 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+        ) {
+            RailIcon(icon, Modifier.size(16.dp), RailTheme.inkTertiary, "$tag-icon")
+            if (!iconOnly) BasicText(label, Modifier.testTag("$tag-label"), style = RailTheme.captionStyle(RailTheme.inkSecondary))
         }
     }
 }
@@ -726,36 +1046,33 @@ private fun ScheduleFollowupActions(
     onLayoutDiagnostics: ((String, IntArray, IntArray) -> Unit)?,
 ) {
     val future = runCatching { LocalDate.parse(schedule.date).isAfter(LocalDate.now(java.time.ZoneId.of("Asia/Shanghai"))) }.getOrDefault(false)
-    val choices = if (reading) listOf("查余票" to "search", "换个日期" to "calendar")
-        else if (future) listOf("查票价" to "search", "换个日期" to "calendar")
-        else listOf("查票价" to "search", "查担当车组" to "train-logo")
-    Box(Modifier.fillMaxWidth().padding(bottom = 7.appDp), contentAlignment = androidx.compose.ui.Alignment.Center) {
-        Row(Modifier.captureLayoutConstraints("result-suggestions", onLayoutDiagnostics).testTag("result-suggestions"), horizontalArrangement = Arrangement.spacedBy(if (reading) 12.appDp else 8.appDp)) {
+    val choices = if (reading) listOf("查余票" to "ticket", "换个日期" to "calendar")
+        else if (future) listOf("查票价" to "ticket", "换个日期" to "calendar")
+        else listOf("查票价" to "ticket", "查担当车组" to "train")
+    Box(Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 4.dp), contentAlignment = androidx.compose.ui.Alignment.Center) {
+        Row(Modifier.captureLayoutConstraints("result-suggestions", onLayoutDiagnostics).testTag("result-suggestions"), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             choices.forEachIndexed { choiceIndex, (choice, icon) ->
                 Box(
-                    Modifier.heightIn(min = 44.dp).clickable(role = Role.Button) {
-                        onFollowup(suggestedQuery(choice, schedule))
-                        inputFocusRequester.requestFocus()
-                    }.semantics { contentDescription = choice; role = Role.Button }
+                    Modifier.heightIn(min = 44.dp)
+                        .clip(CircleShape)
+                        .clickable(role = Role.Button) {
+                            onFollowup(suggestedQuery(choice, schedule))
+                            inputFocusRequester.requestFocus()
+                        }.semantics { contentDescription = choice; role = Role.Button }
                         .testTag("result-followup-${choiceIndex + 1}"),
                     contentAlignment = androidx.compose.ui.Alignment.Center,
                 ) {
                     Row(
                         Modifier.testTag("result-followup-${choiceIndex + 1}-visual")
-                            .then(if (reading) Modifier else Modifier.heightIn(min = 44.appDp))
-                            .border(1.appDp, NativeColors.line, CircleShape)
-                                .padding(horizontal = 16.dp,
-                                vertical = if (reading) 6.appDp else 11.appDp),
-                        horizontalArrangement = Arrangement.spacedBy(6.appDp),
+                            .railElevation(CircleShape, level = 1)
+                            .clip(CircleShape)
+                            .background(RailTheme.surface)
+                            .padding(horizontal = 14.dp, vertical = 8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
                         verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
                     ) {
-                        icon?.let { RailIcon(it, Modifier.size(16.appDp), NativeColors.blue) }
-                        val choiceStyle = if (reading) {
-                            TextStyle(color = NativeColors.ink, fontSize = 16.appSp, lineHeight = 22.appSp)
-                        } else {
-                            TextStyle(color = NativeColors.ink, fontSize = 16.appSp)
-                        }
-                        BasicText(choice, Modifier.testTag("result-followup-${choiceIndex + 1}-label"), style = choiceStyle)
+                        RailIcon(icon, Modifier.size(15.dp), RailTheme.accent)
+                        BasicText(choice, Modifier.testTag("result-followup-${choiceIndex + 1}-label"), style = RailTheme.labelStyle(RailTheme.inkPrimary))
                     }
                 }
             }
@@ -811,6 +1128,49 @@ private fun replyClipboardText(result: DisplayResult): String = when (result) {
             if (units != null) append("  ").append((0 until units.length()).joinToString(" + ") { units.optJSONObject(it)?.optString("emu_no_display").orEmpty() })
             if (record.optBoolean("coupled")) append("（重联）")
         }
+    }
+    is RailCodeAliasDisplay -> buildString {
+        append("新旧车次对照：").append(result.value.query.orEmpty())
+        result.value.items.forEach { item ->
+            append("\n").append(item.oldCode).append(" → ").append(item.newCode)
+            val route = listOfNotNull(item.origin, item.destination).filter(String::isNotBlank).joinToString("→")
+            if (route.isNotBlank()) append("（").append(route).append("）")
+        }
+    }
+    is StationScreenDisplay -> buildString {
+        append(result.value.station.orEmpty()).append(" 车站大屏（").append(result.value.date.orEmpty()).append("）")
+        result.value.rows.take(15).forEach { row ->
+            append("\n").append(row.trainCode).append("  ").append(row.departTime ?: row.arriveTime ?: "—")
+            if (!row.toStation.isNullOrBlank()) append(" → ").append(row.toStation)
+        }
+    }
+    is RailRouteDisplay -> buildString {
+        append(result.value.fromStation.orEmpty()).append(" → ").append(result.value.toStation.orEmpty())
+        result.value.totalDistanceKm?.let { append("（").append(it).append(" km）") }
+        result.value.segments.forEach { seg ->
+            append("\n").append(seg.lineName)
+            seg.distanceKm?.let { append(" ").append(it).append(" km") }
+        }
+    }
+    is RailLogSummaryDisplay -> "个人运转本：共 ${result.value.totalTrips} 趟 · ${result.value.totalMileageKm} km · ${result.value.uniqueStations} 站"
+    is RailLogDraftDisplay -> "运转本草稿：${result.value.entry.date} ${result.value.entry.trainCode} ${result.value.entry.fromStation}→${result.value.entry.toStation}"
+    is SpottingWindowDisplay -> buildString {
+        append(result.value.location.orEmpty()).append(" 过车窗口（").append(result.value.windowLabel.orEmpty()).append("）")
+        result.value.items.take(15).forEach { item ->
+            append("\n").append(item.time).append("  ").append(item.trainCode)
+            if (!item.trainModel.isNullOrBlank()) append("  ").append(item.trainModel)
+        }
+    }
+    is TransferPlanDisplay -> buildString {
+        append("联程方案：").append(result.value.origin.orEmpty()).append(" → ").append(result.value.destination.orEmpty())
+        result.value.options.firstOrNull()?.legs?.forEach { leg ->
+            append("\n").append(leg.trainCode).append(" ").append(leg.fromStation).append("→").append(leg.toStation)
+        }
+    }
+    is MemoryCandidatesDisplay -> "记忆草稿（${MemoryV2Repository.operationLabel(result.value.operation)}）：${result.value.text}"
+    is MemoryResultsDisplay -> buildString {
+        append("相关个人记忆（共 ${result.value.items.size} 条）")
+        result.value.items.forEach { item -> append("\n- ").append(item.text) }
     }
     is EmptyDisplay -> "${result.value.query.orEmpty()} ${result.value.date.orEmpty()}：未查到记录，不能据此判断停运。"
     is ErrorDisplay -> result.value.message.orEmpty()

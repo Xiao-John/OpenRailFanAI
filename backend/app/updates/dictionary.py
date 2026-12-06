@@ -17,6 +17,7 @@ from app.updates import github
 from app.data import photo_spots as photos
 from app.data import photo_annotations
 from app.updates.dictionary_schema import SCHEMA
+from app.rail_code import dictionary as rail_aliases
 
 LOCK=threading.Lock()
 LIMIT=32*1024*1024
@@ -120,12 +121,18 @@ def build_feed(archive: Path, output: Path, tag: str, progress=None):
                         conn.executemany(f'INSERT INTO {table} VALUES({",".join("?" for _ in range(count))})',batch)
                         processed+=len(batch)
                         if progress:progress({'stage':'import','table':table,'completed':processed,'unit':'records'})
+            if 'rail_code_aliases.json' in z.namelist():
+                import json
+                if z.namelist().count('rail_code_aliases.json')!=1 or z.getinfo('rail_code_aliases.json').file_size>rail_aliases.MAX_BYTES:
+                    raise github.UpdateError('rail_code','新旧号对照附件大小或数量无效')
+                alias_package=json.loads(z.read('rail_code_aliases.json'))
+                rail_aliases.write(conn,alias_package['snapshot'],alias_package['published_at'])
             if progress:progress({'stage':'validate'})
             _validate(conn)
             conn.executemany('INSERT OR REPLACE INTO meta VALUES(?,?)',
                              [('gtfs_tag',tag),('gtfs_pulled_at',datetime.now(timezone.utc).isoformat())])
     except github.UpdateError:raise
-    except (sqlite3.Error,zipfile.BadZipFile,KeyError,ValueError,UnicodeError,RuntimeError,csv.Error,OSError,OverflowError,NotImplementedError):
+    except (sqlite3.Error,zipfile.BadZipFile,KeyError,TypeError,AttributeError,ValueError,UnicodeError,RuntimeError,csv.Error,OSError,OverflowError,NotImplementedError):
         raise github.UpdateError('feed','词典更新包格式无效，原词典保持不变') from None
 
 
@@ -176,6 +183,17 @@ def merge(snapshot: Path, target: Path, *, bundled=False) -> dict:
                             for table in photo_annotations.TABLES:
                                 conn.execute(f'DELETE FROM {table}')
                         meta.extend([(photos.VERSION_KEY,incoming.isoformat()),(photos.SCHEMA_KEY,'1')])
+                incoming_aliases=rail_aliases.read(source)
+                if incoming_aliases:
+                    import json
+                    revision,stamp,payload=rail_aliases.validate(json.loads(incoming_aliases[2]),incoming_aliases[1])
+                    if revision!=incoming_aliases[0]:
+                        raise github.UpdateError('rail_code','新旧号对照摘要不匹配')
+                    old_aliases=rail_aliases.read(conn)
+                    if old_aliases and stamp==old_aliases[1] and revision!=old_aliases[0]:
+                        raise github.UpdateError('rail_code','同版本对照内容冲突')
+                    if not old_aliases or stamp>old_aliases[1]:
+                        tables.append(rail_aliases.TABLE)
                 if not tables:return {'status':'unchanged','current':local(target)}
                 backup=target.with_name(target.stem+'.update-backup.db')
                 with closing(sqlite3.connect(f'file:{target}?mode=ro',uri=True)) as prior, closing(sqlite3.connect(backup)) as saved:
@@ -185,6 +203,7 @@ def merge(snapshot: Path, target: Path, *, bundled=False) -> dict:
                 _validate(conn)
         return {'status':'updated','current':local(target),'updated_tables':tables}
     except github.UpdateError:raise
+    except (ValueError,KeyError,TypeError):raise github.UpdateError('rail_code','对照快照格式无效，事务已回滚') from None
     except sqlite3.Error:raise github.UpdateError('database','词典提交失败，数据库事务已回滚') from None
     finally:LOCK.release()
 

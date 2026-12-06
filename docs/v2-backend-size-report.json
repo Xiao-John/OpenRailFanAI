@@ -1,0 +1,22 @@
+{
+  "measurement": "Python source/data only; excludes dependencies, OCR resources and APK container",
+  "baseline_all": {
+    "scope": "backend/app excluding bytecode",
+    "file_count": 99,
+    "source_bytes": 3592748,
+    "zip_deflate9_bytes": 575690
+  },
+  "current_all": {
+    "file_count": 116,
+    "source_bytes": 3680499,
+    "zip_deflate9_bytes": 607083
+  },
+  "current_main_payload": {
+    "file_count": 91,
+    "source_bytes": 3357403,
+    "zip_deflate9_bytes": 481717
+  },
+  "baseline_main_source_bytes": 3520659,
+  "main_source_delta_bytes": -163256,
+  "apk_size_verified": false
+}

@@ -278,7 +278,7 @@ class StationScreenTool(Tool):
         if not rows:
             hint = rt.screen_window_hint(date_str)
             return ToolResult(
-                ok=False,
+                ok=False, status="empty",
                 error=(
                     f"{station_name}（{code}，{date_str}）车站大屏未返回任何到发记录。"
                     "12306 对本接口在「超出可查窗口」「电报码不存在」与「该站当日确实无车」"
@@ -299,7 +299,7 @@ class StationScreenTool(Tool):
 
         if not matched:
             return ToolResult(
-                ok=False,
+                ok=False, status="empty",
                 error=(
                     f"{station_name}（{date_str}）{counts_line}，"
                     "但**没有符合筛选条件的车次**（"

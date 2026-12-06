@@ -9,6 +9,7 @@ from app.dates import date_note, normalize_date
 from app.tools import _rt12306 as rt
 from app.tools._http import format_error
 from app.tools.base import Tool, ToolResult
+from app.rail_code import is_passenger_code
 from app.ticket_copy import FARE_REFERENCE, join_clause
 
 
@@ -22,6 +23,8 @@ class TicketPriceTool(Tool):
         raw_date = params.get("date") or params.get("time")
         date_str = normalize_date(raw_date)
         train_code = str(params.get("train") or params.get("train_code") or "").strip().upper()
+        if os.environ.get("APP_VARIANT", "main").lower() != "lm" and train_code and not is_passenger_code(train_code, date_str):
+            return ToolResult(ok=False, status="error", error="该标识不属于已支持的客运车次，无法查询票价")
         if not from_station or not to_station:
             return ToolResult(ok=False, error="查询票价需要出发站和到达站")
         if not date_str:

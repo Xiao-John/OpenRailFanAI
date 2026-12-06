@@ -1,7 +1,8 @@
 """Local fixture tests; no image service/network or Pillow runtime dependency."""
 import os
 from pathlib import Path
-import shutil
+import importlib.util
+import sys
 import struct
 import subprocess
 import unittest
@@ -55,21 +56,21 @@ class ImageValidationTest(unittest.TestCase):
 
 class LocalOCRTest(unittest.TestCase):
     def invoke(self, runner):
-        with patch.object(images.shutil,'which',return_value='/local/tesseract'), \
-             patch.object(images.subprocess,'run',runner), \
-             patch.object(__import__('app.config', fromlist=['get_settings']).get_settings(), 'railfan_tesseract', '/local/tesseract'):
+        with patch.object(images.importlib.util, 'find_spec', return_value=object()), \
+             patch.object(images.subprocess, 'run', runner):
             return images.local_ocr(PNG,'image/png')
 
     def test_command_is_local_bounded_and_temp_input_removed(self):
         seen=[]
         def runner(command,**kwargs):
-            seen.append(Path(command[1]))
+            seen.append(Path(command[3]))
             self.assertTrue(seen[0].exists())
             self.assertNotIn('shell',kwargs)
-            self.assertEqual(command[0],'/local/tesseract')
-            self.assertEqual(command[2:7],['stdout','-l','chi_sim+eng','--psm','3'])
+            self.assertEqual(command[:3], [sys.executable, '-m', 'app.ocr_worker'])
+            self.assertEqual(kwargs['cwd'], Path(images.__file__).resolve().parents[1])
             self.assertEqual(kwargs['timeout'],30)
-            self.assertEqual(kwargs['env']['OMP_THREAD_LIMIT'],'1')
+            self.assertEqual(kwargs['env']['OMP_NUM_THREADS'], '1')
+            self.assertEqual(kwargs['env']['OPENBLAS_NUM_THREADS'], '1')
             kwargs['stdout'].write('北京南站 G1'.encode())
             return SimpleNamespace(returncode=0)
         self.assertEqual(self.invoke(runner),'北京南站 G1')
@@ -81,7 +82,7 @@ class LocalOCRTest(unittest.TestCase):
         with self.assertRaises(images.LocalOCRUnavailable) as ctx:
             self.invoke(timeout)
         self.assertNotIn('private-image-path',str(ctx.exception))
-        with patch.dict(os.environ,{},clear=True), patch.object(images.shutil,'which',return_value=None):
+        with patch.dict(os.environ,{},clear=True), patch.object(images.importlib.util, 'find_spec', return_value=None):
             with self.assertRaises(images.LocalOCRUnavailable):
                 images.local_ocr(PNG,'image/png')
 
@@ -101,9 +102,10 @@ class LocalOCRTest(unittest.TestCase):
             self.invoke(runner)
         self.assertNotIn('private-path-and-secret',str(ctx.exception))
 
-    @unittest.skipUnless(shutil.which('tesseract') and
-        (Path(__file__).resolve().parents[1]/'resources/ocr/tessdata/chi_sim.traineddata').exists(),
-        'local Chinese Tesseract installation not available')
+    @unittest.skipUnless(importlib.util.find_spec('rapidocr') is not None and
+        all((Path(__file__).resolve().parents[1]/'resources/ocr/paddle/v5'/name).is_file()
+            for name in ('det.onnx', 'rec.onnx', 'dict.txt')),
+        'local RapidOCR dependencies or bundled models not available')
     def test_real_local_chinese_ocr(self):
         text=images.local_ocr((FIXTURES/'ocr-chinese.png').read_bytes(),'image/png')
         normalized=''.join(text.split())

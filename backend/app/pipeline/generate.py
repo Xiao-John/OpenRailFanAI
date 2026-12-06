@@ -382,7 +382,7 @@ def build_prompt(
     else:
         data_anchor = "(无可引用的检索数据)"
 
-    from app.personal_memory import memory_prompt
+    from app.memory_v2.context import memory_prompt
     personal_context = memory_prompt() if os.environ.get("APP_VARIANT", "main").lower() != "lm" else ""
     ctx = format_history(history, limit=GEN_HISTORY_LIMIT)
     ctx_block = f"[对话历史]\n{ctx}\n\n" if ctx else ""

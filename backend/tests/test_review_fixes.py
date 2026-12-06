@@ -28,10 +28,20 @@ from app.llm.client import set_active_provider
 
 class ReviewFixes(unittest.IsolatedAsyncioTestCase):
     def test_unknown_prefix_is_not_another_train(self):
-        for text in ['X1次列车', 'V6001次', 'DH1次', 'AB123次', 'CR400AF-5054次', 'AG1次', '10001次']:
+        for text in ['AB123次', 'CR400AF-5054次', 'AG1次']:
             with self.subTest(text=text):
                 self.assertIsNone(rt.extract_train_code(text))
                 self.assertFalse(retrieve._train_code_from_message(text + '今天几点'))
+        # V2 preserves complete syntax independently of passenger API admission.
+        from app.rail_code import parse
+        for text, code, domain in [('X1次列车', 'X1', 'passenger_candidate'),
+                                   ('0V6001次', '0V6001', 'unknown'),
+                                   ('DH1次', 'DH1', 'freight_candidate'),
+                                   ('10001次', '10001', 'unknown')]:
+            with self.subTest(text=text):
+                self.assertEqual(rt.extract_train_code(text), code)
+                self.assertEqual(parse(text)[0]['domain'], domain)
+                self.assertEqual(rt.passenger_code_supported(code), domain == 'passenger_candidate')
         for text, code in [('G1次列车', 'G1'), ('1461次列车', '1461'), ('T109', 'T109'),
                            ('please check G1次列车', 'G1'), ('AB123次不支持，查G1次', 'G1')]:
             self.assertEqual(rt.extract_train_code(text), code)

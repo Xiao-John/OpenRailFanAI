@@ -1,0 +1,122 @@
+{
+  "provider": "xiaomimimo",
+  "model": "mimo-v2.6-flash",
+  "thinking_enabled": true,
+  "max_tokens": 4096,
+  "prompt_manifest": {
+    "version": "1.2.1",
+    "revision": 6,
+    "sha256": "0ffa39dd0dbcef72820bb83f405e5f6c413dcb0279717bc95da4cd8c6ab7eab3",
+    "resources": [
+      {
+        "path": "main/identity.txt",
+        "sha256": "234aa26010ddf1d9a5ac2d8607f5539b56bd995900a1bf3eedc5b6e495646782"
+      },
+      {
+        "path": "main/conversation.txt",
+        "sha256": "8cbbae96709443b10dbd30f8553d04655f0c70922345ce8fcf5484a89df12fa2"
+      },
+      {
+        "path": "main/tools.txt",
+        "sha256": "37e1b8a78d9b14972433a5ddc700d3735f43a366e1e63227d109e24c8d8a8e66"
+      },
+      {
+        "path": "main/railway_facts.txt",
+        "sha256": "3681d80faca5e976975f0d823cc72b31081a40026acf0ebe8a02e42b948bc243"
+      },
+      {
+        "path": "main/memory.txt",
+        "sha256": "b639a8122fdf960014d830d1e2ff1110839220867366b48829bdadaf20b1cca0"
+      },
+      {
+        "path": "main/boundaries.txt",
+        "sha256": "887d8a95c571a33fa05edb77c3fa5925957250e4b4d1439180e0f6e8db89cfb3"
+      },
+      {
+        "path": "main/examples.txt",
+        "sha256": "8de03d915f56c5069fe49dc39403ef3a738147834f6ab271710dd82c9751c5bb"
+      },
+      {
+        "path": "auxiliary/documents.txt",
+        "sha256": "cc9a671f0a4acdfa5f12aac379b1314e0143982d4c2ad7ca77e6eb712fc2fd78"
+      },
+      {
+        "path": "auxiliary/memory_summary.txt",
+        "sha256": "0b152aa9713b8f51e76a4d85b85c3f02133ec00a5ff079aed4b9b525cc9f09ae"
+      },
+      {
+        "path": "auxiliary/conversation_title.txt",
+        "sha256": "e0bcce7dd21a28f3403f16b5302330a497ae224676fd8c91a9405d897f30f63a"
+      },
+      {
+        "path": "context/memory.txt",
+        "sha256": "3473c8836516eadf36f2beb7f9ee1970cf78628fa84732213cb23aa95b0885dc"
+      },
+      {
+        "path": "context/ui.txt",
+        "sha256": "9148acf9020e18bd985d6639b65eab53485b88da736ab6e8009f96367a1e9280"
+      },
+      {
+        "path": "protocol/json_tools.txt",
+        "sha256": "68963409ee22ceb236289ff51d9552be98a1f45d66e4355ea3e654bc7c8c0a65"
+      },
+      {
+        "path": "tools/catalog.json",
+        "sha256": "13b07aa4dff8ca4161eda8e79ef165fbce6dfdf53599e3800799fb40566a446f"
+      }
+    ]
+  },
+  "cases": [
+    {
+      "case": "memory_off",
+      "message": "帮我记住：我喜欢靠窗，拍车喜欢有山的背景。",
+      "name": "叶芃",
+      "seconds": 4.663,
+      "first_card_seconds": null,
+      "thinking_chars": 205,
+      "answer": "这次聊天里我会按这两条来考虑：出行优先靠窗，拍车偏好有山的背景。要留到以后的对话，需要在记忆页开启记忆并确认保存。",
+      "tools": [],
+      "usage": {
+        "prompt_tokens": 5666,
+        "completion_tokens": 79,
+        "total_tokens": 5745
+      },
+      "error": null,
+      "truncated": false
+    },
+    {
+      "case": "celebration",
+      "message": "蹲了三次，今天终于拍到想要的那张了，车头刚好从山间出来！",
+      "name": "叶芃",
+      "seconds": 3.384,
+      "first_card_seconds": null,
+      "thinking_chars": 57,
+      "answer": "三次蹲守，换来的正是这种时机——山口一露头，车头刚好顶出来，早一秒晚一秒都不对。这张值得。",
+      "tools": [],
+      "usage": {
+        "prompt_tokens": 5673,
+        "completion_tokens": 72,
+        "total_tokens": 5745
+      },
+      "error": null,
+      "truncated": false
+    },
+    {
+      "case": "unknown_preference",
+      "message": "你还记得我最喜欢哪个车站吗？",
+      "name": "叶芃",
+      "seconds": 3.799,
+      "first_card_seconds": null,
+      "thinking_chars": 84,
+      "answer": "这轮还没有你最喜欢车站的记录。是哪一站？",
+      "tools": [],
+      "usage": {
+        "prompt_tokens": 5659,
+        "completion_tokens": 66,
+        "total_tokens": 5725
+      },
+      "error": null,
+      "truncated": false
+    }
+  ]
+}

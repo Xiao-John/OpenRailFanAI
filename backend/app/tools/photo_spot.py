@@ -132,7 +132,7 @@ class PhotoSpotTool(Tool):
         if not rows:
             have = conn.execute("SELECT COUNT(*) FROM photo_spot_doc").fetchone()[0]
             return ToolResult(
-                ok=False,
+                ok=False, status="empty",
                 error=f"本地机位库未收录「{scope or extra}」的车迷攻略",
                 note=(
                     f"机位是众包数据、公开攻略稀少：本地库现收录 {have} 篇，"

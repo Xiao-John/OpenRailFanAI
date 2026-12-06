@@ -136,7 +136,12 @@ class Settings(BaseSettings):
     # Main-only closed technical questions; FASTPATH_ENABLED=false also disables it.
     closed_knowledge_tree_enabled: bool = True
     # Main-only migration boundary. Shadow observes syntax without changing routing.
-    fuck_cr_mode: str = 'legacy'
+    fuck_cr_mode: str = 'phase1'
+    fuck_cr_aliases_enabled: bool = True
+    rail_code_lookup_url: str = ''
+    raillog_path: str = ''
+    memory_db_path: str = ''
+    assistant_profile_path: str = ''
 
     @validator('fuck_cr_mode')
     def _validate_fuck_cr_mode(cls, value):

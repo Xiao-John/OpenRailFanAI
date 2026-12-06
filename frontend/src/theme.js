@@ -11,7 +11,7 @@ export const THEME_MODES = ["auto", "light", "dark"];
 export const DEFAULT_THEME_MODE = "auto";
 
 /** `<meta name="theme-color">` 的值（Android 上决定状态栏底色）。 */
-export const THEME_COLORS = { light: "#f6f7fb", dark: "#0f1115" };
+export const THEME_COLORS = { light: "#F3F4F7", dark: "#0A0D12" };
 
 const LIGHT_QUERY = "(prefers-color-scheme: light)";
 

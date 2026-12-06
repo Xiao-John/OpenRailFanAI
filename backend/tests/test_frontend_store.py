@@ -11,6 +11,7 @@
 from __future__ import annotations
 
 import shutil
+import re
 import subprocess
 from pathlib import Path
 
@@ -72,10 +73,11 @@ def test_frontend_has_no_account_ui():
                         ("profile-btn", "index.html 仍含个人中心入口"),
                         ("Authorization", "main.js 仍在发鉴权头"),
                         ("isLoggedIn", "main.js 仍含登录判定"),
-                        ("/api/me", "前端仍在调账户接口"),
                         ("login-password", "前端仍含管理员登录")]:
         blob = html + js + pages
         assert needle not in blob, f"{why}：{needle}"
+    # Match the account route boundary; /api/memory/v2 is an unrelated local API.
+    assert not re.search(r'/api/me(?=[/?#\s\x22\x27\x60]|$)', blob), "前端仍在调账户接口：/api/me"
     # 多对话能力必须保留（核心体验）
     assert "id=\"conv-list\"" in html and "createConversation" in js or "store.create" in js, "多对话接线丢失"
     print("[PASS] 前端无账户接线（登录层/个人中心/鉴权头均不存在），多对话保留")

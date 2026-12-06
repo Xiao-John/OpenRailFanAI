@@ -11,6 +11,7 @@ import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.*
 import androidx.compose.ui.text.font.FontFamily
@@ -19,6 +20,7 @@ import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import org.commonmark.node.*
 import org.commonmark.ext.gfm.tables.*
 import org.commonmark.ext.gfm.strikethrough.Strikethrough
@@ -46,25 +48,42 @@ private fun MarkdownBlock(node: Node, depth: Int = 0) {
             val fare = FareReceiptParser.parse(inlineText(node).text)
             if (fare != null) FareReceiptCard(fare) else MarkdownText(node)
         }
-        is Heading -> MarkdownText(node, TextStyle(color = NativeColors.ink,
-            fontSize = (when(node.level) { 1 -> 24; 2 -> 21; else -> 18 }).appSp,
-            fontWeight = FontWeight.SemiBold, lineHeight = 28.appSp))
+        is Heading -> {
+            val headingStyle = when (node.level) {
+                1 -> RailTheme.headlineStyle(RailTheme.inkPrimary).copy(fontWeight = FontWeight.Bold)
+                2 -> RailTheme.titleStyle(RailTheme.inkPrimary).copy(fontWeight = FontWeight.Bold)
+                else -> RailTheme.bodyStyle(RailTheme.inkPrimary).copy(fontWeight = FontWeight.SemiBold)
+            }
+            MarkdownText(node, headingStyle, Modifier.padding(top = if (node.level <= 2) 4.dp else 2.dp))
+        }
         is FencedCodeBlock -> CodeBlock(node.literal)
         is IndentedCodeBlock -> CodeBlock(node.literal)
-        is ThematicBreak -> Spacer(Modifier.fillMaxWidth().height(1.dp).background(NativeColors.line))
-        is BlockQuote -> Row(Modifier.fillMaxWidth()) {
-            Spacer(Modifier.width(3.dp).heightIn(min = 24.dp).background(NativeColors.line))
-            Column(Modifier.weight(1f).padding(start = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                node.children().forEach { MarkdownBlock(it, depth+1) }
+        is ThematicBreak -> RailDivider(Modifier.padding(vertical = 4.dp))
+        is BlockQuote -> Row(
+            Modifier.fillMaxWidth().height(IntrinsicSize.Min).padding(vertical = 2.dp),
+        ) {
+            Box(
+                Modifier.width(3.dp).fillMaxHeight().heightIn(min = 24.dp)
+                    .clip(RoundedCornerShape(2.dp))
+                    .background(RailTheme.accent.copy(alpha = 0.45f)),
+            )
+            Column(Modifier.weight(1f).padding(start = 12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                node.children().forEach { MarkdownBlock(it, depth + 1) }
             }
         }
-        is BulletList, is OrderedList -> Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        is BulletList, is OrderedList -> Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
             node.children().forEachIndexed { index, item ->
                 Row(Modifier.fillMaxWidth()) {
-                    BasicText(if (node is OrderedList) "${node.startNumber+index}." else "•",
-                        Modifier.widthIn(min = 24.dp).padding(end = 6.dp), style = bodyStyle())
+                    BasicText(
+                        if (node is OrderedList) "${node.startNumber + index}." else "•",
+                        Modifier.widthIn(min = 22.dp).padding(end = 6.dp),
+                        style = bodyStyle().copy(
+                            color = RailTheme.inkTertiary,
+                            fontFeatureSettings = "tnum",
+                        ),
+                    )
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        item.children().forEach { MarkdownBlock(it, depth+1) }
+                        item.children().forEach { MarkdownBlock(it, depth + 1) }
                     }
                 }
             }
@@ -76,23 +95,36 @@ private fun MarkdownBlock(node: Node, depth: Int = 0) {
             else MarkdownTable(node)
         }
         is HtmlBlock -> BasicText(node.literal, style = bodyStyle())
-        else -> if (node.firstChild != null) node.children().forEach { MarkdownBlock(it, depth+1) }
+        else -> if (node.firstChild != null) node.children().forEach { MarkdownBlock(it, depth + 1) }
     }
 }
 
-private fun bodyStyle() = TextStyle(color = NativeColors.ink, fontSize = 16.appSp, lineHeight = 24.appSp)
+private fun bodyStyle() = RailTheme.bodyStyle(RailTheme.inkPrimary)
 
 @Composable
-private fun MarkdownText(node: Node, style: TextStyle = bodyStyle()) {
-    BasicText(inlineText(node), style = style)
+private fun MarkdownText(node: Node, style: TextStyle = bodyStyle(), modifier: Modifier = Modifier) {
+    BasicText(inlineText(node), modifier = modifier, style = style)
 }
 
 @Composable
 private fun CodeBlock(literal: String) {
-    Box(Modifier.fillMaxWidth().background(NativeColors.panel, RoundedCornerShape(10.dp))
-        .border(1.dp, NativeColors.line, RoundedCornerShape(10.dp)).padding(12.dp)) {
-        BasicText(literal.removeSuffix("\n"), Modifier.horizontalScroll(rememberScrollState()),
-            style = bodyStyle().copy(fontFamily = FontFamily.Monospace, fontSize = 14.appSp))
+    val shape = RoundedCornerShape(12.dp)
+    Box(
+        Modifier.fillMaxWidth()
+            .clip(shape)
+            .background(RailTheme.surfaceVariant)
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+    ) {
+        BasicText(
+            literal.removeSuffix("\n"),
+            Modifier.horizontalScroll(rememberScrollState()),
+            style = TextStyle(
+                color = RailTheme.inkPrimary,
+                fontFamily = FontFamily.Monospace,
+                fontSize = 13.5.sp,
+                lineHeight = 20.sp,
+            ),
+        )
     }
 }
 
@@ -101,25 +133,53 @@ private fun MarkdownTable(node: TableBlock) {
     val rows = node.children().flatMap { it.children() }
     val count = rows.maxOfOrNull { it.children().size } ?: return
     if (count == 0) return
+    val tableShape = RoundedCornerShape(12.dp)
     BoxWithConstraints(Modifier.fillMaxWidth().testTag("markdown-table")) {
         // Small fare tables fit the message width; wide tables scroll rather than squeeze text.
-        val cellWidth = maxOf(maxWidth/count, 110.dp)
-        Column(Modifier.horizontalScroll(rememberScrollState()).width(cellWidth*count)
-            .border(1.dp, NativeColors.line, RoundedCornerShape(8.dp))) {
-            rows.forEach { row ->
+        val cellWidth = maxOf(maxWidth / count, 108.dp)
+        Column(
+            Modifier.horizontalScroll(rememberScrollState())
+                .width(cellWidth * count)
+                .clip(tableShape)
+                .background(RailTheme.surface)
+                .border(0.75.dp, RailTheme.outlineSubtle, tableShape),
+        ) {
+            rows.forEachIndexed { rowIndex, row ->
                 val header = row.parent is TableHead
-                Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min)
-                    .background(if (header) NativeColors.panel else NativeColors.surface)) {
+                if (rowIndex > 0) RailDivider()
+                Row(
+                    Modifier.fillMaxWidth()
+                        .height(IntrinsicSize.Min)
+                        .background(if (header) RailTheme.surfaceVariant else RailTheme.surface),
+                ) {
                     row.children().forEach { cell ->
-                        Box(Modifier.width(cellWidth).fillMaxHeight().heightIn(min = 44.dp)
-                            .border(.5.dp, NativeColors.line).padding(horizontal = 12.dp, vertical = 10.dp)) {
-                            val align = when((cell as? TableCell)?.alignment) {
+                        Box(
+                            Modifier.width(cellWidth)
+                                .fillMaxHeight()
+                                .heightIn(min = 42.dp)
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                        ) {
+                            val align = when ((cell as? TableCell)?.alignment) {
                                 TableCell.Alignment.RIGHT -> TextAlign.End
                                 TableCell.Alignment.CENTER -> TextAlign.Center
                                 else -> TextAlign.Start
                             }
-                            BasicText(inlineText(cell), Modifier.fillMaxWidth(), style = bodyStyle().copy(
-                                fontWeight = if (header) FontWeight.SemiBold else FontWeight.Normal, textAlign = align))
+                            BasicText(
+                                inlineText(cell),
+                                Modifier.fillMaxWidth(),
+                                style = if (header) {
+                                    RailTheme.labelStyle(RailTheme.inkSecondary).copy(
+                                        fontWeight = FontWeight.SemiBold,
+                                        textAlign = align,
+                                        fontFeatureSettings = "tnum",
+                                    )
+                                } else {
+                                    RailTheme.cardBodyStyle(RailTheme.inkPrimary).copy(
+                                        textAlign = align,
+                                        fontFeatureSettings = "tnum",
+                                    )
+                                },
+                            )
                         }
                     }
                 }
@@ -134,14 +194,27 @@ private fun inlineText(node: Node): AnnotatedString = buildAnnotatedString {
         when (n) {
             is Text -> append(n.literal)
             is SoftLineBreak, is HardLineBreak -> append("\n")
-            is StrongEmphasis -> withStyle(SpanStyle(fontWeight = FontWeight.Bold)) { children() }
+            is StrongEmphasis -> withStyle(SpanStyle(fontWeight = FontWeight.SemiBold)) { children() }
             is Emphasis -> withStyle(SpanStyle(fontStyle = FontStyle.Italic)) { children() }
             is Strikethrough -> withStyle(SpanStyle(textDecoration = TextDecoration.LineThrough)) { children() }
-            is Code -> withStyle(SpanStyle(fontFamily = FontFamily.Monospace, background = NativeColors.panel)) { append(n.literal) }
+            is Code -> withStyle(
+                SpanStyle(
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 14.sp,
+                    color = RailTheme.inkPrimary,
+                    background = RailTheme.surfaceVariant,
+                ),
+            ) { append(" ${n.literal} ") }
             is Link -> {
                 val safe = MarkdownDocument.safeLink(n.destination)
-                if (safe != null) withLink(LinkAnnotation.Url(safe, TextLinkStyles(
-                    style = SpanStyle(color = NativeColors.blue, textDecoration = TextDecoration.Underline)))) { children() }
+                if (safe != null) withLink(
+                    LinkAnnotation.Url(
+                        safe,
+                        TextLinkStyles(
+                            style = SpanStyle(color = RailTheme.accent, textDecoration = TextDecoration.Underline),
+                        ),
+                    ),
+                ) { children() }
                 else children()
             }
             is Image -> {

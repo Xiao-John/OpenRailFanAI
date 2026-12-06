@@ -5,7 +5,7 @@ from pathlib import Path
 import tempfile
 from urllib.parse import urlparse
 from fastapi import APIRouter, HTTPException, Request
-from pydantic import BaseModel, constr
+from pydantic import BaseModel, constr, StrictBool
 from app.data import dict as data
 from app.updates import dictionary, github
 
@@ -66,3 +66,30 @@ async def apply_stream(body: ApplyRequest,request: Request):
     from app.updates.dictionary_progress import stream
     return StreamingResponse(stream(body.latest_version,data.db_path()),media_type='text/event-stream',
                              headers={'Cache-Control':'no-cache','X-Accel-Buffering':'no'})
+
+
+class RailCodeApply(BaseModel):
+    confirmed: StrictBool = False
+    snapshot: dict
+    published_at: str
+
+    class Config:
+        extra='forbid'
+
+
+@router.get('/rail-code')
+def rail_code_status():
+    from app.rail_code.lookup import status
+    return status()
+
+
+@router.post('/rail-code/apply')
+async def apply_rail_code(body: RailCodeApply, request: Request):
+    local_mutation(request)
+    if body.confirmed is not True:
+        raise HTTPException(422,'请明确确认更新新旧车次对照')
+    from app.rail_code.dictionary import install
+    try:
+        return await dictionary.run_io(install,body.snapshot,body.published_at)
+    except (ValueError,TypeError,KeyError):
+        raise HTTPException(422,'新旧号快照格式、版本或内容无效') from None

@@ -6,6 +6,7 @@ import unittest.mock as mock
 
 from app.pipeline import extract, generate, intent, orchestrator
 from app.tools.railre import RailReTool
+from app.tools.emu_routing import EmuRoutingTool
 
 
 async def test_fullchain_photo_spot():
@@ -41,6 +42,8 @@ async def test_fullchain_photo_spot():
         mock.patch.object(extract, "fill", side_effect=_fill),
         mock.patch.object(generate, "chat_with_reasoning", side_effect=_chat),
         mock.patch.object(RailReTool, "invoke", _railre_invoke),
+        # The photo workflow also requests the newer structured routing tool.
+        mock.patch.object(EmuRoutingTool, "invoke", _railre_invoke),
     ]
     for p in patches:
         p.start()

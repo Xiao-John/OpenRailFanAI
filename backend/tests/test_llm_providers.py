@@ -922,7 +922,27 @@ def test_stream_requests_usage():
     print("[PASS] 流式请求索取 usage（非流式不带），且有显式开关可关")
 
 
+def test_xiaomimimo_thinking_contract():
+    provider = pv.resolve_provider("xiaomimimo", {"api_key": "test-only"})
+    assert provider.model == "mimo-v2.6-flash"
+    assert provider.base_url == "https://api.xiaomimimo.com/v1"
+    assert provider.api == "chat_completions"
+    assert "xiaomimimo" in pv.FEATURED_PROVIDERS
+    for enabled in (False, True):
+        llm.set_active_provider({"thinking_enabled": enabled})
+        try:
+            kw = llm._kwargs_for("chat_completions", provider,
+                messages=[{"role": "user", "content": "你好"}], model=provider.model,
+                temperature=0.3, max_tokens=128, json_mode=False,
+                no_think=not enabled, dropped=set(), stream=True)
+            assert kw["extra_body"]["thinking"]["type"] == ("enabled" if enabled else "disabled")
+            assert "enable_thinking" not in kw["extra_body"]
+        finally:
+            llm.set_active_provider(None)
+
+
 def main():
+    test_xiaomimimo_thinking_contract()
     test_base_url_normalization()
     test_api_key_cleaning()
     test_builtin_catalog()

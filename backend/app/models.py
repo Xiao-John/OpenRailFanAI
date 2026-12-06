@@ -6,9 +6,10 @@ from __future__ import annotations
 
 from typing import Literal, Optional
 
-from pydantic import BaseModel, Field, validator, constr
+from pydantic import BaseModel, Field, validator, constr, root_validator
 
 from app.config import get_settings
+from app.ui_context import UIContext
 
 
 # ---- 多轮上下文 ----
@@ -30,8 +31,17 @@ class ChatRequest(BaseModel):
         default_factory=list,
         description="此前已完成的多轮对话（不含本次 message），用于上下文理解",
     )
-    personal_memory: list[constr(min_length=1, max_length=2100)] = Field(default_factory=list, max_items=8, repr=False, description="用户开启记忆后提供的相关片段，仅用于个性化生成")
+    memory_mode: Literal["off", "local"] = "off"
+    memory_exclude_ids: list[constr(strict=True, min_length=1, max_length=128)] = Field(default_factory=list, max_items=64)
+
+    @root_validator(pre=True)
+    def new_memory_contract(cls, values):
+        if isinstance(values, dict) and "personal_memory" in values:
+            raise ValueError("personal_memory 字段已移除，请使用 memory_mode 和记忆管理接口")
+        return values
+
     thinking_enabled: Optional[bool] = Field(None, description="本次是否请求模型思考；模型不支持时不伪造思考内容")
+    ui_context: Optional[UIContext] = Field(None, description="当前页面的只读结构化快照，UTF-8 JSON 最大16 KiB")
     display_action: Optional[dict] = Field(None, description="由界面发起的结构化展示动作参数")
 
     client_capabilities: list[str] = Field(default_factory=list, max_items=32, description="可选展示能力；未声明保留旧版文字回执")

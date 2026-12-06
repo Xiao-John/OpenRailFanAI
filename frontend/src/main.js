@@ -21,7 +21,18 @@ let previousAgentTheme = null;
 import { renderMarkdown } from "./markdown.js";
 import { rafThrottle } from "./throttle.js";
 import { native } from "./native.js";
-import { normalizeDisplayResults } from "./display-result.js";
+import {
+  normalizeDisplayResults,
+  extractTrainMeta,
+  tierBadgeTone,
+  mergeDisplayCard,
+  normalizeStationScreen,
+  normalizeRailRoute,
+  normalizeRailLogSummary,
+  normalizeRailLogDraft,
+  normalizeSpottingWindow,
+  normalizeTransferPlan,
+} from "./display-result.js";
 import { UI_COPY } from "./ui-copy.js";
 import { renderDocPage, renderSettingsPage, versionLabel, loadAppVersion,
          ROOT_KEY_ID } from "./pages.js";
@@ -57,6 +68,7 @@ const state = {
   convId: null,       // 当前对话 id（与 store.currentId 同步）
   live: null,         // {convId, index}：此刻正在流式生成的那条消息（见 renderAssistantRow）
   providers: [],      // 服务端返回的供应商列表（用于顶栏显示名字）
+  serverCapabilities: [], // 服务端 /api/sessions 声明支持的能力
   llmReady: false,
   apiKeyError: null,
   autoFollow: true,
@@ -137,6 +149,42 @@ async function refreshProviderBadge() {
     txtEl.textContent = text ? " 设置 · " + text : " 设置";
   }
   llmBtn.title = title + "（点击修改）";
+}
+
+const SUPPORTED_WEB_CAPABILITIES = [
+  "ticket_fare_availability_v1",
+  "agent_v2",
+  "rail_code_lookup_v1",
+  "display_schema_v2",
+  "station_screen_v2",
+  "rail_route_v2",
+  "raillog_v1",
+  "spotting_window_v1",
+  "transfer_plan_v1",
+  "memory_v2",
+  "assistant_profile_v1",
+  "assistant_personality_v1",
+  "prompt_bundle_v1",
+  "interaction_timing_v1",
+];
+
+function clientCapabilities() {
+  if (!Array.isArray(state.serverCapabilities) || !state.serverCapabilities.length) return [];
+  const serverSet = new Set(state.serverCapabilities);
+  return SUPPORTED_WEB_CAPABILITIES.filter((cap) => serverSet.has(cap));
+}
+
+async function loadSessionCapabilities() {
+  try {
+    const resp = await fetch(API_BASE + "/api/sessions");
+    if (!resp.ok) return;
+    const body = await resp.json();
+    if (Array.isArray(body.supported_client_capabilities)) {
+      state.serverCapabilities = body.supported_client_capabilities;
+    }
+  } catch {
+    /* 服务端不可达时保持默认空能力 */
+  }
 }
 
 async function loadProviders() {
@@ -509,6 +557,29 @@ function historySubtitle(conversation) {
       ? `${result.from_station} → ${result.to_station}` : "";
     return route || `${result.train_code || UI_COPY.schedule.source} · ${result.date || ""}`;
   }
+  if (result?.kind === "station_screen") {
+    const st = result.station || result.station_name || "车站";
+    const dt = result.date || result.train_date || "";
+    return dt ? `${st}大屏 · ${dt}` : `${st}大屏`;
+  }
+  if (result?.kind === "rail_route") {
+    const from = result.from_station || result.origin || "";
+    const to = result.to_station || result.destination || "";
+    return from && to ? `${from} → ${to}` : (result.line_name || "铁路径路");
+  }
+  if (result?.kind === "raillog_summary") return "运转本概览";
+  if (result?.kind === "raillog_draft") return "运转记录草稿";
+  if (result?.kind === "spotting_window") {
+    const st = result.station || result.query?.station_or_spot || "拍车";
+    return `${st} · 拍车窗口`;
+  }
+  if (result?.kind === "transfer_plan") {
+    const from = result.origin || result.query?.origin || "";
+    const to = result.destination || result.query?.destination || "";
+    return from && to ? `${from} → ${to} 联程` : "联程方案";
+  }
+  if (result?.kind === "memory_candidates") return "个人记忆草稿";
+  if (result?.kind === "memory_results") return "相关个人记忆";
   const question = [...conversation.messages].reverse().find((message) => message.role === "user")?.content || "";
   return question.length > 24 ? `${question.slice(0, 24)}…` : question;
 }
@@ -620,7 +691,8 @@ function actionBtn(label, title, onClick) {
 function icon(name, cls = "") {
   const img = document.createElement("img");
   img.className = `ui-icon ${cls}`.trim();
-  img.src = `assets/icons/${name}.svg`;
+  img.src = name === "train-logo" ? "assets/brand/new-logo-original.png" : `assets/icons/${name}.svg`;
+  if (name === "train-logo") img.style.filter = "none";
   img.alt = "";
   img.setAttribute("aria-hidden", "true");
   return img;
@@ -638,6 +710,61 @@ function renderUserRow(msg, index) {
     () => startEdit(index, row, msg)));
   row.appendChild(actions);
   return row;
+}
+
+function renderAgentTrace(container, steps, streaming = false) {
+  if (!container) return;
+  const list = Array.isArray(steps) ? steps : [];
+  if (!list.length) {
+    container.hidden = true;
+    container.replaceChildren();
+    return;
+  }
+  const userToggled = container.dataset.userToggled === "true";
+  const wasOpen = container.open;
+  container.hidden = false;
+  container.classList.toggle("is-streaming", !!streaming);
+
+  const running = list.find((s) => s.status === "running");
+  const totalMs = list.reduce((sum, s) => sum + (typeof s.duration_ms === "number" ? s.duration_ms : 0), 0);
+  const summaryText = streaming && running
+    ? `正在执行 · ${running.label || running.tool}${running.summary ? "（" + running.summary + "）" : ""}`
+    : `已查 ${list.length} 项数据源${totalMs > 0 ? ` · ${(totalMs / 1000).toFixed(totalMs < 1000 ? 2 : 1)}s` : ""}`;
+
+  const summary = el("summary", "agent-trace-summary", summaryText);
+  const body = el("div", "agent-trace-list");
+  for (const step of list) {
+    const status = step.status || "ok";
+    const row = el("div", `agent-trace-step trace-${status}`);
+    const mark = status === "running" ? "◌" : status === "error" ? "✕" : status === "empty" ? "○" : "✓";
+    row.appendChild(el("span", "agent-trace-mark", mark));
+    row.appendChild(el("span", "agent-trace-label", step.label || step.tool || "工具调用"));
+    if (step.summary) row.appendChild(el("span", "agent-trace-detail", step.summary));
+    if (typeof step.duration_ms === "number") {
+      row.appendChild(el("span", "agent-trace-ms", `${Math.round(step.duration_ms)}ms`));
+    }
+    body.appendChild(row);
+  }
+  container.replaceChildren(summary, body);
+  if (!userToggled) {
+    container.open = !!streaming;
+  } else {
+    container.open = wasOpen;
+  }
+}
+
+function appendTrainMetaBadges(container, result) {
+  const meta = extractTrainMeta(result);
+  if (!meta) return;
+  const label = meta.tier_label || meta.prefix;
+  if (label) {
+    container.appendChild(el("span", `tier-badge tier-${tierBadgeTone(meta.tier)}`, label));
+  }
+  const oldCode = meta.reform_alias && meta.reform_alias.old;
+  const currentCode = meta.code || (result && result.train_code) || "";
+  if (oldCode && oldCode !== currentCode) {
+    container.appendChild(el("span", "reform-pill", `原 ${oldCode}`));
+  }
 }
 
 function renderAssistantRow(msg, index) {
@@ -667,6 +794,17 @@ function renderAssistantRow(msg, index) {
   bubble.appendChild(loadingFoot);
   if (!meta.streaming) loadingCard.hidden = true;
 
+  const agentTrace = document.createElement("details");
+  agentTrace.className = "agent-trace";
+  agentTrace.addEventListener("toggle", () => {
+    if (agentTrace.dataset.programmatic === "true") return;
+    agentTrace.dataset.userToggled = "true";
+  });
+  agentTrace.dataset.programmatic = "true";
+  renderAgentTrace(agentTrace, meta.toolSteps, !!meta.streaming);
+  delete agentTrace.dataset.programmatic;
+  bubble.appendChild(agentTrace);
+
   const ans = el("div", "md");
   ans.innerHTML = renderMarkdown(msg.content || "");
   if (ans.querySelector("table")) row.classList.add("has-table-answer");
@@ -681,7 +819,8 @@ function renderAssistantRow(msg, index) {
 
   const hintBox = el("div");
   bubble.appendChild(hintBox);
-  if (meta.questionType === "knowledge" || meta.questionType === "mixed") {
+  const policy = meta.answerPolicy || meta.questionType;
+  if (policy === "knowledge" || policy === "mixed") {
     hintBox.appendChild(el("div", "knowledge-hint",
       "本题含知识型内容，部分信息可能未经过检索，请以官方资料为准。"));
   }
@@ -758,7 +897,7 @@ function renderAssistantRow(msg, index) {
     row.appendChild(el("div", "reading-guidance", UI_COPY.reading.guidance));
   }
 
-  const refs = { row, intent, progress, loadingCard, loadingFoot, loadingStage: loadingCard.querySelector(".query-loading-stage"), recognized: "", ans, structuredBox, stats, logBody, thinkPre, thinkDetails, bubble, hintBox, sourcesBox, actions, followupBox };
+  const refs = { row, intent, progress, loadingCard, loadingFoot, loadingStage: loadingCard.querySelector(".query-loading-stage"), recognized: "", agentTrace, ans, structuredBox, stats, logBody, thinkPre, thinkDetails, bubble, hintBox, sourcesBox, actions, followupBox };
   syncStructuredPresentation(refs, meta);
 
   return refs;
@@ -771,6 +910,14 @@ function syncStructuredPresentation(refs, meta) {
   const isRoutingResult = results.some((result) => result.kind === "emu_routing");
   const isEmptyResult = results.some((result) => result.kind === "empty");
   const isBatchResult = results.some((result) => result.kind === "train_schedule_batch");
+  const isAliasResult = results.some((result) => result.kind === "rail_code_alias");
+  const isFareResult = results.some((result) => result.kind === "ticket_fare");
+  const isStationScreenResult = results.some((result) => result.kind === "station_screen");
+  const isRailRouteResult = results.some((result) => result.kind === "rail_route");
+  const isRailLogResult = results.some((result) =>
+    result.kind === "raillog_summary" || result.kind === "raillog_draft");
+  const isSpottingResult = results.some((result) => result.kind === "spotting_window");
+  const isTransferResult = results.some((result) => result.kind === "transfer_plan");
   const hasConnectionError = !!meta.error || !!refs.bubble.querySelector(".connection-error");
   const isLoading = !!meta.streaming && !hasConnectionError && !hasStructured && meta.intent !== "file_tool";
   const isWideResult = !!refs.structuredBox.querySelector(".batch-card, .empty-routing-card");
@@ -779,6 +926,13 @@ function syncStructuredPresentation(refs, meta) {
   refs.row.classList.toggle("has-routing-result", isRoutingResult);
   refs.row.classList.toggle("has-empty-result", isEmptyResult);
   refs.row.classList.toggle("has-batch-result", isBatchResult);
+  refs.row.classList.toggle("has-alias-result", isAliasResult);
+  refs.row.classList.toggle("has-fare-result", isFareResult);
+  refs.row.classList.toggle("has-station-screen-result", isStationScreenResult);
+  refs.row.classList.toggle("has-rail-route-result", isRailRouteResult);
+  refs.row.classList.toggle("has-raillog-result", isRailLogResult);
+  refs.row.classList.toggle("has-spotting-window-result", isSpottingResult);
+  refs.row.classList.toggle("has-transfer-plan-result", isTransferResult);
   refs.row.classList.toggle("has-connection-error", hasConnectionError);
   refs.row.classList.toggle("has-loading", isLoading);
   refs.row.classList.toggle("has-wide-result", isWideResult);
@@ -796,10 +950,16 @@ function syncStructuredPresentation(refs, meta) {
   if (hasStructured && genericIntro) refs.ans.hidden = true;
   else refs.ans.hidden = false;
   if (hasStructured) {
+    if (refs.agentTrace && !refs.agentTrace.hidden) {
+      refs.row.insertBefore(refs.agentTrace, refs.actions);
+    }
     refs.row.insertBefore(refs.structuredBox, refs.actions);
     if (refs.followupBox) refs.row.insertBefore(refs.followupBox, refs.actions.nextSibling);
     if (genericIntro && !meta.error) refs.bubble.hidden = true;
   } else if (!isLoading) {
+    if (refs.agentTrace && refs.agentTrace.parentElement !== refs.bubble) {
+      refs.bubble.insertBefore(refs.agentTrace, refs.ans);
+    }
     refs.bubble.hidden = false;
   }
 }
@@ -895,7 +1055,8 @@ function renderTrainScheduleCards(container, results, requestMeta = {}) {
       head.appendChild(el("span", "batch-count", `${succeeded} / ${items.length} ${UI_COPY.batch.returned}`)); card.appendChild(head);
       for (const item of items) {
         const row = el("div", "batch-item");
-        row.appendChild(el("span", "", item.train_code || "—"));
+        const label = item.requested_train_code ? `${item.requested_train_code} → ${item.train_code}` : item.train_code || "—";
+      row.appendChild(el("span", "", label));
         const status = el("span", item.status === "success" ? "batch-ok" : "batch-failed");
         status.append(icon(item.status === "success" ? "check" : "warning"), document.createTextNode(item.status === "success" ? UI_COPY.batch.found : UI_COPY.batch.pending));
         row.appendChild(status);
@@ -915,10 +1076,159 @@ function renderTrainScheduleCards(container, results, requestMeta = {}) {
       if (retainedNote) container.appendChild(retainedNote);
       continue;
     }
+    if (result.kind === "rail_code_alias") {
+      const card = el("section", "schedule-card alias-card");
+      const head = el("div", "schedule-head");
+      const titleWrap = el("div", "schedule-code-wrap");
+      titleWrap.appendChild(el("strong", "schedule-code", result.query || "新旧车次对照"));
+      titleWrap.appendChild(el("span", "reform-pill", "新旧车次对照"));
+      head.appendChild(titleWrap);
+      const items = Array.isArray(result.items) ? result.items : [];
+      head.appendChild(el("span", "schedule-example", items.length ? `共 ${items.length} 条` : "未匹配"));
+      card.appendChild(head);
+      if (result.ambiguous) {
+        card.appendChild(el("div", "alias-warning", "⚠ 该车次存在新旧重号，请按始发终到区间核对。"));
+      }
+      if (!items.length) {
+        card.appendChild(el("div", "schedule-note", result.note || "未在对照表中找到该车次的改号记录。"));
+      } else {
+        const listEl = el("div", "alias-list");
+        for (const item of items) {
+          const row = el("div", "alias-row");
+          const main = el("div", "alias-main");
+          const codes = el("div", "alias-codes");
+          codes.appendChild(el("span", "alias-old", item.old_code || "—"));
+          codes.appendChild(el("span", "alias-arrow", "→"));
+          codes.appendChild(el("strong", "alias-new", item.new_code || "—"));
+          if (item.new_tier_label || item.new_tier) {
+            codes.appendChild(el("span", `tier-badge tier-${tierBadgeTone(item.new_tier)}`,
+              item.new_tier_label || item.new_tier));
+          }
+          main.appendChild(codes);
+          const subParts = [];
+          if (item.origin || item.destination) {
+            subParts.push(`${item.origin || "—"} → ${item.destination || "—"}`);
+          }
+          if (item.effective_date) subParts.push(`生效 ${item.effective_date}`);
+          if (subParts.length) main.appendChild(el("div", "alias-sub", subParts.join(" · ")));
+          row.appendChild(main);
+          if (item.new_code) {
+            const btn = el("button", "alias-action", "查时刻");
+            btn.type = "button";
+            btn.addEventListener("click", () => sendStructuredAction(
+              { kind: "train_schedule_batch", trains: [item.new_code], date: null },
+              `查询 ${item.new_code} 的时刻表`,
+            ));
+            row.appendChild(btn);
+          }
+          listEl.appendChild(row);
+        }
+        card.appendChild(listEl);
+      }
+      if (result.note && items.length) {
+        card.appendChild(el("div", "schedule-note", result.note));
+      }
+      if (Array.isArray(result.sources) && result.sources.length) {
+        const srcRow = el("div", "schedule-source");
+        srcRow.appendChild(el("span", "", result.sources.join(" · ")));
+        card.appendChild(srcRow);
+      }
+      container.appendChild(card);
+      continue;
+    }
+    if (result.kind === "station_screen") {
+      container.appendChild(renderStationScreenCard(result));
+      continue;
+    }
+    if (result.kind === "rail_route") {
+      container.appendChild(renderRailRouteCard(result));
+      continue;
+    }
+    if (result.kind === "raillog_summary") {
+      container.appendChild(renderRailLogSummaryCard(result));
+      continue;
+    }
+    if (result.kind === "raillog_draft") {
+      container.appendChild(renderRailLogDraftCard(result));
+      continue;
+    }
+    if (result.kind === "spotting_window") {
+      container.appendChild(renderSpottingWindowCard(result));
+      continue;
+    }
+    if (result.kind === "transfer_plan") {
+      container.appendChild(renderTransferPlanCard(result));
+      continue;
+    }
+    if (result.kind === "memory_candidates") {
+      container.appendChild(renderMemoryCandidatesCard(result));
+      continue;
+    }
+    if (result.kind === "memory_results") {
+      container.appendChild(renderMemoryResultsCard(result));
+      continue;
+    }
+    if (result.kind === "ticket_fare") {
+      const card = el("section", "schedule-card fare-card");
+      const head = el("div", "schedule-head");
+      const titleWrap = el("div", "schedule-code-wrap");
+      titleWrap.appendChild(el("strong", "schedule-code", result.train_code || "票价与余票"));
+      appendTrainMetaBadges(titleWrap, result);
+      head.appendChild(titleWrap);
+      head.appendChild(el("span", "schedule-example",
+        result.fare_basis === "published" ? "公布票价" : "执行票价"));
+      card.appendChild(head);
+      card.appendChild(el("div", "schedule-route",
+        `${result.from_station || "—"} → ${result.to_station || "—"}`));
+      const meta = el("div", "schedule-meta");
+      if (result.date) {
+        const dateEl = el("span", "");
+        dateEl.append(icon("calendar"), document.createTextNode(result.date.slice(5).replace("-", "月") + "日"));
+        meta.appendChild(dateEl);
+      }
+      if (result.start_time || result.arrive_time) {
+        const timeEl = el("span", "");
+        timeEl.append(icon("clock"), document.createTextNode(`${result.start_time || "--"} - ${result.arrive_time || "--"}`));
+        meta.appendChild(timeEl);
+      }
+      if (result.duration) meta.appendChild(el("span", "", result.duration));
+      if (meta.childNodes.length) card.appendChild(meta);
+      const priceMap = new Map();
+      for (const p of result.prices || []) {
+        if (p && p.seat) priceMap.set(p.seat, p);
+      }
+      const availSeats = (result.availability && Array.isArray(result.availability.seats))
+        ? result.availability.seats : [];
+      const seatNames = [...new Set([...availSeats.map((s) => s.seat), ...priceMap.keys()])].filter(Boolean);
+      if (seatNames.length) {
+        const grid = el("div", "fare-seats");
+        for (const seat of seatNames) {
+          const av = availSeats.find((s) => s.seat === seat);
+          const pr = priceMap.get(seat);
+          const pill = el("div", `fare-seat-pill${av && av.status ? " seat-" + av.status : ""}`);
+          pill.appendChild(el("span", "fare-seat-name", seat));
+          if (av && av.availability != null) {
+            pill.appendChild(el("span", "fare-seat-avail", String(av.availability)));
+          }
+          if (pr && pr.amount != null) {
+            pill.appendChild(el("strong", "fare-seat-price", `¥${pr.amount}`));
+          }
+          grid.appendChild(pill);
+        }
+        card.appendChild(grid);
+      }
+      if (result.error) card.appendChild(el("div", "error-box", result.error));
+      if (result.note) card.appendChild(el("div", "schedule-note", result.note));
+      container.appendChild(card);
+      continue;
+    }
     if (result.kind === "emu_routing") {
       const routeCard = el("section", "schedule-card routing-card");
       const routeHead = el("div", "schedule-head");
-      routeHead.appendChild(el("strong", "schedule-code", result.query || UI_COPY.routing.title));
+      const routeTitleWrap = el("div", "schedule-code-wrap");
+      routeTitleWrap.appendChild(el("strong", "schedule-code", result.query || UI_COPY.routing.title));
+      appendTrainMetaBadges(routeTitleWrap, result);
+      routeHead.appendChild(routeTitleWrap);
       routeHead.appendChild(el("span", "schedule-example", ""));
       routeCard.appendChild(routeHead);
       if (result.focus_date) routeCard.appendChild(el("div", "routing-date", `${result.focus_date.slice(5).replace("-", "月")}日 · ${UI_COPY.routing.label}`));
@@ -979,10 +1289,16 @@ function renderTrainScheduleCards(container, results, requestMeta = {}) {
     if (result.kind !== "train_schedule") continue;
     const card = el("section", "schedule-card");
     const head = el("div", "schedule-head");
-    head.appendChild(el("strong", "schedule-code", result.train_code || "列车时刻"));
+    const titleWrap = el("div", "schedule-code-wrap");
+    titleWrap.appendChild(el("strong", "schedule-code", result.train_code || "列车时刻"));
+    appendTrainMetaBadges(titleWrap, result);
+    head.appendChild(titleWrap);
     const scheduleLabel = String(result.schedule_type || "").includes("图定") ? result.schedule_type : "";
     head.appendChild(el("span", "schedule-example", scheduleLabel ? `${scheduleLabel}${result.sample_data ? ` · ${UI_COPY.schedule.sampleData}` : ""}` : ""));
     card.appendChild(head);
+    if (result.requested_train_code && !(result.train_meta && result.train_meta.reform_alias)) {
+      card.appendChild(el("div", "schedule-example", `原查询 ${result.requested_train_code} · 按 12306 对照转查`));
+    }
     card.appendChild(el("div", "schedule-route",
       `${result.from_station || "—"} → ${result.to_station || "—"}`));
     const meta = el("div", "schedule-meta");
@@ -1038,6 +1354,947 @@ function renderTrainScheduleCards(container, results, requestMeta = {}) {
     container.appendChild(card);
     container.appendChild(detailsEl);
   }
+}
+
+const STATION_SCREEN_DEFAULT_LIMIT = 8;
+const STATION_TIER_LABELS = {
+  x: "X 动车",
+  g: "G 高铁",
+  tk: "T/K 动车",
+  emu: "D/C/S",
+  y: "Y 旅游",
+  conv: "普速/其他",
+};
+
+function matchesStationDirection(row, dirFilter) {
+  if (dirFilter === "all") return true;
+  const dir = String(row.direction || "").trim().toLowerCase();
+  if (dirFilter === "departure") {
+    if (dir) {
+      if (/depart|dep|through|始发|发车|出发|经停|过路/.test(dir)) return true;
+      if (/arriv|arr|终到|到达/.test(dir)) return false;
+    }
+    return !!row.depart_time;
+  }
+  if (dirFilter === "arrival") {
+    if (dir) {
+      if (/arriv|arr|through|终到|到达|经停|过路/.test(dir)) return true;
+      if (/depart|dep|始发|发车|出发/.test(dir)) return false;
+    }
+    return !!row.arrive_time;
+  }
+  return true;
+}
+
+function appendCardSources(card, sources) {
+  if (!Array.isArray(sources) || !sources.length) return;
+  const srcRow = el("div", "schedule-source");
+  let linked = false;
+  for (const raw of sources) {
+    const safe = safeHttpSource(raw);
+    if (safe) {
+      let label = safe;
+      try { label = new URL(safe).hostname.replace(/^www\./, ""); } catch { /* keep raw */ }
+      const link = document.createElement("a");
+      link.href = safe;
+      link.target = "_blank";
+      link.rel = "noopener noreferrer";
+      link.append(icon("link"), document.createTextNode(label));
+      srcRow.appendChild(link);
+      linked = true;
+    }
+  }
+  if (!linked) srcRow.appendChild(el("span", "", sources.join(" · ")));
+  card.appendChild(srcRow);
+}
+
+function renderStationScreenCard(result) {
+  const data = normalizeStationScreen(result) || {
+    station: "", date: "", total: 0, rows: [], sources: [], note: "", error: "",
+  };
+  const card = el("section", "schedule-card station-screen-card");
+
+  const head = el("div", "schedule-head");
+  const titleWrap = el("div", "schedule-code-wrap");
+  const titleText = data.station
+    ? (data.station.includes("大屏") ? data.station : `${data.station} · 车站大屏`)
+    : "车站大屏";
+  titleWrap.appendChild(el("strong", "schedule-code", titleText));
+  if (data.date) {
+    const dateLabel = /^\d{4}-\d{2}-\d{2}$/.test(data.date)
+      ? `${data.date.slice(5).replace("-", "月")}日` : data.date;
+    titleWrap.appendChild(el("span", "station-screen-date", dateLabel));
+  }
+  head.appendChild(titleWrap);
+  const countText = data.total > data.rows.length && data.rows.length > 0
+    ? `展示 ${data.rows.length} / 共 ${data.total} 趟`
+    : `共 ${data.total} 趟`;
+  head.appendChild(el("span", "station-screen-count", countText));
+  card.appendChild(head);
+
+  let dirFilter = "all";
+  let tierFilter = "all";
+  let expanded = false;
+
+  const presentTones = [];
+  for (const row of data.rows) {
+    const tone = tierBadgeTone(row.train_meta && row.train_meta.tier);
+    if (!presentTones.includes(tone)) presentTones.push(tone);
+  }
+
+  const filtersWrap = el("div", "station-screen-filters");
+  const dirGroup = el("div", "station-screen-chip-group");
+  const dirButtons = [];
+  for (const [value, label] of [["all", "全部"], ["departure", "出发"], ["arrival", "到达"]]) {
+    const btn = el("button", `station-chip${value === dirFilter ? " active" : ""}`, label);
+    btn.type = "button";
+    btn.setAttribute("aria-pressed", String(value === dirFilter));
+    btn.addEventListener("click", () => {
+      dirFilter = value;
+      expanded = false;
+      for (const item of dirButtons) {
+        const active = item.value === dirFilter;
+        item.btn.classList.toggle("active", active);
+        item.btn.setAttribute("aria-pressed", String(active));
+      }
+      renderRows();
+    });
+    dirButtons.push({ value, btn });
+    dirGroup.appendChild(btn);
+  }
+  filtersWrap.appendChild(dirGroup);
+
+  const tierButtons = [];
+  if (presentTones.length > 1) {
+    const tierGroup = el("div", "station-screen-chip-group");
+    for (const [value, label] of [
+      ["all", "全部车型"],
+      ...presentTones.map((t) => [t, STATION_TIER_LABELS[t] || t.toUpperCase()]),
+    ]) {
+      const btn = el("button", `station-chip${value === tierFilter ? " active" : ""}`, label);
+      btn.type = "button";
+      btn.setAttribute("aria-pressed", String(value === tierFilter));
+      btn.addEventListener("click", () => {
+        tierFilter = value;
+        expanded = false;
+        for (const item of tierButtons) {
+          const active = item.value === tierFilter;
+          item.btn.classList.toggle("active", active);
+          item.btn.setAttribute("aria-pressed", String(active));
+        }
+        renderRows();
+      });
+      tierButtons.push({ value, btn });
+      tierGroup.appendChild(btn);
+    }
+    filtersWrap.appendChild(tierGroup);
+  }
+  if (data.rows.length) card.appendChild(filtersWrap);
+
+  const listEl = el("div", "station-screen-list");
+  const toggleBtn = el("button", "station-screen-toggle", "");
+  toggleBtn.type = "button";
+  toggleBtn.hidden = true;
+  toggleBtn.addEventListener("click", () => {
+    expanded = !expanded;
+    renderRows();
+  });
+
+  function renderRows() {
+    listEl.replaceChildren();
+    const filtered = data.rows.filter((row) => {
+      if (!matchesStationDirection(row, dirFilter)) return false;
+      if (tierFilter !== "all" && tierBadgeTone(row.train_meta && row.train_meta.tier) !== tierFilter) {
+        return false;
+      }
+      return true;
+    });
+    if (!filtered.length) {
+      listEl.appendChild(el("div", "schedule-note",
+        data.rows.length ? "当前筛选条件下暂无匹配车次。" : "暂无到发车次记录。"));
+      toggleBtn.hidden = true;
+      return;
+    }
+    const visible = expanded ? filtered : filtered.slice(0, STATION_SCREEN_DEFAULT_LIMIT);
+    for (const row of visible) {
+      const rowEl = el("div", "station-screen-row");
+
+      const trainCol = el("div", "station-screen-train");
+      const codeBtn = el("button", "station-screen-code", row.train_code);
+      codeBtn.type = "button";
+      codeBtn.title = `查询 ${row.train_code} 的时刻表`;
+      codeBtn.addEventListener("click", () => sendStructuredAction(
+        { kind: "train_schedule_batch", trains: [row.train_code], date: data.date || null },
+        `查询 ${row.train_code} 的时刻表`,
+      ));
+      trainCol.appendChild(codeBtn);
+      const tone = tierBadgeTone(row.train_meta && row.train_meta.tier);
+      const tierLabel = (row.train_meta && (row.train_meta.tier_label || row.train_meta.prefix)) || "";
+      if (tierLabel) {
+        trainCol.appendChild(el("span", `tier-badge tier-${tone}`, tierLabel));
+      }
+      if (row.status_text) {
+        trainCol.appendChild(el("span", "station-screen-status", row.status_text));
+      }
+
+      const infoCol = el("div", "station-screen-info");
+      let destText = "—";
+      if (row.from_station && row.to_station) destText = `${row.from_station} → ${row.to_station}`;
+      else if (row.to_station) destText = `开往 ${row.to_station}`;
+      else if (row.from_station) destText = `始发 ${row.from_station}`;
+      infoCol.appendChild(el("div", "station-screen-dest", destText));
+      const metaParts = [];
+      if (row.platform) {
+        metaParts.push(/站台|检票/.test(row.platform) ? row.platform : `${row.platform}站台`);
+      }
+      if (row.waiting_room) metaParts.push(row.waiting_room);
+      if (row.train_model) metaParts.push(row.train_model);
+      if (row.bureau) metaParts.push(row.bureau);
+      if (metaParts.length) {
+        infoCol.appendChild(el("div", "station-screen-meta", metaParts.join(" · ")));
+      }
+
+      const timeCol = el("div", "station-screen-time");
+      const primaryTime = dirFilter === "arrival"
+        ? (row.arrive_time || row.depart_time || "--:--")
+        : (row.depart_time || row.arrive_time || "--:--");
+      timeCol.appendChild(el("strong", "station-screen-time-main", primaryTime));
+      if (row.arrive_time && row.depart_time && row.arrive_time !== row.depart_time) {
+        const subTime = dirFilter === "arrival" ? `发 ${row.depart_time}` : `到 ${row.arrive_time}`;
+        timeCol.appendChild(el("span", "station-screen-time-sub", subTime));
+      }
+
+      rowEl.append(trainCol, infoCol, timeCol);
+      listEl.appendChild(rowEl);
+    }
+
+    if (filtered.length > STATION_SCREEN_DEFAULT_LIMIT) {
+      toggleBtn.hidden = false;
+      toggleBtn.textContent = expanded
+        ? `收起（仅显示前 ${STATION_SCREEN_DEFAULT_LIMIT} 趟）`
+        : `展开全部 ${filtered.length} 趟`;
+      toggleBtn.setAttribute("aria-expanded", String(expanded));
+    } else {
+      toggleBtn.hidden = true;
+    }
+  }
+
+  renderRows();
+  card.appendChild(listEl);
+  card.appendChild(toggleBtn);
+  if (data.error) card.appendChild(el("div", "error-box", data.error));
+  if (data.note) card.appendChild(el("div", "schedule-note", data.note));
+  appendCardSources(card, data.sources);
+  return card;
+}
+
+function renderRailRouteCard(result) {
+  const data = normalizeRailRoute(result) || {
+    from_station: "", to_station: "", mode: "shortest", mode_label: "高铁最短径路",
+    line_name: "", total_distance_km: null, segments: [], stations: [], sources: [], note: "", error: "",
+  };
+  const card = el("section", "schedule-card rail-route-card");
+
+  const head = el("div", "schedule-head");
+  const titleWrap = el("div", "schedule-code-wrap");
+  const hasOd = !!(data.from_station || data.to_station);
+  const titleText = hasOd
+    ? `${data.from_station || "—"} → ${data.to_station || "—"}`
+    : (data.line_name || "铁路径路");
+  titleWrap.appendChild(el("strong", "schedule-code", titleText));
+  head.appendChild(titleWrap);
+  if (data.total_distance_km != null) {
+    head.appendChild(el("span", "rail-route-km-badge", `${data.total_distance_km} km`));
+  }
+  card.appendChild(head);
+
+  const metaRow = el("div", "rail-route-meta");
+  if (data.mode_label) {
+    metaRow.appendChild(el("span", "rail-route-mode", data.mode_label));
+  }
+  if (data.line_name && hasOd) {
+    metaRow.appendChild(el("span", "reform-pill", data.line_name));
+  }
+  if (metaRow.childNodes.length) card.appendChild(metaRow);
+
+  if (data.segments.length) {
+    const timeline = el("ol", "route-timeline");
+    data.segments.forEach((seg, idx) => {
+      const item = el("li", "route-timeline-item");
+      const axis = el("span", "route-node-axis");
+      axis.setAttribute("aria-hidden", "true");
+      const line = el("span", "route-node-line");
+      if (idx === 0) line.classList.add("first");
+      if (idx === data.segments.length - 1) line.classList.add("last");
+      axis.append(line, el("span", "route-node-dot"));
+
+      const body = el("div", "route-node-body");
+      const top = el("div", "route-node-head");
+      top.appendChild(el("strong", "route-seg-line", seg.line_name));
+      if (seg.distance_km != null) {
+        top.appendChild(el("span", "route-seg-km", `${seg.distance_km} km`));
+      }
+      body.appendChild(top);
+
+      const subParts = [];
+      if (seg.from_station || seg.to_station) {
+        subParts.push(`${seg.from_station || "—"} → ${seg.to_station || "—"}`);
+      }
+      if (seg.stations.length) {
+        subParts.push(`${seg.stations.length} 站`);
+      }
+      if (subParts.length) {
+        body.appendChild(el("div", "route-node-sub", subParts.join(" · ")));
+      }
+      item.append(axis, body);
+      timeline.appendChild(item);
+    });
+    card.appendChild(timeline);
+  } else if (data.stations.length) {
+    const timeline = el("ol", "route-timeline");
+    const limit = 10;
+    let expanded = false;
+    const toggleBtn = el("button", "station-screen-toggle", "");
+    toggleBtn.type = "button";
+    toggleBtn.hidden = data.stations.length <= limit;
+
+    const renderStations = () => {
+      timeline.replaceChildren();
+      const visible = expanded ? data.stations : data.stations.slice(0, limit);
+      visible.forEach((stationName, idx) => {
+        const item = el("li", "route-timeline-item");
+        const axis = el("span", "route-node-axis");
+        axis.setAttribute("aria-hidden", "true");
+        const line = el("span", "route-node-line");
+        if (idx === 0) line.classList.add("first");
+        if (idx === visible.length - 1) line.classList.add("last");
+        axis.append(line, el("span", "route-node-dot"));
+
+        const body = el("div", "route-node-body");
+        body.appendChild(el("strong", "route-seg-line", stationName));
+        item.append(axis, body);
+        timeline.appendChild(item);
+      });
+      if (data.stations.length > limit) {
+        toggleBtn.textContent = expanded
+          ? `收起（仅显示前 ${limit} 站）`
+          : `展开全部 ${data.stations.length} 站`;
+        toggleBtn.setAttribute("aria-expanded", String(expanded));
+      }
+    };
+    toggleBtn.addEventListener("click", () => {
+      expanded = !expanded;
+      renderStations();
+    });
+    renderStations();
+    card.appendChild(timeline);
+    card.appendChild(toggleBtn);
+  } else if (!data.error) {
+    card.appendChild(el("div", "schedule-note", "暂无径路明细。"));
+  }
+
+  if (data.error) card.appendChild(el("div", "error-box", data.error));
+  if (data.note) card.appendChild(el("div", "schedule-note", data.note));
+  appendCardSources(card, data.sources);
+  return card;
+}
+
+function formatShortDate(raw) {
+  const s = String(raw || "");
+  return /^\d{4}-\d{2}-\d{2}$/.test(s) ? `${s.slice(5).replace("-", "月")}日` : s;
+}
+
+function formatDurationMin(minutes) {
+  if (minutes == null || !Number.isFinite(minutes)) return "";
+  const total = Math.max(0, Math.round(minutes));
+  const h = Math.floor(total / 60);
+  const m = total % 60;
+  if (h && m) return `${h}小时${m}分`;
+  if (h) return `${h}小时`;
+  return `${m}分钟`;
+}
+
+function formatKmValue(km) {
+  if (km == null || !Number.isFinite(km)) return "—";
+  const rounded = Number.isInteger(km) ? km : Number(km.toFixed(1));
+  return `${rounded.toLocaleString("zh-CN")} km`;
+}
+
+const RAILLOG_OP_LABELS = {
+  create: "新增运转记录",
+  update: "修改运转记录",
+  delete: "删除运转记录",
+  favorite_add: "新增收藏",
+  favorite_update: "修改收藏",
+  favorite_delete: "删除收藏",
+};
+
+const RAILLOG_FIELD_LABELS = [
+  ["date", "日期"],
+  ["train_code", "车次"],
+  ["from_station", "出发站"],
+  ["to_station", "到达站"],
+  ["emu_no", "车组号"],
+  ["emu_model", "车型"],
+  ["mileage_km", "里程"],
+  ["line", "线路"],
+  ["kind", "收藏类型"],
+  ["target", "目标"],
+  ["label", "标签"],
+  ["notes", "备注"],
+];
+
+function renderRailLogSummaryCard(result) {
+  const data = normalizeRailLogSummary(result) || {
+    collection: "entries", trip_count: 0, mileage_km: null, mileage_missing_count: 0,
+    station_count: 0, emu_count: 0, observed_emu_models: [], groups: [], items: [],
+    sources: [], note: "", error: "",
+  };
+  const card = el("section", "schedule-card raillog-card");
+
+  const head = el("div", "schedule-head");
+  const titleWrap = el("div", "schedule-code-wrap");
+  const titleText = data.collection === "favorites" ? "运转本 · 收藏夹" : "运转本概览";
+  titleWrap.appendChild(el("strong", "schedule-code", titleText));
+  head.appendChild(titleWrap);
+  head.appendChild(el("span", "station-screen-count", `共 ${data.trip_count} 条`));
+  card.appendChild(head);
+
+  if (data.collection !== "favorites") {
+    const metrics = el("div", "raillog-metrics");
+    const metricDefs = [
+      ["运转次数", `${data.trip_count} 次`],
+      ["累计里程", formatKmValue(data.mileage_km)],
+      [data.emu_count > 0 && data.station_count === 0 ? "担当车组" : "打卡车站",
+        data.emu_count > 0 && data.station_count === 0 ? `${data.emu_count} 组` : `${data.station_count} 站`],
+    ];
+    for (const [label, value] of metricDefs) {
+      const box = el("div", "raillog-metric");
+      box.appendChild(el("span", "raillog-metric-label", label));
+      box.appendChild(el("strong", "raillog-metric-value", value));
+      metrics.appendChild(box);
+    }
+    card.appendChild(metrics);
+  }
+
+  if (data.items.length) {
+    const listEl = el("div", "raillog-list");
+    for (const item of data.items.slice(0, 10)) {
+      const row = el("div", "raillog-row");
+      const main = el("div", "raillog-row-main");
+      const top = el("div", "raillog-row-top");
+      if (item.train_code) {
+        const codeBtn = el("button", "station-screen-code", item.train_code);
+        codeBtn.type = "button";
+        codeBtn.title = `查询 ${item.train_code} 的时刻表`;
+        codeBtn.addEventListener("click", () => sendStructuredAction(
+          { kind: "train_schedule_batch", trains: [item.train_code], date: item.date || null },
+          `查询 ${item.train_code} 的时刻表`,
+        ));
+        top.appendChild(codeBtn);
+        const tone = tierBadgeTone(item.train_meta && item.train_meta.tier);
+        const tierLabel = (item.train_meta && (item.train_meta.tier_label || item.train_meta.prefix)) || "";
+        if (tierLabel) top.appendChild(el("span", `tier-badge tier-${tone}`, tierLabel));
+      } else if (item.target || item.label) {
+        top.appendChild(el("strong", "raillog-fav-title", item.label || item.target));
+        if (item.kind) top.appendChild(el("span", "reform-pill", item.kind));
+      }
+      if (item.from_station || item.to_station) {
+        top.appendChild(el("span", "raillog-route", `${item.from_station || "—"} → ${item.to_station || "—"}`));
+      }
+      main.appendChild(top);
+      const subParts = [];
+      if (item.emu_no) subParts.push(item.emu_no);
+      else if (item.emu_model) subParts.push(item.emu_model);
+      if (item.line) subParts.push(item.line);
+      if (item.notes) subParts.push(item.notes);
+      if (subParts.length) main.appendChild(el("div", "raillog-row-sub", subParts.join(" · ")));
+
+      const side = el("div", "raillog-row-side");
+      if (item.date) side.appendChild(el("span", "raillog-row-date", item.date));
+      if (item.mileage_km != null) side.appendChild(el("span", "raillog-row-km", formatKmValue(item.mileage_km)));
+      row.append(main, side);
+      listEl.appendChild(row);
+    }
+    card.appendChild(listEl);
+  } else if (data.groups.length) {
+    const listEl = el("div", "raillog-list");
+    for (const grp of data.groups) {
+      const row = el("div", "raillog-row");
+      const main = el("div", "raillog-row-main");
+      main.appendChild(el("strong", "raillog-fav-title", grp.key));
+      const side = el("div", "raillog-row-side");
+      side.appendChild(el("span", "raillog-row-date", `${grp.trip_count} 次`));
+      if (grp.mileage_km != null) side.appendChild(el("span", "raillog-row-km", formatKmValue(grp.mileage_km)));
+      row.append(main, side);
+      listEl.appendChild(row);
+    }
+    card.appendChild(listEl);
+  } else if (!data.error) {
+    card.appendChild(el("div", "schedule-note", "暂无运转记录。"));
+  }
+
+  if (data.mileage_missing_count > 0) {
+    card.appendChild(el("div", "schedule-note", `其中 ${data.mileage_missing_count} 条记录缺少里程，统计仅包含已知里程。`));
+  }
+  if (data.error) card.appendChild(el("div", "error-box", data.error));
+  if (data.note) card.appendChild(el("div", "schedule-note", data.note));
+  appendCardSources(card, data.sources);
+  return card;
+}
+
+function renderRailLogDraftCard(result) {
+  const data = normalizeRailLogDraft(result) || {
+    status: "pending_confirmation", draft_id: "", operation: "create", entry_id: "",
+    fields: {}, train_meta: null, sources: [], note: "", error: "",
+  };
+  const card = el("section", "schedule-card raillog-card raillog-draft-card");
+
+  const head = el("div", "schedule-head");
+  const titleWrap = el("div", "schedule-code-wrap");
+  titleWrap.appendChild(el("strong", "schedule-code", RAILLOG_OP_LABELS[data.operation] || "运转记录草稿"));
+  if (data.train_meta) {
+    const tone = tierBadgeTone(data.train_meta.tier);
+    const tierLabel = data.train_meta.tier_label || data.train_meta.prefix;
+    if (tierLabel) titleWrap.appendChild(el("span", `tier-badge tier-${tone}`, tierLabel));
+  }
+  head.appendChild(titleWrap);
+  const alreadySaved = data.status === "saved" || data.status === "confirmed";
+  const statusPill = el("span", "station-screen-count", alreadySaved ? "已记入" : "待确认");
+  head.appendChild(statusPill);
+  card.appendChild(head);
+
+  const fieldsGrid = el("dl", "raillog-draft-fields");
+  for (const [key, label] of RAILLOG_FIELD_LABELS) {
+    if (data.fields[key] == null || data.fields[key] === "") continue;
+    const item = el("div", "raillog-draft-field");
+    item.appendChild(el("dt", "raillog-draft-key", label));
+    const valText = key === "mileage_km" ? `${data.fields[key]} km` : String(data.fields[key]);
+    item.appendChild(el("dd", "raillog-draft-val", valText));
+    fieldsGrid.appendChild(item);
+  }
+  if (data.entry_id && data.operation.includes("delete")) {
+    const item = el("div", "raillog-draft-field");
+    item.appendChild(el("dt", "raillog-draft-key", "记录 ID"));
+    item.appendChild(el("dd", "raillog-draft-val", data.entry_id));
+    fieldsGrid.appendChild(item);
+  }
+  if (fieldsGrid.childElementCount) card.appendChild(fieldsGrid);
+
+  const actions = el("div", "raillog-draft-actions");
+  const confirmBtn = el("button", `raillog-confirm-btn${alreadySaved ? " confirmed" : ""}`,
+    alreadySaved ? "已记入运转本" : "确认记入运转本");
+  confirmBtn.type = "button";
+  confirmBtn.disabled = alreadySaved;
+  const feedback = el("div", "raillog-draft-feedback", "");
+  feedback.hidden = true;
+
+  confirmBtn.addEventListener("click", async () => {
+    confirmBtn.disabled = true;
+    confirmBtn.textContent = "正在保存…";
+    feedback.hidden = true;
+    try {
+      const sessionId = state.convId || "default";
+      const url = data.draft_id
+        ? `${API_BASE}/api/raillog/drafts/${encodeURIComponent(data.draft_id)}/confirm`
+        : `${API_BASE}/api/raillog`;
+      const payload = data.draft_id
+        ? { session_id: sessionId, confirmed: true, edits: {} }
+        : { session_id: sessionId, operation: data.operation, entry_id: data.entry_id || null, fields: data.fields };
+      const resp = await fetch(url, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      if (!resp.ok) {
+        let msg = `保存失败（HTTP ${resp.status}）`;
+        try {
+          const errBody = await resp.json();
+          if (errBody && errBody.detail) msg = String(errBody.detail);
+        } catch { /* ignore */ }
+        throw new Error(msg);
+      }
+      confirmBtn.textContent = "已记入运转本";
+      confirmBtn.classList.add("confirmed");
+      statusPill.textContent = "已记入";
+      toast("已记入运转本");
+    } catch (err) {
+      confirmBtn.disabled = false;
+      confirmBtn.textContent = "确认记入运转本";
+      feedback.textContent = (err && err.message) || "保存失败，请稍后重试";
+      feedback.hidden = false;
+      toast(feedback.textContent);
+    }
+  });
+
+  actions.appendChild(confirmBtn);
+  card.appendChild(actions);
+  card.appendChild(feedback);
+  if (data.error) card.appendChild(el("div", "error-box", data.error));
+  if (data.note) card.appendChild(el("div", "schedule-note", data.note));
+  appendCardSources(card, data.sources);
+  return card;
+}
+
+const SPOTTING_DEFAULT_LIMIT = 10;
+
+function renderSpottingWindowCard(result) {
+  const data = normalizeSpottingWindow(result) || {
+    station: "", spot_name: "", date: "", start_time: "", end_time: "",
+    items: [], spot_docs: [], coverage: {}, notes: [], sources: [], error: "",
+  };
+  const card = el("section", "schedule-card spotting-card");
+
+  const head = el("div", "schedule-head");
+  const titleWrap = el("div", "schedule-code-wrap");
+  const titleLabel = data.station || data.spot_name || "拍车窗口";
+  titleWrap.appendChild(el("strong", "schedule-code",
+    titleLabel.includes("拍车") ? titleLabel : `${titleLabel} · 拍车窗口`));
+  if (data.date) titleWrap.appendChild(el("span", "station-screen-date", formatShortDate(data.date)));
+  if (data.start_time || data.end_time) {
+    titleWrap.appendChild(el("span", "reform-pill", `${data.start_time || "--:--"} - ${data.end_time || "--:--"}`));
+  }
+  head.appendChild(titleWrap);
+  head.appendChild(el("span", "station-screen-count", `共 ${data.items.length} 趟`));
+  card.appendChild(head);
+
+  let actionFilter = "all";
+  let tierFilter = "all";
+  let expanded = false;
+
+  const presentTones = [];
+  for (const item of data.items) {
+    const tone = tierBadgeTone(item.train_meta && item.train_meta.tier);
+    if (!presentTones.includes(tone)) presentTones.push(tone);
+  }
+
+  if (data.items.length) {
+    const filtersWrap = el("div", "station-screen-filters");
+    const actionGroup = el("div", "station-screen-chip-group");
+    const actionBtns = [];
+    for (const [value, label] of [["all", "全部"], ["departure", "出发"], ["arrival", "到达"]]) {
+      const btn = el("button", `station-chip${value === actionFilter ? " active" : ""}`, label);
+      btn.type = "button";
+      btn.setAttribute("aria-pressed", String(value === actionFilter));
+      btn.addEventListener("click", () => {
+        actionFilter = value;
+        expanded = false;
+        for (const entry of actionBtns) {
+          const active = entry.value === actionFilter;
+          entry.btn.classList.toggle("active", active);
+          entry.btn.setAttribute("aria-pressed", String(active));
+        }
+        renderTimeline();
+      });
+      actionBtns.push({ value, btn });
+      actionGroup.appendChild(btn);
+    }
+    filtersWrap.appendChild(actionGroup);
+
+    if (presentTones.length > 1) {
+      const tierGroup = el("div", "station-screen-chip-group");
+      const tierBtns = [];
+      for (const [value, label] of [
+        ["all", "全部车型"],
+        ...presentTones.map((t) => [t, STATION_TIER_LABELS[t] || t.toUpperCase()]),
+      ]) {
+        const btn = el("button", `station-chip${value === tierFilter ? " active" : ""}`, label);
+        btn.type = "button";
+        btn.setAttribute("aria-pressed", String(value === tierFilter));
+        btn.addEventListener("click", () => {
+          tierFilter = value;
+          expanded = false;
+          for (const entry of tierBtns) {
+            const active = entry.value === tierFilter;
+            entry.btn.classList.toggle("active", active);
+            entry.btn.setAttribute("aria-pressed", String(active));
+          }
+          renderTimeline();
+        });
+        tierBtns.push({ value, btn });
+        tierGroup.appendChild(btn);
+      }
+      filtersWrap.appendChild(tierGroup);
+    }
+    card.appendChild(filtersWrap);
+  }
+
+  const timelineEl = el("ol", "spotting-timeline");
+  const toggleBtn = el("button", "station-screen-toggle", "");
+  toggleBtn.type = "button";
+  toggleBtn.hidden = true;
+  toggleBtn.addEventListener("click", () => {
+    expanded = !expanded;
+    renderTimeline();
+  });
+
+  function renderTimeline() {
+    timelineEl.replaceChildren();
+    const filtered = data.items.filter((item) => {
+      if (actionFilter !== "all" && item.station_time_kind && item.station_time_kind !== actionFilter) {
+        return false;
+      }
+      if (tierFilter !== "all" && tierBadgeTone(item.train_meta && item.train_meta.tier) !== tierFilter) {
+        return false;
+      }
+      return true;
+    });
+    if (!filtered.length) {
+      const emptyLi = el("li", "spotting-empty");
+      emptyLi.appendChild(el("div", "schedule-note",
+        data.items.length ? "当前筛选条件下暂无过车记录。" : "该时段暂无参考过车记录。"));
+      timelineEl.appendChild(emptyLi);
+      toggleBtn.hidden = true;
+      return;
+    }
+    const visible = expanded ? filtered : filtered.slice(0, SPOTTING_DEFAULT_LIMIT);
+    visible.forEach((item, idx) => {
+      const li = el("li", "spotting-row");
+
+      const timeCol = el("div", "spotting-time");
+      timeCol.appendChild(el("strong", "spotting-clock", item.station_time || "--:--"));
+      if (item.station_time_kind) {
+        timeCol.appendChild(el("span", "spotting-kind",
+          item.station_time_kind === "arrival" ? "到" : "发"));
+      }
+
+      const axis = el("span", "route-node-axis");
+      axis.setAttribute("aria-hidden", "true");
+      const line = el("span", "route-node-line");
+      if (idx === 0) line.classList.add("first");
+      if (idx === visible.length - 1) line.classList.add("last");
+      axis.append(line, el("span", "route-node-dot"));
+
+      const body = el("div", "spotting-body");
+      const top = el("div", "spotting-body-top");
+      const codeBtn = el("button", "station-screen-code", item.train_code);
+      codeBtn.type = "button";
+      codeBtn.title = `查询 ${item.train_code} 的时刻表`;
+      codeBtn.addEventListener("click", () => sendStructuredAction(
+        { kind: "train_schedule_batch", trains: [item.train_code], date: item.date || data.date || null },
+        `查询 ${item.train_code} 的时刻表`,
+      ));
+      top.appendChild(codeBtn);
+      const tone = tierBadgeTone(item.train_meta && item.train_meta.tier);
+      const tierLabel = (item.train_meta && (item.train_meta.tier_label || item.train_meta.prefix)) || "";
+      if (tierLabel) top.appendChild(el("span", `tier-badge tier-${tone}`, tierLabel));
+      if (item.emu_no) top.appendChild(el("span", "reform-pill", item.emu_no));
+      else if (item.rolling_stock) top.appendChild(el("span", "reform-pill", item.rolling_stock));
+      body.appendChild(top);
+
+      const subParts = [];
+      if (item.direction) subParts.push(item.direction);
+      if (item.rolling_stock_own) subParts.push(item.rolling_stock_own);
+      if (item.station && item.station !== data.station) subParts.push(item.station);
+      if (subParts.length) body.appendChild(el("div", "spotting-sub", subParts.join(" · ")));
+
+      li.append(timeCol, axis, body);
+      timelineEl.appendChild(li);
+    });
+
+    if (filtered.length > SPOTTING_DEFAULT_LIMIT) {
+      toggleBtn.hidden = false;
+      toggleBtn.textContent = expanded
+        ? `收起（仅显示前 ${SPOTTING_DEFAULT_LIMIT} 趟）`
+        : `展开全部 ${filtered.length} 趟`;
+      toggleBtn.setAttribute("aria-expanded", String(expanded));
+    } else {
+      toggleBtn.hidden = true;
+    }
+  }
+
+  renderTimeline();
+  card.appendChild(timelineEl);
+  card.appendChild(toggleBtn);
+  if (data.error) card.appendChild(el("div", "error-box", data.error));
+  for (const note of data.notes) card.appendChild(el("div", "schedule-note", note));
+  appendCardSources(card, data.sources);
+  return card;
+}
+
+function renderMemoryCandidatesCard(result) {
+  const data = (result && result.data) || result || {};
+  const fields = data.fields || {};
+  const card = el("section", "schedule-card memory-card");
+  const head = el("div", "schedule-head");
+  const opMap = { create: "新增记忆", update: "更新记忆", delete: "删除记忆", archive: "归档记忆" };
+  head.appendChild(el("strong", "schedule-code", opMap[data.operation] || "记忆草稿"));
+  const badge = el("span", "schedule-example", result.status === "saved" ? "已确认" : "待确认");
+  head.appendChild(badge);
+  card.appendChild(head);
+  const bodyText = fields.text || (data.record_id ? `目标记录：${data.record_id}` : "");
+  if (bodyText) card.appendChild(el("p", "schedule-note", bodyText));
+  if (result.status !== "saved" && data.draft_id) {
+    const actions = el("div", "schedule-actions");
+    const btn = el("button", "btn primary", "确认保存");
+    btn.type = "button";
+    const statusLine = el("span", "schedule-note", "");
+    btn.addEventListener("click", async () => {
+      btn.disabled = true;
+      btn.textContent = "正在确认…";
+      try {
+        const resp = await fetch(API_BASE + "/api/memory/v2/drafts/" + encodeURIComponent(data.draft_id) + "/confirm", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            session_id: data.session_id || state.convId || "default",
+            confirmed: true,
+            edits: {},
+          }),
+        });
+        if (!resp.ok) {
+          const err = await resp.json().catch(() => ({}));
+          throw new Error(err.detail || `HTTP ${resp.status}`);
+        }
+        badge.textContent = "已确认";
+        btn.textContent = "已记住";
+        statusLine.textContent = "已写入本机个人记忆。";
+      } catch (e) {
+        btn.disabled = false;
+        btn.textContent = "确认保存";
+        statusLine.textContent = `确认失败：${e.message || e}`;
+      }
+    });
+    actions.append(btn, statusLine);
+    card.appendChild(actions);
+  }
+  return card;
+}
+
+function renderMemoryResultsCard(result) {
+  const data = (result && result.data) || result || {};
+  const records = Array.isArray(data.records) ? data.records : [];
+  const reasons = data.matched_reasons || {};
+  const card = el("section", "schedule-card memory-card");
+  const head = el("div", "schedule-head");
+  head.appendChild(el("strong", "schedule-code", "检索到的个人记忆"));
+  head.appendChild(el("span", "schedule-example", `${records.length} 条`));
+  card.appendChild(head);
+  if (!records.length) {
+    card.appendChild(el("p", "schedule-note", "未命中相关本机记忆。"));
+  } else {
+    records.forEach((rec) => {
+      const row = el("div", "schedule-note");
+      const why = Array.isArray(reasons[rec.id]) && reasons[rec.id].length ? `（${reasons[rec.id].join("、")}）` : "";
+      row.textContent = `[${rec.kind || "note"}] ${rec.text || ""}${why}`;
+      card.appendChild(row);
+    });
+  }
+  return card;
+}
+
+function renderTransferPlanCard(result) {
+  const data = normalizeTransferPlan(result) || {
+    origin: "", destination: "", date: "", via_station: "",
+    items: [], coverage: {}, notes: [], sources: [], error: "",
+  };
+  const card = el("section", "schedule-card transfer-card");
+
+  const head = el("div", "schedule-head");
+  const titleWrap = el("div", "schedule-code-wrap");
+  const titleText = (data.origin || data.destination)
+    ? `${data.origin || "—"} → ${data.destination || "—"}`
+    : "联程方案";
+  titleWrap.appendChild(el("strong", "schedule-code", titleText));
+  if (data.date) titleWrap.appendChild(el("span", "station-screen-date", formatShortDate(data.date)));
+  if (data.via_station) titleWrap.appendChild(el("span", "reform-pill", `经 ${data.via_station}`));
+  head.appendChild(titleWrap);
+  head.appendChild(el("span", "station-screen-count", `共 ${data.items.length} 套方案`));
+  card.appendChild(head);
+
+  if (data.items.length) {
+    const plansEl = el("div", "transfer-plans");
+    data.items.forEach((plan, planIdx) => {
+      const planBox = el("div", "transfer-plan-item");
+
+      const planHead = el("div", "transfer-plan-head");
+      const labelText = plan.legs.length > 1 ? `方案 ${planIdx + 1} · 换乘` : `方案 ${planIdx + 1} · 直达`;
+      planHead.appendChild(el("strong", "transfer-plan-label", labelText));
+      const summaryWrap = el("div", "transfer-plan-summary");
+      const totalDur = formatDurationMin(plan.total_duration_min);
+      if (totalDur) summaryWrap.appendChild(el("span", "transfer-plan-dur", `总耗时 ${totalDur}`));
+      if (plan.reference_total_price != null) {
+        summaryWrap.appendChild(el("strong", "transfer-plan-price", `参考 ¥${plan.reference_total_price}`));
+      }
+      planHead.appendChild(summaryWrap);
+      planBox.appendChild(planHead);
+
+      plan.legs.forEach((leg, legIdx) => {
+        const legEl = el("div", "transfer-leg");
+        const legTop = el("div", "transfer-leg-top");
+        const codeWrap = el("div", "schedule-code-wrap");
+        const codeBtn = el("button", "station-screen-code", leg.train_code);
+        codeBtn.type = "button";
+        codeBtn.title = `查询 ${leg.train_code} 的时刻表`;
+        codeBtn.addEventListener("click", () => sendStructuredAction(
+          { kind: "train_schedule_batch", trains: [leg.train_code], date: leg.date || data.date || null },
+          `查询 ${leg.train_code} 的时刻表`,
+        ));
+        codeWrap.appendChild(codeBtn);
+        const tone = tierBadgeTone(leg.train_meta && leg.train_meta.tier);
+        const tierLabel = (leg.train_meta && (leg.train_meta.tier_label || leg.train_meta.prefix)) || "";
+        if (tierLabel) codeWrap.appendChild(el("span", `tier-badge tier-${tone}`, tierLabel));
+        legTop.appendChild(codeWrap);
+        if (leg.reference_price != null) {
+          const priceLabel = leg.price_seat ? `${leg.price_seat} ¥${leg.reference_price}` : `¥${leg.reference_price}`;
+          legTop.appendChild(el("span", "transfer-leg-price", priceLabel));
+        }
+        legEl.appendChild(legTop);
+
+        const legRoute = el("div", "transfer-leg-route");
+        const startText = `${leg.start_time || "--:--"} ${leg.from_station || "—"}`;
+        const arriveSuffix = leg.arrival_day_offset > 0 ? ` (+${leg.arrival_day_offset}日)` : "";
+        const endText = `${leg.arrive_time || "--:--"}${arriveSuffix} ${leg.to_station || "—"}`;
+        legRoute.appendChild(el("span", "transfer-leg-od", `${startText} → ${endText}`));
+        const legDur = formatDurationMin(leg.duration_min);
+        if (legDur) legRoute.appendChild(el("span", "transfer-leg-dur", legDur));
+        legEl.appendChild(legRoute);
+
+        planBox.appendChild(legEl);
+
+        if (legIdx === 0 && plan.transfer) {
+          const tr = plan.transfer;
+          const gap = el("div", `transfer-gap${tr.risk ? " is-risk" : ""}`);
+          const gapParts = [];
+          if (tr.cross_station && tr.arrival_station && tr.departure_station) {
+            gapParts.push(`跨站换乘：${tr.arrival_station} → ${tr.departure_station}`);
+          } else if (tr.arrival_station) {
+            gapParts.push(`同站换乘：${tr.arrival_station}`);
+          } else {
+            gapParts.push("换乘");
+          }
+          if (tr.interval_min != null) gapParts.push(`间隔 ${formatDurationMin(tr.interval_min)}`);
+          gap.appendChild(el("span", "transfer-gap-text", gapParts.join(" · ")));
+
+          const pills = [...tr.warnings];
+          if (!pills.length && tr.interval_min != null && tr.interval_min < 20) {
+            pills.push("换乘偏紧");
+          }
+          if (!pills.length && tr.cross_station) {
+            pills.push("跨站移动");
+          }
+          if (pills.length) {
+            const pillWrap = el("div", "transfer-gap-pills");
+            for (const warnText of pills) {
+              pillWrap.appendChild(el("span", "transfer-gap-pill", `⚠ ${warnText}`));
+            }
+            gap.appendChild(pillWrap);
+          }
+          planBox.appendChild(gap);
+        }
+      });
+
+      plansEl.appendChild(planBox);
+    });
+    card.appendChild(plansEl);
+  } else if (!data.error) {
+    card.appendChild(el("div", "schedule-note", "暂无符合条件的联程方案。"));
+  }
+
+  if (data.error) card.appendChild(el("div", "error-box", data.error));
+  for (const note of data.notes) card.appendChild(el("div", "schedule-note", note));
+  appendCardSources(card, data.sources);
+  return card;
 }
 
 function appendRequestDetails(result, requestMeta, hideSummary = false) {
@@ -1340,6 +2597,8 @@ async function runAssistant(convId, userIndex, displayAction = null) {
   const stageOrder = { intent: "意图分类", extract: "信息抽取", retrieve: "数据检索" };
   let answerRaw = "";
   let thinkRaw = "";
+  let toolSteps = [];
+  let liveCards = [];
   let finished = false;
   const persist = () => store.updateMessage(convId, aIndex, { content: answerRaw, meta: assistant.meta });
   // 流式途中**定期落盘**。不这么做的话，进程在生成到一半时被系统回收（本应用刻意不用
@@ -1403,12 +2662,23 @@ async function runAssistant(convId, userIndex, displayAction = null) {
       finished = true; renderAnswer();
       return;
     }
+    const caps = clientCapabilities();
+    let memoryMode = "off";
+    try {
+      const ms = await fetch(API_BASE + "/api/memory/v2/settings");
+      if (ms.ok) {
+        const mj = await ms.json();
+        if (mj && mj.enabled === true) memoryMode = "local";
+      }
+    } catch { /* fallback off */ }
     const resp = await fetch(API_BASE + "/api/chat/stream", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         message: userText, history,
         session_id: convId,
+        memory_mode: memoryMode,
+        ...(caps.length ? { client_capabilities: caps } : {}),
         ...(displayAction ? { display_action: displayAction } : {}),
         // 供应商覆盖（BYOK）：未选择时为空对象，服务端用自身配置
         ...llmSpec(),
@@ -1476,7 +2746,87 @@ async function runAssistant(convId, userIndex, displayAction = null) {
             }
             break;
           }
+          case "tool_call": {
+            const callId = ev.call_id || `tc_${toolSteps.length + 1}`;
+            const step = {
+              call_id: callId,
+              tool: ev.tool || "",
+              label: ev.label || ev.tool || "工具调用",
+              status: "running",
+              summary: ev.summary || "",
+              duration_ms: null,
+              sources: [],
+            };
+            const existingIdx = toolSteps.findIndex((s) => s.call_id === callId);
+            if (existingIdx >= 0) toolSteps[existingIdx] = { ...toolSteps[existingIdx], ...step };
+            else toolSteps.push(step);
+            assistant.meta = { ...assistant.meta, toolSteps: [...toolSteps] };
+            refs.agentTrace.dataset.programmatic = "true";
+            renderAgentTrace(refs.agentTrace, toolSteps, true);
+            delete refs.agentTrace.dataset.programmatic;
+            refs.loadingCard.hidden = true;
+            refs.progress.textContent = "";
+            refs.progress.hidden = true;
+            syncStructuredPresentation(refs, assistant.meta);
+            scrollBottom();
+            break;
+          }
+          case "tool_result": {
+            const callId = ev.call_id || "";
+            const idxStep = callId ? toolSteps.findIndex((s) => s.call_id === callId) : -1;
+            const prev = idxStep >= 0 ? toolSteps[idxStep] : {};
+            const updated = {
+              call_id: callId || `tc_${toolSteps.length + 1}`,
+              tool: ev.tool || prev.tool || "",
+              label: ev.label || prev.label || ev.tool || "工具调用",
+              status: ev.status || "ok",
+              summary: ev.summary != null && ev.summary !== "" ? ev.summary : (prev.summary || ""),
+              duration_ms: ev.duration_ms != null ? ev.duration_ms : (prev.duration_ms ?? null),
+              sources: Array.isArray(ev.sources) ? ev.sources : (prev.sources || []),
+            };
+            if (idxStep >= 0) toolSteps[idxStep] = updated;
+            else toolSteps.push(updated);
+            assistant.meta = { ...assistant.meta, toolSteps: [...toolSteps] };
+            refs.agentTrace.dataset.programmatic = "true";
+            renderAgentTrace(refs.agentTrace, toolSteps, true);
+            delete refs.agentTrace.dataset.programmatic;
+            scrollBottom();
+            break;
+          }
+          case "display_result": {
+            const normalized = normalizeDisplayResults(ev.card ? [ev.card] : []);
+            if (normalized.length) {
+              liveCards = mergeDisplayCard(liveCards, normalized[0]);
+              assistant.meta = { ...assistant.meta, displayResults: liveCards };
+              refs.loadingCard.hidden = true;
+              renderTrainScheduleCards(refs.structuredBox, liveCards, assistant.meta);
+              syncStructuredPresentation(refs, assistant.meta);
+              scrollBottom();
+            }
+            break;
+          }
+          case "memory_context": {
+            const stale = !!ev.stale;
+            assistant.meta = {
+              ...assistant.meta,
+              memoryContext: stale ? { ...ev, stale: true, refs: [] } : ev,
+            };
+            break;
+          }
+          case "assistant_profile": {
+            if (ev.profile && typeof ev.profile === "object") {
+              assistant.meta = { ...assistant.meta, assistant: ev.profile };
+            }
+            break;
+          }
+          case "assistant_personality": {
+            if (ev.personality && typeof ev.personality === "object") {
+              assistant.meta = { ...assistant.meta, personality: ev.personality };
+            }
+            break;
+          }
           case "think":
+          case "thinking":
             thinkRaw += ev.delta || "";
             refs.thinkPre.textContent = thinkRaw;
             if (thinkRaw) refs.thinkDetails.classList.remove("hidden");
@@ -1503,21 +2853,41 @@ async function runAssistant(convId, userIndex, displayAction = null) {
             refs.progress.textContent = "";
             refs.progress.hidden = false;
             refs.loadingCard.hidden = true;
+            if (!answerRaw && typeof ev.answer === "string" && ev.answer) {
+              answerRaw = ev.answer;
+              assistant.content = answerRaw;
+            }
+            const finalSteps = Array.isArray(ev.tool_steps) && ev.tool_steps.length ? ev.tool_steps : toolSteps;
+            const finalPolicy = ev.answer_policy || null;
+            const finalQuestionType = ev.question_type
+              || (finalPolicy === "knowledge" || finalPolicy === "mixed" ? finalPolicy : "realtime");
+            const finalCards = Array.isArray(ev.display_results)
+              ? normalizeDisplayResults(ev.display_results)
+              : liveCards;
             assistant.meta = {
               ...assistant.meta,
               intent: ev.intent,
-              questionType: ev.question_type || "realtime",
+              questionType: finalQuestionType,
+              answerPolicy: finalPolicy,
+              toolSteps: finalSteps,
               usage: ev.usage || {},
               latencyMs: ev.latency_ms,
               thinking: ev.thinking || thinkRaw,
               sources: ev.sources || [],
-              displayResults: normalizeDisplayResults(ev.display_results),
+              displayResults: finalCards,
+              ...(ev.memory_context ? { memoryContext: ev.memory_context.stale ? { ...ev.memory_context, refs: [] } : ev.memory_context } : {}),
+              ...(ev.assistant ? { assistant: ev.assistant } : {}),
+              ...(ev.personality ? { personality: ev.personality } : {}),
               processLogs: ev.process_logs || [],
               // 模型是否因长度上限停止：必须在气泡里如实提示，
               // 否则用户会以为回答本来就写到这儿（真实反馈过）
               truncated: !!ev.truncated,
               truncateReason: ev.truncate_reason || null,
+              ...(ev.error && !assistant.meta.error ? { error: sanitizeConnectionError(ev.error) } : {}),
             };
+            refs.agentTrace.dataset.programmatic = "true";
+            renderAgentTrace(refs.agentTrace, assistant.meta.toolSteps, false);
+            delete refs.agentTrace.dataset.programmatic;
             renderTrainScheduleCards(refs.structuredBox, assistant.meta.displayResults, assistant.meta);
             syncStructuredPresentation(refs, assistant.meta);
             renderIntentLine(refs, assistant.meta);
@@ -1532,6 +2902,7 @@ async function runAssistant(convId, userIndex, displayAction = null) {
                 refs.logBody.appendChild(el("div", "log-line", "· " + l));
               }
             }
+            refs.hintBox.replaceChildren();
             if (assistant.meta.questionType === "knowledge" || assistant.meta.questionType === "mixed") {
               refs.hintBox.appendChild(el("div", "knowledge-hint",
                 "本题含知识型内容，部分信息可能未经过检索，请以官方资料为准。"));
@@ -1787,5 +3158,6 @@ renderChat();
 handleRoute();
 autoGrow();
 if (window.innerWidth >= 1024) inputEl.focus();
-// 供应商列表与顶栏徽标（异步，不阻塞首屏；失败时静默退回"服务端默认"）
+// 供应商列表、会话能力与顶栏徽标（异步，不阻塞首屏；失败时静默退回"服务端默认"）
 void loadProviders();
+void loadSessionCapabilities();

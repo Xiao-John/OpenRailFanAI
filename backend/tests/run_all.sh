@@ -19,6 +19,31 @@ PYTHON="${PYTHON:-.venv/bin/python}"
 echo "解释器：$PYTHON ($("$PYTHON" -c 'import sys; print(sys.version.split()[0])'))"
 
 SUITES=(
+  test_assistant_personality
+  test_personality_runtime
+  test_assistant_profile
+  test_assistant_runtime
+  test_prompt_bundle
+  test_memory_v2_store
+  test_memory_v2_api
+  test_memory_v2_chat
+  test_memory_v2_summary
+  test_interaction_latency
+  test_agent_v2_tool_latency
+  test_raillog_performance
+  test_platform_context_ocr
+  test_agent_v2_access
+  test_rail_code_dictionary
+  test_raillog
+  test_workbench_v2
+  test_agent_v2_workflows
+  test_rail_code_v2
+  test_agent_v2_tools
+  test_agent_v2_protocol
+  test_agent_v2_runtime
+  test_agent_v2_output
+  test_agent_v2_api
+  test_agent_v2_staging
   test_fuck_cr_api
   test_agent_tools
   test_agent_documents
@@ -122,6 +147,14 @@ SUITES=(
 # 默认离线；--live 仅运行真实接口/模型套件，--all 合并执行。
 MODE="${1:---offline}"
 case "$MODE" in --offline|--live|--all|--list) ;; *) echo "用法：$0 [--offline|--live|--all|--list]" >&2; exit 2 ;; esac
+# Offline suites own their model transport fixtures. Never inherit a user's
+# real provider activation from .env; tests can explicitly patch mock=False.
+if [ "$MODE" = "--offline" ]; then
+  export LLM_MOCK=true
+  # Historical pipeline fixtures target the legacy numbering interpretation.
+  # v2 domain tests explicitly choose dates/rules and test phase boundaries.
+  export FUCK_CR_MODE="${FUCK_CR_MODE:-legacy}"
+fi
 LIVE_ONLY=" test_tools test_emu_routing test_api "
 MIXED=" test_train_stops test_station_screen "
 if [ "$MODE" = "--list" ]; then

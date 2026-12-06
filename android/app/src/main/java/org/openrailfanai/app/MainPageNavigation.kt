@@ -6,6 +6,8 @@ internal enum class MainPage {
     HISTORY,
     SETTINGS,
     MEMORY,
+    RAIL_CODE_LOOKUP,
+    PERSONALITY_EDITOR,
 }
 
 /** Immutable navigation state with a small back stack and no Android dependencies. */
