@@ -1,7 +1,7 @@
 """FastAPI 应用入口。
 
 - /health 健康检查
-- /api/chat 三层流水线（意图→抽取→检索→生成）
+- /api/chat Main Agent v2 / LM 兼容流水线
 - 根路径 "/" 托管前端静态页面（frontend/），可直接打开对话界面。
 
 无需登录：对话匿名可用（不引入账户与计费，数据与模型调用全部按需进行）。
@@ -131,10 +131,28 @@ def _include_routes() -> None:
     app.include_router(chat_router, prefix="/api")
     app.include_router(providers_router, prefix="/api")
     if os.environ.get("APP_VARIANT", "main").lower() != "lm":
+        from app.api.capability_stream import router as capability_stream_router
+        app.include_router(capability_stream_router, prefix="/api")
+        from app.api.workbench import router as workbench_router
+        from app.api.raillog import router as raillog_router
+        from app.api.ocr import router as ocr_router
+        app.include_router(workbench_router, prefix="/api")
+        app.include_router(raillog_router, prefix="/api")
+        app.include_router(ocr_router, prefix="/api")
+        from app.api.rail_code import router as rail_code_router
+        app.include_router(rail_code_router, prefix="/api")
         from app.api.fuck_cr import router as fuck_cr_router
         app.include_router(fuck_cr_router, prefix="/api")
         from app.api.agent import router as agent_router
-        from app.api.memory import router as memory_router
+        from app.api.assistant_profile import router as assistant_profile_router
+        from app.api.assistant_personality import router as assistant_personality_router
+        from app.api.prompt_manifest import router as prompt_manifest_router
+        app.include_router(assistant_profile_router, prefix="/api")
+        app.include_router(assistant_personality_router, prefix="/api")
+        app.include_router(prompt_manifest_router, prefix="/api")
+        from app.api.memory_summary import router as memory_summary_router
+        app.include_router(memory_summary_router, prefix="/api")
+        from app.api.memory_v2 import router as memory_router
         from app.api.conversation_titles import router as title_router
         app.include_router(title_router, prefix="/api")
         app.include_router(memory_router, prefix="/api")

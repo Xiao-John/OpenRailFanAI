@@ -1,0 +1,118 @@
+{
+  "schema_version": 1,
+  "phase1_date": "2026-11-25",
+  "phase2_date": null,
+  "legacy_prefixes": [
+    "G",
+    "D",
+    "C",
+    "T",
+    "Z",
+    "K",
+    "Y",
+    "S",
+    "L",
+    "B",
+    "N"
+  ],
+  "prefixes": {
+    "X": {
+      "tier": "high_speed_x",
+      "tier_label": "高速新干线",
+      "max_speed_kmh": null,
+      "is_emu": true,
+      "routing_supported": true
+    },
+    "G": {
+      "tier": "high_speed_g",
+      "tier_label": "高速 350",
+      "max_speed_kmh": 350,
+      "is_emu": true,
+      "routing_supported": true
+    },
+    "T": {
+      "tier": "high_speed_t",
+      "tier_label": "高速 300",
+      "max_speed_kmh": 300,
+      "is_emu": true,
+      "routing_supported": true
+    },
+    "K": {
+      "tier": "high_speed_k",
+      "tier_label": "高速 250",
+      "max_speed_kmh": 250,
+      "is_emu": true,
+      "routing_supported": true
+    },
+    "D": {
+      "tier": "emu_d",
+      "tier_label": "动集",
+      "max_speed_kmh": 200,
+      "is_emu": true,
+      "routing_supported": true
+    },
+    "C": {
+      "tier": "intercity_c",
+      "tier_label": "城际",
+      "max_speed_kmh": 200,
+      "is_emu": true,
+      "routing_supported": true
+    },
+    "S": {
+      "tier": "suburban_s",
+      "tier_label": "市域",
+      "max_speed_kmh": 160,
+      "is_emu": true,
+      "routing_supported": false
+    },
+    "Z": {
+      "tier": "conventional_z",
+      "tier_label": "普速 Z",
+      "max_speed_kmh": 160,
+      "is_emu": false,
+      "routing_supported": false
+    },
+    "N": {
+      "tier": "conventional_n",
+      "tier_label": "普速 N",
+      "max_speed_kmh": 140,
+      "is_emu": false,
+      "routing_supported": false
+    },
+    "V": {
+      "tier": "conventional_v",
+      "tier_label": "普速 V",
+      "max_speed_kmh": 120,
+      "is_emu": false,
+      "routing_supported": false
+    },
+    "Y": {
+      "tier": "tourist_y",
+      "tier_label": "旅游",
+      "max_speed_kmh": 120,
+      "is_emu": false,
+      "routing_supported": false
+    },
+    "B": {
+      "tier": "freight",
+      "tier_label": "货运",
+      "max_speed_kmh": null,
+      "is_emu": false,
+      "routing_supported": false
+    },
+    "DH": {
+      "tier": "freight",
+      "tier_label": "货运",
+      "max_speed_kmh": null,
+      "is_emu": true,
+      "routing_supported": false
+    },
+    "DJ": {
+      "tier": "service_or_freight",
+      "tier_label": "路用/货运",
+      "max_speed_kmh": null,
+      "is_emu": false,
+      "routing_supported": false
+    }
+  }
+}

@@ -190,7 +190,8 @@ _PLACEHOLDER_RE = re.compile(r"(XX+|某某|某X?|××+)", re.I)
 # 而不是被本地正则挡在门外、退化去搜网页（R1 缺陷 P0-3 K01）
 # 字母前缀放宽到 5 位（让 G99999 这类"不存在的车次"由数据源判定 404）；
 # 纯数字仍限 4 位（12306 这种 5 位数字不是车次号，实测会被误判）
-_TRAIN_CODE_RE = re.compile(r"^(?:0?[GDCTZKYSLBN]\d{1,5}[A-Z]?|\d{1,4})$", re.I)
+TRAIN_LETTERS = "GDCTZKYSLBNV"
+_TRAIN_CODE_RE = re.compile(rf"^(?:0?[{TRAIN_LETTERS}]\d{{1,5}}[A-Z]?|\d{{1,4}})$", re.I)
 _YEAR_LIKE_RE = re.compile(r"^(?:19|20)\d{2}$")
 # 仅动车组（rail.re 交路库的覆盖范围）
 _EMU_TYPE_RE = re.compile(r"^0?[GDC]\d{1,5}[A-Z]?$", re.I)
@@ -212,16 +213,34 @@ async def ensure_loaded() -> None:
 
 def is_train_code(v: str | None) -> bool:
     """是否为车次号（含普速 K/T/Z 与纯数字车次；年份形态不算）。"""
+    if _main():
+        from app.rail_code import is_train_code as domain_is_train_code
+        return domain_is_train_code(v)
     if not v:
         return False
     s = str(v).strip()
     if _YEAR_LIKE_RE.match(s):
         return False
-    return bool(_TRAIN_CODE_RE.match(s))
+    if s.upper().lstrip("0").startswith("V"):
+        from app.fuck_cr import Mode, selected_mode
+        return selected_mode() is Mode.PHASE1 and bool(re.fullmatch(r"V[1-9]\d{0,3}", s.upper(), re.ASCII))
+    return bool(_TRAIN_CODE_RE.fullmatch(s))
 
 
-def is_emu_train_code(v: str | None) -> bool:
+
+def passenger_code_supported(value, service_date=None) -> bool:
+    """Passenger APIs accept passenger candidates, not every lexical train identifier."""
+    if not _main():
+        return is_train_code(value)
+    from app.rail_code import is_passenger_code
+    return is_passenger_code(value, service_date)
+
+
+def is_emu_train_code(v: str | None, service_date=None) -> bool:
     """是否动车组/城际车次（G/D/C）——只有这类在 rail.re 交路库里有数据。"""
+    if _main():
+        from app.rail_code import is_emu_train_code as domain_is_emu
+        return domain_is_emu(v, service_date)
     return bool(v) and bool(_EMU_TYPE_RE.match(str(v).strip()))
 
 
@@ -229,7 +248,7 @@ def is_emu_train_code(v: str | None) -> bool:
 # 注意：不能用 \b —— 中文"次"在 Unicode 下也是词字符，会导致 "G1次列车" 匹配失败。
 # 改用否定断言：车次号后不能紧跟 ASCII 字母/数字。
 # 自由文本扫描只用"字母前缀"形态：纯数字在文本里极易误命中（年份、里程、编号）
-_TRAIN_CODE_IN_TEXT_RE = re.compile(r"(?<![A-Za-z0-9])(0?[GDCTZKYSLBN]\d{1,4}[A-Z]?)(?![A-Za-z0-9])", re.I)
+_TRAIN_CODE_IN_TEXT_RE = re.compile(r"(?<![A-Za-z0-9])(0?[GDCTZKYSLBNV]\d{1,4}[A-Z]?)(?![A-Za-z0-9])", re.I)
 # 纯数字车次只在后接"次"时才算（"1461次列车"），避免年份/编号误命中
 _PURE_DIGIT_TRAIN_RE = re.compile(r"(?<![A-Za-z0-9_-])(\d{1,4})(?=次(?:列车|车)?)")
 _TRAIN_NOISE_RE = re.compile(r"(次列车|次|列车|车次|高铁|动车|列车组)$")
@@ -244,13 +263,17 @@ def extract_train_code(v: str | None) -> str | None:
     if not v:
         return None
     s = str(v).strip()
-    if _TRAIN_CODE_RE.match(s) and not _YEAR_LIKE_RE.match(s):
+    if _main():
+        from app.rail_code import parse
+        found = parse(s)
+        return found[0]["code"] if len(found) == 1 else None
+    if is_train_code(s):
         return s.upper()
     m = _TRAIN_CODE_IN_TEXT_RE.search(s)
     if m:
-        return m.group(1).upper()
+        return m.group(1).upper() if is_train_code(m.group(1)) else None
     m = _PURE_DIGIT_TRAIN_RE.search(s)     # 纯数字须后接"次"才认（"1461次列车"）
-    if m:
+    if m and is_train_code(m.group(1)):
         return m.group(1).upper()
     return None
 
@@ -549,7 +572,7 @@ def _search_date(date_str: str) -> str:
 
 
 @_shared_query("identity")
-async def search_train_identity(train_code: str, train_date: str) -> tuple[str, str, str] | None:
+async def search_train_identity(train_code: str, train_date: str, *, strict: bool = False) -> tuple[str, str, str] | None:
     """车次号 → (train_no, 起始站名, 终到站名)；查不到返回 None。
 
     结果按 (车次, 日期) 缓存 1 小时：同一会话里连续问同一趟车不会重复打 12306。
@@ -558,7 +581,7 @@ async def search_train_identity(train_code: str, train_date: str) -> tuple[str, 
     date_str = normalize_date(train_date)
     if not code or not date_str:
         return None
-    key = _scoped_key(code, date_str)
+    key = _scoped_key(code, date_str, strict)
     hit = _cache_get(_TRAIN_ID_CACHE, key, _TRAIN_ID_TTL_S, "rt.identity")
     if hit is not None:
         return hit
@@ -584,16 +607,34 @@ async def search_train_identity(train_code: str, train_date: str) -> tuple[str, 
         payload = await _operation("identity.query", fetch_identity(),
                                    success=lambda result: isinstance(result.get("data"), list))
     except Exception:
+        if strict:
+            raise
         return None
 
+    if not isinstance(payload.get("data"), list):
+        if strict:
+            raise Realtime12306Error("车次身份查询未返回有效记录")
+        return None
+    matches = set()
     for row in payload.get("data") or []:
         # keyword 是前缀匹配（搜 G1 会带回 G10/G13…）→ 必须精确比对车次号
         if str(row.get("station_train_code", "")).upper() != code:
             continue
         train_no = str(row.get("train_no") or "").strip()
         if not train_no:
+            if strict:
+                raise Realtime12306Error("精确车次记录缺少内部编号")
             continue
         value = (train_no, str(row.get("from_station") or ""), str(row.get("to_station") or ""))
+        if strict:
+            matches.add(value)
+            continue
+        _cache_put(_TRAIN_ID_CACHE, key, value, _TRAIN_ID_TTL_S, _TRAIN_ID_CACHE_MAX, "rt.identity")
+        return value
+    if len(matches) > 1:
+        raise Realtime12306Error("精确车次存在多个身份")
+    if matches:
+        value = next(iter(matches))
         _cache_put(_TRAIN_ID_CACHE, key, value, _TRAIN_ID_TTL_S, _TRAIN_ID_CACHE_MAX, "rt.identity")
         return value
     return None

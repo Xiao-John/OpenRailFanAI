@@ -1,0 +1,168 @@
+{
+  "provider": "xiaomimimo",
+  "model": "mimo-v2.6-flash",
+  "thinking_enabled": true,
+  "max_tokens": 4096,
+  "prompt_manifest": {
+    "version": "1.0.0",
+    "revision": 1,
+    "sha256": "e7bf579104c0aebf4d6875525f8b7ae903fda73313c09dc21b321fe4fa6bd362",
+    "resources": [
+      {
+        "path": "main/identity.txt",
+        "sha256": "722c3570ef38dcf69c6b3d0bf21c28fe887919f69a433ca849bb79eef2c6f352"
+      },
+      {
+        "path": "main/conversation.txt",
+        "sha256": "c32426ac048ba47abfdf68c2a87c6043d81fd13499cb4ac2c03dd91d871dcd5c"
+      },
+      {
+        "path": "main/tools.txt",
+        "sha256": "f7ac3de98c15c090a374295be58f362df838a741438ab18b3e4c13b489e02759"
+      },
+      {
+        "path": "main/railway_facts.txt",
+        "sha256": "c4df415ab12479bd22e83d14a096c0655a1f2838cb43e9f2846c4f9f8c581c0b"
+      },
+      {
+        "path": "main/memory.txt",
+        "sha256": "ed261b55a8df5fbde2af1bb7b454d0f87345aeffdda0868a479cf775b4758aa3"
+      },
+      {
+        "path": "main/boundaries.txt",
+        "sha256": "887d8a95c571a33fa05edb77c3fa5925957250e4b4d1439180e0f6e8db89cfb3"
+      },
+      {
+        "path": "main/examples.txt",
+        "sha256": "0813ee2ccde7f08c73f44686d62316cf42feaa887cca7b01fb79d47aafc04d79"
+      },
+      {
+        "path": "auxiliary/documents.txt",
+        "sha256": "cc9a671f0a4acdfa5f12aac379b1314e0143982d4c2ad7ca77e6eb712fc2fd78"
+      },
+      {
+        "path": "auxiliary/memory_summary.txt",
+        "sha256": "0b152aa9713b8f51e76a4d85b85c3f02133ec00a5ff079aed4b9b525cc9f09ae"
+      },
+      {
+        "path": "auxiliary/conversation_title.txt",
+        "sha256": "e0bcce7dd21a28f3403f16b5302330a497ae224676fd8c91a9405d897f30f63a"
+      },
+      {
+        "path": "context/memory.txt",
+        "sha256": "3473c8836516eadf36f2beb7f9ee1970cf78628fa84732213cb23aa95b0885dc"
+      },
+      {
+        "path": "context/ui.txt",
+        "sha256": "9148acf9020e18bd985d6639b65eab53485b88da736ab6e8009f96367a1e9280"
+      },
+      {
+        "path": "protocol/json_tools.txt",
+        "sha256": "68963409ee22ceb236289ff51d9552be98a1f45d66e4355ea3e654bc7c8c0a65"
+      },
+      {
+        "path": "tools/catalog.json",
+        "sha256": "13b07aa4dff8ca4161eda8e79ef165fbce6dfdf53599e3800799fb40566a446f"
+      }
+    ]
+  },
+  "cases": [
+    {
+      "case": "identity",
+      "message": "你好，你叫什么？平时能陪我聊点什么？",
+      "name": "叶芃",
+      "seconds": 8.174,
+      "first_card_seconds": null,
+      "thinking_chars": 575,
+      "answer": "你好，我是叶芃，你的个人铁路助手。\n\n平时可以陪你聊这些：\n\n- **出行规划**：查车次、时刻、余票、票价，安排中转换乘\n- **拍车**：找机位、规划拍摄时段，整理运转记录\n- **运转本**：记录和查询你的乘车、拍车经历\n- **铁路知识**：车型、交路、线路、站场等话题随便聊\n\n想查车、聊车，还是整理最近的旅行记录？直接说就行。",
+      "tools": [],
+      "usage": {
+        "prompt_tokens": 4278,
+        "completion_tokens": 236,
+        "total_tokens": 4514
+      },
+      "error": null,
+      "truncated": false
+    },
+    {
+      "case": "disappointment",
+      "message": "今天专门跑去拍车，结果晚点又下雨，一张满意的都没有，白跑了。",
+      "name": "叶芃",
+      "seconds": 9.365,
+      "first_card_seconds": null,
+      "thinking_chars": 135,
+      "answer": "晚点加下雨，确实容易一张都出不来，这种\"白跑了\"的感觉很正常——不是你技术或机位的问题，是天气和运行状态两个变量都不在你这边。\n\n如果你愿意，等会儿可以把今天想拍的目标和大概时段告诉我，我帮你看看那段时间的车次计划时刻和实际到发情况，至少能确认是\"车没按图来\"还是\"雨太大机位废了\"，给这次跑空留个记录。想拍的车次如果记下车组号或交路，也可以一并整理进运转本，下次再战就有对照了。",
+      "tools": [],
+      "usage": {
+        "prompt_tokens": 4283,
+        "completion_tokens": 216,
+        "total_tokens": 4499
+      },
+      "error": null,
+      "truncated": false
+    },
+    {
+      "case": "tool_summary",
+      "message": "请调用车次新旧号互查工具查询 K285，并说明查询结果。",
+      "name": "叶芃",
+      "seconds": 7.208,
+      "first_card_seconds": 2.13,
+      "thinking_chars": 126,
+      "answer": "查询结果如下（业务日期 2026-12-06）：\n\n- **K285 → V25**，这是唯一精确匹配，没有重号歧义。\n- 区间：北京 → 烟台；等级：普速快速（旧）→ 普速 V，最大速度 120 km/h，非动车组。\n- 生效日期：2026-11-25，处于 phase1（第一阶段），方向 old_to_new，来源为 12306 官方车次对照表，当前有效，无重号复用警告。\n\n需要注意：对照表只确认新旧编号关系，V25 当天是否实际开行、具体时刻和交路需另行查询。如果要查 K285（或 V25）的时刻或余票，告诉我乘车日期和起讫站即可。",
+      "tools": [
+        {
+          "call_id": "tc_1",
+          "tool": "train_code_lookup",
+          "label": "新旧车次核验",
+          "status": "ok",
+          "summary": "对照表只确认新旧编号关系，实际开行和时刻须另行查询。",
+          "duration_ms": 54.08,
+          "sources": [
+            "12306 官方车次对照表"
+          ]
+        }
+      ],
+      "usage": {
+        "prompt_tokens": 8932,
+        "completion_tokens": 260,
+        "total_tokens": 9192
+      },
+      "error": null,
+      "truncated": false
+    },
+    {
+      "case": "memory_off",
+      "message": "帮我记住：我喜欢靠窗，拍车喜欢有山的背景。",
+      "name": "叶芃",
+      "seconds": 25.637,
+      "first_card_seconds": null,
+      "thinking_chars": 2596,
+      "answer": "两条偏好我已明确：\n\n1. **乘车选座**：优先靠窗。\n2. **拍车取景**：偏好有山作背景的机位。\n\n不过本轮没有可用的记忆拟稿工具，我无法生成待确认草稿，因此**还不能算已保存**。草稿文本如下，你可以在界面确认后保存，或下次让我再拟一次：\n\n- 「乘车优先选择靠窗位置」（长期偏好）\n- 「拍车偏好以山景为背景的机位」（长期偏好）\n\n需要的话，我也可以顺带在查余票、推荐拍车机位时按这两条偏好来筛选。",
+      "tools": [],
+      "usage": {
+        "prompt_tokens": 4279,
+        "completion_tokens": 805,
+        "total_tokens": 5084
+      },
+      "error": null,
+      "truncated": false
+    },
+    {
+      "case": "custom_name",
+      "message": "你叫什么？",
+      "name": "小芃",
+      "seconds": 2.544,
+      "first_card_seconds": null,
+      "thinking_chars": 162,
+      "answer": "我叫小芃，你的个人铁路助手。",
+      "tools": [],
+      "usage": {
+        "prompt_tokens": 4268,
+        "completion_tokens": 63,
+        "total_tokens": 4331
+      },
+      "error": null,
+      "truncated": false
+    }
+  ]
+}

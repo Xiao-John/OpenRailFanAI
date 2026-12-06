@@ -76,6 +76,13 @@ class MainComposeActivity : ComponentActivity(), BackendService.Listener {
     private var chatState by mutableStateOf(stateMachine.state)
     private var connectedPort by mutableStateOf(0)
     private var pageNavigation by mutableStateOf(MainPageNavigation.root())
+    private var activeTab by mutableStateOf(WorkspaceTab.CHAT)
+    private var lookupInitialQuery by mutableStateOf("")
+    private var selectedTrainChip by mutableStateOf<String?>(null)
+    private var pendingUiContext by mutableStateOf<UiContextPayload?>(null)
+    private var memoryEnabled by mutableStateOf(false)
+    private var excludedMemoryIds by mutableStateOf<Set<String>>(emptySet())
+    private var assistantProfile by mutableStateOf(AssistantProfile())
     private var settingsKeyError by mutableStateOf(false)
     private lateinit var conversationStore: ConversationStore
     private var conversationId by mutableStateOf("")
@@ -143,16 +150,49 @@ class MainComposeActivity : ComponentActivity(), BackendService.Listener {
                 navigateBackOrDelegateToActivity()
             }
             when (pageNavigation.current) {
+                MainPage.RAIL_CODE_LOOKUP -> {
+                    RailCodeLookupScreen(
+                        baseUrl = if (connectedPort > 0) "http://127.0.0.1:$connectedPort" else null,
+                        initialQuery = lookupInitialQuery,
+                        onBack = { lookupInitialQuery = ""; navigateBackOrDelegateToActivity() },
+                        onAskSchedule = { draft ->
+                            input = draft
+                            lookupInitialQuery = ""
+                            activeTab = WorkspaceTab.CHAT
+                            pageNavigation = MainPageNavigation.root()
+                        },
+                        onAskTicket = { draft ->
+                            input = draft
+                            lookupInitialQuery = ""
+                            activeTab = WorkspaceTab.CHAT
+                            pageNavigation = MainPageNavigation.root()
+                        },
+                    )
+                }
                 MainPage.MEMORY -> {
-                    Column(Modifier.fillMaxSize().background(NativeColors.background).windowInsetsPadding(WindowInsets.safeDrawing).imePadding()) {
-                        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-                            SettingsButton("返回", Modifier.width(72.dp)) { navigateBackOrDelegateToActivity() }
-                            BasicText("个人记忆", Modifier.padding(start = 16.dp), style = TextStyle(color = NativeColors.ink, fontSize = 20.sp))
-                        }
+                    Column(Modifier.fillMaxSize().background(RailTheme.canvas).windowInsetsPadding(WindowInsets.safeDrawing).imePadding()) {
+                        RailTopBar(
+                            title = "个人记忆",
+                            modifier = Modifier.padding(horizontal = 12.dp),
+                            onBack = { navigateBackOrDelegateToActivity() },
+                        )
                         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp)) {
-                            if (connectedPort > 0) PersonalMemorySection(settingsRepository, "http://127.0.0.1:$connectedPort")
-                            else BasicText("正在连接设备内服务…", style = TextStyle(color = NativeColors.muted, fontSize = 16.sp))
+                            if (connectedPort > 0) PersonalMemorySection(
+                                settings = settingsRepository,
+                                baseUrl = "http://127.0.0.1:$connectedPort",
+                                sessionId = conversationId,
+                                onSettingsChanged = { memoryEnabled = it },
+                            )
+                            else BasicText("正在连接设备内服务…", style = RailTheme.bodyStyle(RailTheme.inkSecondary))
                         }
+                    }
+                }
+                MainPage.PERSONALITY_EDITOR -> {
+                    if (connectedPort > 0) PersonalityEditorScreen(
+                        baseUrl = "http://127.0.0.1:$connectedPort",
+                        onBack = { navigateBackOrDelegateToActivity() },
+                    ) else Box(Modifier.fillMaxSize().background(RailTheme.canvas).windowInsetsPadding(WindowInsets.safeDrawing), contentAlignment = androidx.compose.ui.Alignment.Center) {
+                        BasicText("正在连接设备内服务…", style = RailTheme.bodyStyle(RailTheme.inkSecondary))
                     }
                 }
                 MainPage.SETTINGS -> {
@@ -179,14 +219,33 @@ class MainComposeActivity : ComponentActivity(), BackendService.Listener {
                         onOpenUrl = { url -> startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(url))) },
                         onOpenSetupUrl = { url -> ProviderGuideBrowser.open(this@MainComposeActivity, url) },
                         onThemeChanged = { NativeColors.preference = it },
+                        onOpenPersonalityEditor = { pageNavigation = pageNavigation.navigateTo(MainPage.PERSONALITY_EDITOR) },
+                        onAssistantProfileChanged = { assistantProfile = it },
                     ) else BasicText("正在连接设备内服务…")
                 }
                 }
                 MainPage.CHAT, MainPage.HISTORY -> Box(Modifier.fillMaxSize()) {
-                key(conversationId) { MainChatScreen(
+                val baseUrl = if (connectedPort > 0) "http://127.0.0.1:$connectedPort" else null
+                androidx.compose.runtime.LaunchedEffect(baseUrl, pageNavigation) {
+                    if (baseUrl != null && pageNavigation.current == MainPage.CHAT) {
+                        io.execute {
+                            val enabled = runCatching { MemoryV2Repository(baseUrl).getSettings().enabled }.getOrNull()
+                            val profile = runCatching { AssistantProfileRepository(baseUrl).getProfile() }.getOrNull()
+                            runOnUiThread {
+                                if (enabled != null) memoryEnabled = enabled
+                                if (profile != null) assistantProfile = profile
+                            }
+                        }
+                    }
+                }
+                val railLogRepo = androidx.compose.runtime.remember(baseUrl) { RailLogRepository(this@MainComposeActivity, baseUrl) }
+                Column(Modifier.fillMaxSize().background(RailTheme.canvas).windowInsetsPadding(WindowInsets.safeDrawing).imePadding()) {
+                Box(Modifier.weight(1f).fillMaxWidth()) {
+                when (activeTab) {
+                WorkspaceTab.CHAT -> key(conversationId) { MainChatScreen(
                 status = status,
                 connected = connectedPort > 0,
-                photoBackendUrl = if (connectedPort > 0) "http://127.0.0.1:$connectedPort" else null,
+                photoBackendUrl = baseUrl,
                 chatState = chatState,
                 messages = conversationStore.all().firstOrNull { it.id == conversationId }?.messages.orEmpty(),
                 conversationTokens = conversationStore.all().firstOrNull { it.id == conversationId }?.totalTokens ?: 0L,
@@ -203,6 +262,7 @@ class MainComposeActivity : ComponentActivity(), BackendService.Listener {
                 onTakePhoto = { openAgentCamera() },
                 onRemoveAttachment = { if (!busy) { agentFiles.remove(conversationId); conversationStore.saveDraftAttachment(conversationId, null); status = "附件已移除" } },
                 onOpenHistory = { pageNavigation = pageNavigation.navigateTo(MainPage.HISTORY) },
+                onRailCodeLookup = { lookupInitialQuery = ""; pageNavigation = pageNavigation.navigateTo(MainPage.RAIL_CODE_LOOKUP) },
                 onNewConversation = { openNewConversation() },
                 onBack = { navigateBackOrDelegateToActivity() },
                 onSubmit = { submitQuery() },
@@ -233,7 +293,94 @@ class MainComposeActivity : ComponentActivity(), BackendService.Listener {
                 onRegenerateMessage = { message -> regenerateMessage(message) },
                 onRetryQuery = { query -> retryLatestRequest(query) },
                 onFollowup = { draft -> input = draft },
+                onTrainTap = { code -> selectedTrainChip = code },
+                onSaveRailLogEntry = { entry ->
+                    io.execute {
+                        runCatching { railLogRepo.addEntry(entry) }
+                        runOnUiThread {
+                            Toast.makeText(this@MainComposeActivity, "已记入运转本：${entry.trainCode}", Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                },
+                pendingUiContext = pendingUiContext,
+                onClearUiContext = { pendingUiContext = null },
+                memorySessionId = conversationId,
+                excludedMemoryIds = excludedMemoryIds,
+                onToggleExcludeMemory = { id ->
+                    excludedMemoryIds = if (id in excludedMemoryIds) excludedMemoryIds - id else excludedMemoryIds + id
+                },
+                onClearExcludedMemories = { excludedMemoryIds = emptySet() },
+                assistantProfile = assistantProfile,
+                applySystemInsets = false,
                 ) }
+                WorkspaceTab.TOOLS -> ToolsWorkbenchScreen(
+                    baseUrl = baseUrl,
+                    onOpenRailCodeLookup = { lookupInitialQuery = ""; pageNavigation = pageNavigation.navigateTo(MainPage.RAIL_CODE_LOOKUP) },
+                    onAskWithContext = { draft, ctx ->
+                        pendingUiContext = ctx
+                        input = draft
+                        activeTab = WorkspaceTab.CHAT
+                    },
+                    onTrainTap = { code -> selectedTrainChip = code },
+                    onOpenCameraOcr = {
+                        activeTab = WorkspaceTab.CHAT
+                        openAgentCamera()
+                    },
+                    applySystemInsets = false,
+                )
+                WorkspaceTab.RAILLOG -> RailLogScreen(
+                    repository = railLogRepo,
+                    onAskAiToLog = { draft ->
+                        input = draft
+                        activeTab = WorkspaceTab.CHAT
+                    },
+                    onAskWithContext = { draft, ctx ->
+                        pendingUiContext = ctx
+                        input = draft
+                        activeTab = WorkspaceTab.CHAT
+                    },
+                    onTrainTap = { code -> selectedTrainChip = code },
+                    onOpenCameraOcr = {
+                        activeTab = WorkspaceTab.CHAT
+                        openAgentCamera()
+                    },
+                    applySystemInsets = false,
+                )
+                }
+                }
+                WorkspaceBottomBar(selected = activeTab, onSelect = { activeTab = it })
+                }
+                selectedTrainChip?.let { code ->
+                    TrainChipSheet(
+                        trainCode = code,
+                        onDismiss = { selectedTrainChip = null },
+                        onLookupAlias = { target ->
+                            selectedTrainChip = null
+                            lookupInitialQuery = target
+                            pageNavigation = pageNavigation.navigateTo(MainPage.RAIL_CODE_LOOKUP)
+                        },
+                        onAskSchedule = { draft ->
+                            selectedTrainChip = null
+                            input = draft
+                            activeTab = WorkspaceTab.CHAT
+                        },
+                        onAskRouting = { draft ->
+                            selectedTrainChip = null
+                            input = draft
+                            activeTab = WorkspaceTab.CHAT
+                        },
+                        onAskTicket = { draft ->
+                            selectedTrainChip = null
+                            input = draft
+                            activeTab = WorkspaceTab.CHAT
+                        },
+                        onLogTrip = { draft ->
+                            selectedTrainChip = null
+                            input = draft
+                            activeTab = WorkspaceTab.CHAT
+                        },
+                    )
+                }
                 AnimatedVisibility(pageNavigation.current == MainPage.HISTORY, enter = fadeIn(tween(160)), exit = fadeOut(tween(140))) {
                     HistoryScreen(
                         store = conversationStore, currentId = conversationId, revision = conversationRevision,
@@ -268,6 +415,7 @@ class MainComposeActivity : ComponentActivity(), BackendService.Listener {
                         },
                         onSettings = { pageNavigation = pageNavigation.navigateTo(MainPage.SETTINGS) },
                         onMemory = { pageNavigation = pageNavigation.navigateTo(MainPage.MEMORY) },
+                        onRailCodeLookup = { pageNavigation = pageNavigation.navigateTo(MainPage.RAIL_CODE_LOOKUP) },
                         onHelp = { startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(HELP_URL))) },
                     )
                 }
@@ -332,9 +480,18 @@ class MainComposeActivity : ComponentActivity(), BackendService.Listener {
             }
             runOnUiThread {
                 if (probe.isSuccess) {
-                    repository = ChatRepository("http://127.0.0.1:$port", applicationContext)
+                    val base = "http://127.0.0.1:$port"
+                    repository = ChatRepository(base, applicationContext)
                     connectedPort = port
                     status = "后端已连接（127.0.0.1:$port）"
+                    io.execute {
+                        val enabled = runCatching { MemoryV2Repository(base).getSettings().enabled }.getOrDefault(false)
+                        val profile = runCatching { AssistantProfileRepository(base).getProfile() }.getOrNull()
+                        runOnUiThread {
+                            memoryEnabled = enabled
+                            if (profile != null) assistantProfile = profile
+                        }
+                    }
                 } else {
                     connectedPort = 0
                     status = "后端连接失败：${probe.exceptionOrNull()?.message ?: "网络错误"}"
@@ -405,11 +562,32 @@ class MainComposeActivity : ComponentActivity(), BackendService.Listener {
         if (displayAction == null && replay == null && !agentFiles.containsKey(conversationId)) {
             val memoryCommand = Regex("^(?:请)?记住[：:]([\\s\\S]+)$").matchEntire(query)
             if (memoryCommand != null) {
-                val answer = runCatching { PersonalMemoryStore(this).remember(memoryCommand.groupValues[1], "用户明确要求保存"); "已保存到本机个人记忆，可在设置中查看总结、删除或关闭。" }
-                    .getOrElse { it.message ?: "记忆未保存，请到设置检查。" }
-                conversationStore.addUser(conversationId, query)
-                conversationStore.addAssistant(conversationId, answer, org.json.JSONObject().put("intent", "app_action"))
+                val base = if (connectedPort > 0) "http://127.0.0.1:$connectedPort" else null
+                val memoText = memoryCommand.groupValues[1].trim()
+                val reqConvId = conversationId
+                conversationStore.addUser(reqConvId, query)
                 input = ""; saveCurrentDraft(); stateMachine.reset(); chatState = stateMachine.state; conversationRevision++
+                if (base == null) {
+                    conversationStore.addAssistant(reqConvId, "本地服务尚未就绪，暂无法保存记忆。", org.json.JSONObject().put("intent", "app_action"))
+                    conversationRevision++
+                } else {
+                    io.execute {
+                        val answer = runCatching {
+                            val res = MemoryV2Repository(base).createAndConfirm(
+                                sessionId = reqConvId,
+                                text = memoText,
+                                kind = "note",
+                                source = "user",
+                                scope = "global",
+                            )
+                            "已保存到本机个人记忆（rev ${res.storeRevision}），可在设置中查看、总结、编辑或关闭。"
+                        }.getOrElse { it.message ?: "记忆未保存，请到设置检查。" }
+                        runOnUiThread {
+                            conversationStore.addAssistant(reqConvId, answer, org.json.JSONObject().put("intent", "app_action"))
+                            conversationRevision++
+                        }
+                    }
+                }
                 return
             }
             val theme = AppAgent.themeCommand(query)
@@ -474,14 +652,20 @@ class MainComposeActivity : ComponentActivity(), BackendService.Listener {
         status = "正在查询…"
         val requestId = stateMachine.begin(query, preserveResults = preserveResults)
         chatState = stateMachine.state
+        val attachedContext = if (effectiveAction == null) pendingUiContext else null
+        if (attachedContext != null) pendingUiContext = null
+        val requestExcluded = excludedMemoryIds.toList()
+        if (requestExcluded.isNotEmpty()) excludedMemoryIds = emptySet()
         val request = ChatStreamRequest(
             query,
             history = requestHistory,
             sessionId = requestConversationId,
             displayAction = effectiveAction,
             llmSpec = spec,
-            personalMemory = runCatching { PersonalMemoryStore(this).relevant(query) }.getOrElse { Toast.makeText(this, "本轮未能读取记忆，已按普通对话继续", Toast.LENGTH_SHORT).show(); emptyList() },
+            memoryMode = if (memoryEnabled) "local" else "off",
+            memoryExcludeIds = requestExcluded,
             thinkingEnabled = requestThinking,
+            uiContext = attachedContext,
         )
         io.execute {
             val response = runCatching {
@@ -507,14 +691,38 @@ class MainComposeActivity : ComponentActivity(), BackendService.Listener {
                                 }.onFailure { status = "无法保存文件：${it.javaClass.simpleName}" }
                             }
                         }
+                        val toolStep = when (type) {
+                            "tool_call" -> ToolStep(
+                                callId = event.optString("call_id").ifBlank { "tc_${stateMachine.state.toolSteps.size + 1}" },
+                                tool = event.optString("tool", "tool"),
+                                label = event.optString("label").ifBlank { event.optString("tool", "工具查询") },
+                                status = "running",
+                                summary = event.optString("summary", ""),
+                            )
+                            "tool_result" -> ToolStepParser.parse(event)
+                            else -> null
+                        }
+                        val cardObj = if (type == "display_result") event.optJSONObject("card") else null
+                        val displayCard = cardObj?.let(DisplayResultParser::parseSingle)
+                        val displayCardId = cardObj?.optString("card_id")?.takeIf(String::isNotBlank)
+                        val memCtx = if (type == "memory_context") MemoryContextParser.parse(event) else null
+                        val profileStr = if (type == "assistant_profile") event.optJSONObject("profile")?.toString() else null
+                        val persStr = if (type == "assistant_personality") event.optJSONObject("personality")?.toString() else null
                         if (stateMachine.onEvent(
                                 requestId, type, event.optString("delta"),
                                 event.optString("text"), event.optString("message"),
                                 event.optString("stage"), event.optString("recognized"),
                                 event.optString("thinking"),
+                                toolStep = toolStep,
+                                displayCard = displayCard,
+                                displayCardId = displayCardId,
+                                memoryContext = memCtx,
+                                assistantProfileJson = profileStr,
+                                assistantPersonalityJson = persStr,
                             )) {
                             chatState = stateMachine.state
                             if (type == "stage") status = "正在查询：${event.optString("stage")}"
+                            else if (type == "tool_call" && toolStep != null) status = "正在执行：${toolStep.label}"
                         }
                     }
                 }
@@ -537,6 +745,13 @@ class MainComposeActivity : ComponentActivity(), BackendService.Listener {
                             .put("processLogs", org.json.JSONArray(outcome.processLogs))
                             .put("usage", outcome.usage)
                             .put("latencyMs", outcome.latencyMs)
+                            .also { obj ->
+                                if (outcome.toolSteps.isNotEmpty()) obj.put("toolSteps", ToolStepParser.toJsonArray(outcome.toolSteps))
+                                outcome.answerPolicy?.let { obj.put("answerPolicy", it) }
+                                outcome.memoryContext?.let { obj.put("memoryContext", it.toJson()) }
+                                outcome.assistantProfile?.let { obj.put("assistant", it) }
+                                outcome.assistantPersonality?.let { obj.put("personality", it) }
+                            }
                         outcome.photoSpotJson?.let { meta.put("photoSpots", org.json.JSONObject(it)) }
                         if (outcome.error != null) meta.put("error", outcome.error).put("errorCategory", mainErrorCategory(outcome.error))
                         conversationStore.addAssistant(requestConversationId, outcome.answer, meta)

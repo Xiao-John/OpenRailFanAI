@@ -18,7 +18,7 @@ import asyncio
 import json
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from unittest.mock import patch
+from unittest.mock import patch, AsyncMock
 
 # ---------- 测试替身（Fake） ----------
 
@@ -378,8 +378,10 @@ def test_emu_routing_series_vs_exact_and_input_validation():
     # 场景 C：接口顺手返回的其它车次必须被过滤掉
     with patch.object(emu_routing, "get_client", _fake_get_client(
         {"/train/G1": _FakeResponse(payload=_TRAIN_PAYLOAD)}
-    )):
+    )), patch.object(emu_routing.rt, "get_car_detail", AsyncMock(return_value=None)) as official:
         res3 = asyncio.run(emu_routing.EmuRoutingTool().invoke({"train": "G1"}))
+    official.assert_awaited_once()
+    assert official.await_args.args[0] == "G1"
     assert res3.ok, res3.error
     assert res3.data["count"] == 1, f"未过滤其它车次：{res3.data}"
     assert all(r["train_code"] == "G1" for r in res3.data["records"]), res3.data

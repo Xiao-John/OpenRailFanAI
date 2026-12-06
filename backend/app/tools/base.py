@@ -23,6 +23,8 @@ class ToolResult:
     filters: dict = field(default_factory=dict)   # 已应用的过滤条件（供模型如实转述）
     fetched_at: str = ""              # 数据采样时刻（UTC ISO8601）
 
+    status: str = ""             # Explicit v2 status: ok / empty / error; blank for legacy receipts.
+
     def integrity_line(self) -> str:
         """渲染成一行"数据完整性"说明（无集合语义时返回空串）。"""
         if self.total is None:

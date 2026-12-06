@@ -6,3 +6,6 @@ SCHEMA += "\n" + FARE_SCHEMA
 
 from app.data.photo_spots import SCHEMA as PHOTO_SCHEMA
 SCHEMA += "\n" + PHOTO_SCHEMA
+
+from app.rail_code.dictionary import SCHEMA as RAIL_CODE_SCHEMA
+SCHEMA += '\n' + RAIL_CODE_SCHEMA

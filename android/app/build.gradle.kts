@@ -231,7 +231,11 @@ val stageBackendPython by tasks.registering(Sync::class) {
     description = "把 backend/app 复制到构建目录，供 Chaquopy 打进 APK"
     from(repoRoot.resolve("backend/app")) {
         into("app")
-        if (lmLabel == null) exclude("local_inference.py", "api/local_model.py")
+        if (lmLabel == null) exclude(
+            "local_inference.py", "api/local_model.py", "pipeline/**",
+            "fuck_cr/shadow.py", "fuck_cr/parser.py",
+        )
+        if (lmLabel == null) exclude { it.file.extension == "md" && !it.path.startsWith("prompts/") }
     }
     // 排除字节码缓存：它们是本机产物，进包只会变胖且可能与目标 Python 版本不符
     exclude("**/__pycache__/**", "**/*.pyc")

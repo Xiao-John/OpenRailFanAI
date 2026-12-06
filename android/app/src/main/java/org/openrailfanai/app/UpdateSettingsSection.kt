@@ -1,16 +1,18 @@
 package org.openrailfanai.app
 
 import android.os.Build
-import androidx.compose.foundation.relocation.bringIntoViewRequester
-import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.animation.core.*
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.*
 import org.json.JSONObject
 import java.io.File
@@ -50,102 +52,234 @@ internal fun UpdateSettingsSection(settingsClient: SettingsClient, onOpenUrl: (S
             permission.launch(android.Manifest.permission.POST_NOTIFICATIONS)
         }
     }
+
     with(tasks) {
-        SettingsCard("软件更新", "当前安装版本 $currentVersion", Modifier.bringIntoViewRequester(softwareAnchor)) {
-            BasicText(softwareMessage.ifBlank { "检查本项目正式版，下载后由系统完成安装。" }, style = updateStyle())
-            SettingsButton(if (softwareBusy) "正在处理…" else "检查软件更新", Modifier.fillMaxWidth(), enabled = !softwareBusy) {
-                tasks.checkSoftware(base, currentVersion, abi)
-            }
-            val response = software
-            if (response != null) {
-                val url = response.optString("release_url")
-                if (url.startsWith("https://github.com/Xiao-John/OpenRailFanAI/releases/"))
-                    SettingsButton("查看发布页面", Modifier.fillMaxWidth()) { onOpenUrl(url) }
-                val notes = response.optString("notes")
-                if (notes.isNotBlank()) {
-                    SettingsButton(if (showNotes) "收起更新说明" else "查看更新说明", Modifier.fillMaxWidth()) { showNotes = !showNotes }
-                    if (showNotes) MarkdownAnswer(notes)
-                }
-                if (response.optBoolean("update_available") && response.optBoolean("download_supported")) {
-                    val latest = response.optString("latest_version")
-                    SettingsButton("下载 $latest", Modifier.fillMaxWidth(), primary = true, enabled = !softwareBusy) {
-                        notifications()
-                        tasks.startDownload(base, currentVersion, abi, latest,
-                            response.optJSONObject("asset")?.optString("sha256").orEmpty().removePrefix("sha256:"))
+        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            RailSectionHeader("更新与数据")
+
+            // ---- 软件更新 ----
+            RailCard(Modifier.bringIntoViewRequester(softwareAnchor), contentPadding = PaddingValues(16.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    RailCardHeader(
+                        title = "软件更新",
+                        icon = "refresh",
+                        tone = RailTone.POSITIVE,
+                        subtitle = "当前安装版本 $currentVersion",
+                    )
+                    BasicText(
+                        softwareMessage.ifBlank { "检查本项目正式版，下载后由系统完成安装。" },
+                        style = RailTheme.cardBodyStyle(RailTheme.inkSecondary),
+                    )
+                    RailButton(
+                        label = if (softwareBusy) "正在处理…" else "检查软件更新",
+                        onClick = { tasks.checkSoftware(base, currentVersion, abi) },
+                        modifier = Modifier.fillMaxWidth(),
+                        style = RailButtonStyle.TONAL,
+                        icon = if (softwareBusy) "loader" else "refresh",
+                        enabled = !softwareBusy,
+                    )
+                    val response = software
+                    if (response != null) {
+                        val url = response.optString("release_url")
+                        if (url.startsWith("https://github.com/Xiao-John/OpenRailFanAI/releases/")) {
+                            RailButton(
+                                label = "查看发布页面",
+                                onClick = { onOpenUrl(url) },
+                                modifier = Modifier.fillMaxWidth(),
+                                style = RailButtonStyle.GHOST,
+                                icon = "external-link",
+                                compact = true,
+                            )
+                        }
+                        val notes = response.optString("notes")
+                        if (notes.isNotBlank()) {
+                            RailButton(
+                                label = if (showNotes) "收起更新说明" else "查看更新说明",
+                                onClick = { showNotes = !showNotes },
+                                modifier = Modifier.fillMaxWidth(),
+                                style = RailButtonStyle.GHOST,
+                                icon = if (showNotes) "chevron-up" else "chevron-down",
+                                compact = true,
+                            )
+                            if (showNotes) {
+                                Box(
+                                    Modifier.fillMaxWidth()
+                                        .clip(RoundedCornerShape(RailTheme.controlRadius))
+                                        .background(RailTheme.surfaceVariant)
+                                        .padding(12.dp),
+                                ) {
+                                    MarkdownAnswer(notes)
+                                }
+                            }
+                        }
+                        if (response.optBoolean("update_available") && response.optBoolean("download_supported")) {
+                            val latest = response.optString("latest_version")
+                            RailButton(
+                                label = "下载 $latest",
+                                onClick = {
+                                    notifications()
+                                    tasks.startDownload(base, currentVersion, abi, latest,
+                                        response.optJSONObject("asset")?.optString("sha256").orEmpty().removePrefix("sha256:"))
+                                },
+                                modifier = Modifier.fillMaxWidth(),
+                                style = RailButtonStyle.PRIMARY,
+                                icon = "down",
+                                enabled = !softwareBusy,
+                            )
+                        }
+                    }
+                    if (softwareBusy) {
+                        UpdateProgressPanel(softwareProgress, ((elapsed - softwareStartedAt).coerceAtLeast(0) / 1000), software = true)
+                        BasicText(
+                            if (notificationsEnabled) "更新会在后台继续，可离开此页；通知栏可查看进度。"
+                            else "更新会在后台继续；系统通知未开启，可返回此页查看进度。",
+                            style = RailTheme.captionStyle(),
+                        )
+                        RailButton("取消", { tasks.cancel("software") }, Modifier.fillMaxWidth(), style = RailButtonStyle.GHOST, compact = true)
+                    }
+                    if (apkPath.isNotBlank() && File(apkPath).isFile()) {
+                        RailButton(
+                            label = "安装 $apkVersion",
+                            onClick = {
+                                tasks.reportSoftwareMessage(runCatching { SoftwareInstaller.launch(context, File(apkPath), apkVersion) }
+                                    .getOrElse { "无法打开安装器：${it.message ?: "请稍后重试"}" })
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                            style = RailButtonStyle.PRIMARY,
+                            icon = "check",
+                            enabled = !softwareBusy,
+                        )
                     }
                 }
             }
-            if (softwareBusy) {
-                UpdateProgressPanel(softwareProgress, ((elapsed - softwareStartedAt).coerceAtLeast(0) / 1000), software = true)
-                BasicText(if (notificationsEnabled) "更新会在后台继续，可离开此页；通知栏可查看进度。"
-                    else "更新会在后台继续；系统通知未开启，可返回此页查看进度。", style = updateStyle())
-                SettingsButton("取消", Modifier.fillMaxWidth()) { tasks.cancel("software") }
-            }
-            if (apkPath.isNotBlank() && File(apkPath).isFile()) {
-                SettingsButton("安装 $apkVersion", Modifier.fillMaxWidth(), primary = true, enabled = !softwareBusy) {
-                    tasks.reportSoftwareMessage(runCatching { SoftwareInstaller.launch(context, File(apkPath), apkVersion) }
-                        .getOrElse { "无法打开安装器：${it.message ?: "请稍后重试"}" })
+
+            // ---- 词典更新 ----
+            RailCard(Modifier.bringIntoViewRequester(dictionaryAnchor), contentPadding = PaddingValues(16.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    RailCardHeader(
+                        title = "词典更新",
+                        icon = "book",
+                        tone = RailTone.INFO,
+                        subtitle = "在线更新时刻词典；机位攻略库随软件更新接收。",
+                    )
+                    val value = local
+                    Column(
+                        Modifier.fillMaxWidth()
+                            .clip(RoundedCornerShape(RailTheme.controlRadius))
+                            .background(RailTheme.surfaceVariant)
+                            .padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            RailIcon("clock", Modifier.size(15.dp), RailTheme.info)
+                            BasicText("时刻词典", style = RailTheme.labelStyle(RailTheme.inkPrimary).copy(fontWeight = FontWeight.SemiBold))
+                        }
+                        BasicText(
+                            if (value?.optBoolean("available") == true)
+                                "时刻数据版本：${value.optString("version").takeUnless { it.isBlank() || it == "null" } ?: "未提供"}"
+                            else "暂未读取到本地时刻版本，请刷新确认。",
+                            style = RailTheme.tabularStyle(RailTheme.inkSecondary, sizeSp = 13f, weight = FontWeight.Normal),
+                        )
+                        value?.optString("pulled_at")?.takeUnless { it.isBlank() || it == "null" }?.let {
+                            BasicText("时刻数据更新时间：$it", style = RailTheme.tabularStyle(RailTheme.inkSecondary, sizeSp = 13f, weight = FontWeight.Normal))
+                        }
+                    }
+                    PhotoDictionarySummary(value)
+                    if (dictionaryMessage.isNotBlank()) {
+                        BasicText(dictionaryMessage, style = RailTheme.cardBodyStyle(RailTheme.inkSecondary))
+                    }
+                    if (dictionaryBusy) {
+                        UpdateProgressPanel(dictionaryProgress, ((elapsed - dictionaryStartedAt).coerceAtLeast(0) / 1000))
+                        BasicText(
+                            if (notificationsEnabled) "更新会在后台继续，可离开此页；通知栏可查看进度。"
+                            else "更新会在后台继续；系统通知未开启，可返回此页查看进度。",
+                            style = RailTheme.captionStyle(),
+                        )
+                    }
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        RailButton(
+                            label = "刷新本地版本",
+                            onClick = { tasks.refreshLocal(base) },
+                            modifier = Modifier.weight(1f),
+                            style = RailButtonStyle.TONAL,
+                            icon = "refresh",
+                            compact = true,
+                            enabled = !dictionaryBusy,
+                        )
+                        RailButton(
+                            label = if (dictionaryBusy) "正在处理…" else "检查时刻词典更新",
+                            onClick = { tasks.checkDictionary(base) },
+                            modifier = Modifier.weight(1f),
+                            style = RailButtonStyle.TONAL,
+                            icon = if (dictionaryBusy) "loader" else "search",
+                            compact = true,
+                            enabled = !dictionaryBusy,
+                        )
+                    }
+                    val latest = dictionary?.optString("latest_version").orEmpty()
+                    if (dictionary?.optBoolean("update_available") == true && latest.isNotBlank()) {
+                        RailButton(
+                            label = "更新时刻词典",
+                            onClick = {
+                                notifications()
+                                tasks.startDictionary(base, latest)
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                            style = RailButtonStyle.PRIMARY,
+                            icon = "down",
+                            enabled = !dictionaryBusy,
+                        )
+                    }
+                    if (dictionaryBusy) {
+                        RailButton("取消", { tasks.cancel("dictionary") }, Modifier.fillMaxWidth(), style = RailButtonStyle.GHOST, compact = true)
+                    }
                 }
-            }
-        }
-        SettingsCard("词典更新", "在线更新时刻词典；机位攻略库随软件更新接收。", Modifier.bringIntoViewRequester(dictionaryAnchor)) {
-            val value = local
-            BasicText("时刻词典", style = updateStyle().copy(color = NativeColors.ink))
-            BasicText(if (value?.optBoolean("available") == true) "时刻数据版本：${value.optString("version").takeUnless { it.isBlank() || it == "null" } ?: "未提供"}" else "暂未读取到本地时刻版本，请刷新确认。", style = updateStyle())
-            value?.optString("pulled_at")?.takeUnless { it.isBlank() || it == "null" }?.let { BasicText("时刻数据更新时间：$it", style = updateStyle()) }
-            PhotoDictionarySummary(value)
-            if (dictionaryMessage.isNotBlank()) BasicText(dictionaryMessage, style = updateStyle())
-            if (dictionaryBusy) {
-                UpdateProgressPanel(dictionaryProgress, ((elapsed - dictionaryStartedAt).coerceAtLeast(0) / 1000))
-                BasicText(if (notificationsEnabled) "更新会在后台继续，可离开此页；通知栏可查看进度。"
-                    else "更新会在后台继续；系统通知未开启，可返回此页查看进度。", style = updateStyle())
-            }
-            SettingsButton("刷新本地版本", Modifier.fillMaxWidth(), enabled = !dictionaryBusy) {
-                tasks.refreshLocal(base)
-            }
-            SettingsButton(if (dictionaryBusy) "正在处理…" else "检查时刻词典更新", Modifier.fillMaxWidth(), enabled = !dictionaryBusy) {
-                tasks.checkDictionary(base)
-            }
-            val latest = dictionary?.optString("latest_version").orEmpty()
-            if (dictionary?.optBoolean("update_available") == true && latest.isNotBlank()) {
-                SettingsButton("更新时刻词典", Modifier.fillMaxWidth(), primary = true, enabled = !dictionaryBusy) {
-                    notifications()
-                    tasks.startDictionary(base, latest)
-                }
-            }
-            if (dictionaryBusy) SettingsButton("取消", Modifier.fillMaxWidth()) {
-                tasks.cancel("dictionary")
             }
         }
     }
 }
-
-private fun updateStyle() = TextStyle(color = NativeColors.muted, fontSize = 14.appSp, lineHeight = 21.appSp)
 
 @Composable
 private fun PhotoDictionarySummary(local: JSONObject?) {
     val photo = local?.optJSONObject("photo_spots")
-    Column(Modifier.fillMaxWidth().background(NativeColors.panel, RoundedCornerShape(10.appDp))
-        .padding(12.appDp), verticalArrangement = Arrangement.spacedBy(6.appDp)) {
-        BasicText("机位攻略库", style = updateStyle().copy(color = NativeColors.ink))
+    Column(
+        Modifier.fillMaxWidth()
+            .clip(RoundedCornerShape(RailTheme.controlRadius))
+            .background(RailTheme.surfaceVariant)
+            .padding(12.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            RailIcon("aperture", Modifier.size(15.dp), RailTheme.accent)
+            BasicText("机位攻略库", style = RailTheme.labelStyle(RailTheme.inkPrimary).copy(fontWeight = FontWeight.SemiBold))
+        }
         when {
-            local == null -> BasicText("尚未读取本地机位库，请刷新确认。", style = updateStyle())
-            photo == null -> BasicText(if (local.optBoolean("available")) "当前服务未提供机位库信息。" else "暂未读取到本地机位库，请刷新确认。", style = updateStyle())
-            !photo.optBoolean("available") -> BasicText("本机尚未收录机位攻略，随软件更新接收。", style = updateStyle())
+            local == null -> BasicText("尚未读取本地机位库，请刷新确认。", style = RailTheme.cardBodyStyle(RailTheme.inkSecondary))
+            photo == null -> BasicText(
+                if (local.optBoolean("available")) "当前服务未提供机位库信息。" else "暂未读取到本地机位库，请刷新确认。",
+                style = RailTheme.cardBodyStyle(RailTheme.inkSecondary),
+            )
+            !photo.optBoolean("available") -> BasicText("本机尚未收录机位攻略，随软件更新接收。", style = RailTheme.cardBodyStyle(RailTheme.inkSecondary))
             else -> {
                 val documents = photo.optLong("documents", -1)
                 val scopes = photo.optLong("scopes", -1)
-                if (documents >= 0 && scopes >= 0)
-                    BasicText("已收录 $documents 篇攻略 · $scopes 个收录范围", style = updateStyle())
+                if (documents >= 0 && scopes >= 0) {
+                    BasicText(
+                        "已收录 $documents 篇攻略 · $scopes 个收录范围",
+                        style = RailTheme.tabularStyle(RailTheme.inkSecondary, sizeSp = 13.5f, weight = FontWeight.Normal),
+                    )
+                }
                 val version = photo.optString("version").takeUnless { it.isBlank() || it == "null" }
-                BasicText("机位数据版本：${version ?: "未提供"}", style = updateStyle())
-                BasicText("篇数不代表机位数量；数据版本不代表重新采集时间。", style = updateStyle().copy(fontSize = 12.appSp))
+                BasicText(
+                    "机位数据版本：${version ?: "未提供"}",
+                    style = RailTheme.tabularStyle(RailTheme.inkSecondary, sizeSp = 13f, weight = FontWeight.Normal),
+                )
+                BasicText("篇数不代表机位数量；数据版本不代表重新采集时间。", style = RailTheme.captionStyle(RailTheme.inkTertiary))
             }
         }
-        BasicText("机位攻略随软件内置词典分发，在线时刻词典更新不会刷新机位库。", style = updateStyle().copy(fontSize = 12.appSp))
+        BasicText("机位攻略随软件内置词典分发，在线时刻词典更新不会刷新机位库。", style = RailTheme.captionStyle(RailTheme.inkTertiary))
     }
 }
-
 
 @Composable
 private fun UpdateProgressPanel(event: JSONObject?, elapsed: Long, software: Boolean = false) {
@@ -165,20 +299,44 @@ private fun UpdateProgressPanel(event: JSONObject?, elapsed: Long, software: Boo
         "refresh" -> "正在确认本地词典版本"
         else -> "正在等待更新服务"
     }
-    Column(Modifier.fillMaxWidth().background(NativeColors.panel, RoundedCornerShape(10.appDp))
-        .padding(12.appDp), verticalArrangement = Arrangement.spacedBy(8.appDp)) {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            BasicText(title, Modifier.weight(1f), style = updateStyle().copy(color = NativeColors.ink))
-            BasicText("${elapsed}秒", style = updateStyle())
+    Column(
+        Modifier.fillMaxWidth()
+            .clip(RoundedCornerShape(RailTheme.controlRadius))
+            .background(RailTheme.surfaceVariant)
+            .padding(12.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Row(
+            Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                RailIcon("loader", Modifier.size(15.dp), RailTheme.accent)
+                BasicText(title, style = RailTheme.labelStyle(RailTheme.inkPrimary).copy(fontWeight = FontWeight.SemiBold))
+            }
+            BasicText("${elapsed}秒", style = RailTheme.tabularStyle(RailTheme.inkSecondary, sizeSp = 12.5f, weight = FontWeight.Medium))
         }
-        BoxWithConstraints(Modifier.fillMaxWidth().height(5.appDp).background(NativeColors.line, RoundedCornerShape(3.appDp))) {
-            if (measured) Box(Modifier.fillMaxWidth((done.toFloat() / total).coerceIn(0f, 1f)).fillMaxHeight()
-                .background(NativeColors.blue, RoundedCornerShape(3.appDp)))
-            else {
-                val transition = rememberInfiniteTransition(label = "dictionary-working")
-                val position by transition.animateFloat(0f, 1f, infiniteRepeatable(tween(1200), RepeatMode.Reverse), label = "dictionary-working-position")
-                Box(Modifier.offset(x = maxWidth * (position * 0.7f)).width(maxWidth * 0.3f).fillMaxHeight()
-                    .background(NativeColors.blue, RoundedCornerShape(3.appDp)))
+        Box(
+            Modifier.fillMaxWidth().height(6.dp)
+                .clip(RoundedCornerShape(3.dp))
+                .background(RailTheme.surfaceSunken),
+        ) {
+            if (measured) {
+                Box(
+                    Modifier.fillMaxWidth((done.toFloat() / total).coerceIn(0f, 1f))
+                        .fillMaxHeight()
+                        .clip(RoundedCornerShape(3.dp))
+                        .background(RailTheme.accentFill),
+                )
+            } else {
+                // Calm static tonal bar (no looping animations per Signal guidelines).
+                Box(
+                    Modifier.fillMaxWidth(0.35f)
+                        .fillMaxHeight()
+                        .clip(RoundedCornerShape(3.dp))
+                        .background(RailTheme.accentFill.copy(alpha = 0.65f)),
+                )
             }
         }
         val detail = when {
@@ -191,8 +349,8 @@ private fun UpdateProgressPanel(event: JSONObject?, elapsed: Long, software: Boo
             stage == "commit" -> "正在保存数据；即使请求取消，保存仍可能完成。"
             else -> "本阶段耗时取决于网络和设备性能。"
         }
-        BasicText(detail, style = updateStyle())
-        BasicText("百分比仅表示下载进度；下载后还需校验并保存数据。", style = updateStyle().copy(fontSize = 12.appSp))
+        BasicText(detail, style = RailTheme.tabularStyle(RailTheme.inkSecondary, sizeSp = 13f, weight = FontWeight.Normal))
+        BasicText("百分比仅表示下载进度；下载后还需校验并保存数据。", style = RailTheme.captionStyle(RailTheme.inkTertiary))
     }
 }
 

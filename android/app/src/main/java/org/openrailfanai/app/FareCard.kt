@@ -1,23 +1,39 @@
 package org.openrailfanai.app
 
-import androidx.compose.ui.draw.clip
-
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.setValue
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 
 internal data class FareSeat(val label: String, val amount: String)
 internal data class FareReceiptRow(val description: String, val seats: List<FareSeat>)
@@ -53,98 +69,278 @@ internal object FareReceiptParser {
 }
 
 @Composable
-internal fun FareCardFrame(modifier: Modifier = Modifier, title: String = "车票票价", badge: String = "票价口径未确认", content: @Composable ColumnScope.() -> Unit) {
-    Column(modifier.fillMaxWidth().testTag("fare-card")
-        .background(NativeColors.surface, RoundedCornerShape(16.appDp))
-        .border(1.appDp, NativeColors.line, RoundedCornerShape(16.appDp))
-        .padding(14.appDp), verticalArrangement = Arrangement.spacedBy(12.appDp)) {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.appDp),
-            verticalAlignment = Alignment.CenterVertically) {
-            BasicText(title, Modifier.weight(1f), style = TextStyle(color = NativeColors.ink,
-                fontSize = 20.appSp, fontWeight = FontWeight.Bold))
-            BasicText(badge, Modifier.background(NativeColors.selected, RoundedCornerShape(6.appDp))
-                .padding(horizontal = 8.appDp, vertical = 5.appDp),
-                style = TextStyle(color = NativeColors.muted, fontSize = 12.appSp))
+fun FareResultList(results: List<TicketFareDisplay>, modifier: Modifier = Modifier) {
+    var selectedBucket by remember(results) { mutableStateOf("all") }
+    val buckets = listOf(
+        "all" to "全部",
+        "high_speed" to "高速 X·G·T·K",
+        "emu" to "动集 D·C·S",
+        "conventional" to "普速 Z·N·V·Y",
+    )
+    val filtered = if (selectedBucket == "all") {
+        results
+    } else {
+        results.filter { RailTheme.filterBucket(it.value.trainMeta?.tier, it.value.trainCode) == selectedBucket }
+    }
+    Column(modifier.fillMaxWidth().testTag("fare-result-list"), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        if (results.size >= 2) {
+            Row(
+                Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).testTag("fare-filter-row"),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                buckets.forEach { (key, label) ->
+                    RailChip(
+                        label = label,
+                        selected = selectedBucket == key,
+                        onClick = { selectedBucket = key },
+                        tag = "fare-filter-$key",
+                    )
+                }
+            }
         }
-        content()
+        if (filtered.isEmpty()) {
+            RailCard(Modifier.fillMaxWidth(), contentPadding = PaddingValues(8.dp)) {
+                RailEmptyState(
+                    icon = "filter",
+                    title = "暂无匹配车次",
+                    body = "当前速度等级下暂无匹配车次",
+                    tone = RailTone.NEUTRAL,
+                )
+            }
+        } else {
+            filtered.forEach { item ->
+                StructuredFareCard(item.value)
+            }
+        }
     }
 }
 
 @Composable
-internal fun StructuredFareCard(value: FareResult, modifier: Modifier = Modifier) {
+internal fun FareCardFrame(
+    modifier: Modifier = Modifier,
+    title: String = "车票票价",
+    badge: String = "票价口径未确认",
+    headerContent: (@Composable RowScope.() -> Unit)? = null,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    val badgeTone = when (badge) {
+        "实际执行票价" -> RailTone.INFO
+        "公布参考票价" -> RailTone.NEUTRAL
+        else -> RailTone.NEUTRAL
+    }
+    RailCard(
+        modifier = modifier.fillMaxWidth(),
+        contentPadding = PaddingValues(16.dp),
+        tag = "fare-card",
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                RailIconTile("ticket", tone = RailTone.ACCENT, size = 36.dp, iconSize = 18.dp)
+                if (headerContent != null) {
+                    Row(
+                        Modifier.weight(1f),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        content = headerContent,
+                    )
+                } else {
+                    BasicText(
+                        title,
+                        Modifier.weight(1f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        style = RailTheme.titleStyle(RailTheme.inkPrimary),
+                    )
+                }
+                RailStatusPill(text = badge, tone = badgeTone)
+            }
+            content()
+        }
+    }
+}
+
+@Composable
+internal fun StructuredFareCard(
+    value: FareResult,
+    modifier: Modifier = Modifier,
+    onRefresh: (() -> Unit)? = null,
+    onTrainTap: ((String) -> Unit)? = null,
+) {
     var details by remember(value) { mutableStateOf(false) }
     val badge = fareBasisLabel(value)
-    FareCardFrame(modifier, listOfNotNull(value.trainCode, if (value.availability == null) "票价" else "票价与余票").joinToString(" · "), badge) {
-        Column(Modifier.fillMaxWidth().background(NativeColors.panel, RoundedCornerShape(10.appDp))
-            .padding(12.appDp), verticalArrangement = Arrangement.spacedBy(6.appDp)) {
-            BasicText("乘车区间", style = fareCaptionStyle())
-            BasicText("${value.fromStation ?: "起点未提供"} → ${value.toStation ?: "终点未提供"}",
-                style = TextStyle(color = NativeColors.ink, fontSize = 18.appSp, fontWeight = FontWeight.SemiBold))
+    val subtitle = if (value.availability == null) "票价" else "票价与余票"
+    val fallbackTitle = listOfNotNull(value.trainCode, subtitle).joinToString(" · ")
+    val headerSlot: (@Composable RowScope.() -> Unit)? = value.trainCode?.let { code ->
+        {
+            val badgeShape = RoundedCornerShape(RailTheme.badgeRadius)
+            val badgeModifier = if (onTrainTap != null) {
+                Modifier.heightIn(min = 44.dp)
+                    .clip(badgeShape)
+                    .clickable(role = Role.Button) { onTrainTap(code) }
+                    .testTag("fare-train-badge")
+            } else {
+                Modifier.testTag("fare-train-badge")
+            }
+            TrainTierBadge(trainCode = code, trainMeta = value.trainMeta, modifier = badgeModifier)
+            BasicText(
+                subtitle,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                style = RailTheme.captionStyle(RailTheme.inkSecondary),
+            )
         }
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.appDp)) {
-            FareMetaPill("calendar", value.date ?: "日期未提供", Modifier.weight(1f))
-            FareMetaPill("clock", value.duration?.let { "历时 $it" } ?: "历时未提供", Modifier.weight(1f))
+    }
+    FareCardFrame(modifier, fallbackTitle, badge, headerContent = headerSlot) {
+        val usePriceTimes = value.priceStatus in setOf("success", "partial") &&
+            (value.startTime != null || value.arriveTime != null)
+        val useAvailabilityTimes = !usePriceTimes &&
+            (value.availability?.startTime != null || value.availability?.arriveTime != null)
+        val heroStart = when {
+            usePriceTimes -> value.startTime
+            useAvailabilityTimes -> value.availability?.startTime
+            else -> null
         }
-        if (value.priceStatus == "partial") FareNotice("金额不完整；未提供的席别金额不是0元。")
-        when (value.priceStatus) {
-            "empty" -> FareNotice("未查到该车次、日期和区间的精确票价记录。")
-            "not_requested" -> FareNotice("未查询票价。")
-            "failed" -> FareNotice(value.priceError ?: "票价查询失败，请稍后重试。", error = true)
-            else -> {
-                if (value.startTime != null || value.arriveTime != null) {
-                    Column(Modifier.fillMaxWidth().background(NativeColors.panel, RoundedCornerShape(10.appDp))
-                        .padding(12.appDp), verticalArrangement = Arrangement.spacedBy(8.appDp)) {
-                        BasicText("票价查询区间时刻", style = fareCaptionStyle())
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(16.appDp)) {
-                            FareTime("出发", value.startTime ?: "—", Modifier.weight(1f))
-                            FareTime("到达", value.arriveTime ?: "—", Modifier.weight(1f))
+        val heroArrive = when {
+            usePriceTimes -> value.arriveTime
+            useAvailabilityTimes -> value.availability?.arriveTime
+            else -> null
+        }
+        val heroDuration = value.duration ?: value.availability?.duration
+
+        // Hero strip: big tabular times + duration track + stations + date
+        Column(
+            Modifier.fillMaxWidth()
+                .clip(RoundedCornerShape(RailTheme.controlRadius))
+                .background(RailTheme.surfaceVariant)
+                .padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            if (heroStart != null || heroArrive != null) {
+                Row(
+                    Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Column(Modifier.weight(1f), horizontalAlignment = Alignment.Start, verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        BasicText(heroStart ?: "—", style = RailTheme.heroTimeStyle(RailTheme.inkPrimary))
+                        BasicText(
+                            value.fromStation ?: "起点未提供",
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            style = RailTheme.cardBodyStyle(RailTheme.inkSecondary).copy(fontWeight = FontWeight.Medium),
+                        )
+                    }
+                    Column(Modifier.weight(0.95f), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                        if (!heroDuration.isNullOrBlank()) {
+                            BasicText(
+                                heroDuration,
+                                style = RailTheme.tabularStyle(RailTheme.inkSecondary, sizeSp = 12f, weight = FontWeight.Medium),
+                            )
+                        }
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            Box(Modifier.size(5.dp).clip(CircleShape).background(RailTheme.accent))
+                            Spacer(Modifier.weight(1f).height(1.5.dp).background(RailTheme.outlineStrong))
+                            RailIcon("train", Modifier.size(14.dp), RailTheme.accent)
+                            Spacer(Modifier.weight(1f).height(1.5.dp).background(RailTheme.outlineStrong))
+                            Box(Modifier.size(5.dp).clip(CircleShape).background(RailTheme.accent))
                         }
                     }
+                    Column(Modifier.weight(1f), horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        BasicText(heroArrive ?: "—", style = RailTheme.heroTimeStyle(RailTheme.inkPrimary))
+                        BasicText(
+                            value.toStation ?: "终点未提供",
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            style = RailTheme.cardBodyStyle(RailTheme.inkSecondary).copy(fontWeight = FontWeight.Medium),
+                        )
+                    }
+                }
+            } else {
+                BasicText(
+                    "${value.fromStation ?: "起点未提供"} → ${value.toStation ?: "终点未提供"}",
+                    style = RailTheme.titleStyle(RailTheme.inkPrimary),
+                )
+            }
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                    RailIcon("calendar", Modifier.size(14.dp), RailTheme.inkTertiary)
+                    BasicText(
+                        value.date ?: "日期未提供",
+                        style = RailTheme.tabularStyle(RailTheme.inkSecondary, sizeSp = 12.5f, weight = FontWeight.Medium),
+                    )
+                }
+                if (heroStart == null && heroArrive == null && !heroDuration.isNullOrBlank()) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                        RailIcon("clock", Modifier.size(14.dp), RailTheme.inkTertiary)
+                        BasicText(
+                            "历时 $heroDuration",
+                            style = RailTheme.tabularStyle(RailTheme.inkSecondary, sizeSp = 12.5f, weight = FontWeight.Medium),
+                        )
+                    }
+                }
+                if (useAvailabilityTimes) {
+                    BasicText("余票接口区间时刻", style = RailTheme.captionStyle(RailTheme.inkTertiary))
                 }
             }
+        }
+
+        if (value.priceStatus == "partial") FareNotice("金额不完整；未提供的席别金额不是0元。", tone = RailTone.WARNING)
+        when (value.priceStatus) {
+            "empty" -> FareNotice("未查到该车次、日期和区间的精确票价记录。", tone = RailTone.NEUTRAL)
+            "not_requested" -> FareNotice("未查询票价。", tone = RailTone.NEUTRAL)
+            "failed" -> FareNotice(value.priceError ?: "票价查询失败，请稍后重试。", tone = RailTone.DANGER)
         }
         value.availability?.let { available ->
             when (available.status) {
                 "failed" -> {
-                    // 后端该字段可能已自带同名标题（如「12306 余票查询失败：…」）；
-                    // 只要文本里已经说过这件事，就不再补前缀，避免「X：X：」重复。
                     val detail = available.error?.takeIf(String::isNotBlank) ?: "请稍后重试"
-                    FareNotice(if (detail.contains("余票查询失败")) detail else "余票查询失败：$detail", error = true)
+                    FareNotice(if (detail.contains("余票查询失败")) detail else "余票查询失败：$detail", tone = RailTone.DANGER)
                 }
-                "empty" -> FareNotice("未找到符合本次查询条件的余票记录，不能据此判断停运或所有席别无票。")
-                "not_requested" -> FareNotice("未查询余票。")
-                "partial" -> FareNotice("余票信息不完整；未提供不代表无票。")
+                "empty" -> FareNotice("未找到符合本次查询条件的余票记录，不能据此判断停运或所有席别无票。", tone = RailTone.NEUTRAL)
+                "not_requested" -> FareNotice("未查询余票。", tone = RailTone.NEUTRAL)
+                "partial" -> FareNotice("余票信息不完整；未提供不代表无票。", tone = RailTone.WARNING)
             }
         }
-        if (value.priceStatus !in setOf("success", "partial")) {
-            value.availability?.let { available ->
-                if (available.startTime != null || available.arriveTime != null) {
-                    Column(Modifier.fillMaxWidth().background(NativeColors.panel, RoundedCornerShape(10.appDp))
-                        .padding(12.appDp), verticalArrangement = Arrangement.spacedBy(8.appDp)) {
-                        BasicText("余票接口区间时刻", style = fareCaptionStyle())
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(16.appDp)) {
-                            FareTime("出发", available.startTime ?: "—", Modifier.weight(1f))
-                            FareTime("到达", available.arriveTime ?: "—", Modifier.weight(1f))
-                        }
-                    }
-                }
-            }
-        }
+
+        // Seat classes with tabular prices and semantic availability pills
         val seats = fareSeatNames(value)
         if (seats.isNotEmpty()) {
-            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(1.appDp)) {
-                if (value.availability == null) FareSeatRow("席别", "票价", header = true)
-                else FareCombinedRow("席别", "票价", "查询时余票", header = true)
+            Column(Modifier.fillMaxWidth()) {
+                if (value.availability == null) {
+                    FareSeatRow("席别", "票价", header = true)
+                } else {
+                    FareCombinedRow("席别", "票价", "查询时余票", header = true)
+                }
                 seats.forEachIndexed { index, seat ->
                     val amount = fareAmount(value.prices.firstOrNull { it.seat == seat })
                     val available = value.availability?.seats?.firstOrNull { it.seat == seat }
-                    if (value.availability == null) FareSeatRow(seat, amount)
-                    else FareCombinedRow(seat, amount, availabilityLabel(available), available?.status)
-                    if (index < seats.lastIndex) Box(Modifier.fillMaxWidth().height(1.appDp).background(NativeColors.line.copy(alpha = 0.45f)))
+                    if (value.availability == null) {
+                        FareSeatRow(seat, amount)
+                    } else {
+                        FareCombinedRow(seat, amount, availabilityLabel(available), availabilityTone(available))
+                    }
+                    if (index < seats.lastIndex) RailDivider()
                 }
             }
         }
-        if (value.priceStatus in setOf("success", "partial") && value.prices.isEmpty()) FareNotice("接口未提供席别金额。")
+
+        if (value.priceStatus in setOf("success", "partial") && value.prices.isEmpty()) {
+            FareNotice("接口未提供席别金额。", tone = RailTone.NEUTRAL)
+        }
+
         val notices = buildList {
             add(value.note.ifBlank { "票价可作为购票参考。" })
             value.availability?.takeIf { it.status != "not_requested" }?.let { available ->
@@ -154,103 +350,204 @@ internal fun StructuredFareCard(value: FareResult, modifier: Modifier = Modifier
                 if (available.timeDiscrepancy.isNotEmpty()) add("票价与余票查询时刻不一致，两份原始值保留在查询详情中。")
             }
         }.flatMap { it.split('；', '。').map(String::trim).filter(String::isNotEmpty) }.distinct()
-        if (notices.isNotEmpty()) FareNotice(notices.joinToString("；") + "。")
-        Column(Modifier.fillMaxWidth().background(NativeColors.panel, RoundedCornerShape(8.appDp)).clip(RoundedCornerShape(8.appDp)).padding(horizontal = 10.appDp)) {
-            Row(Modifier.fillMaxWidth().heightIn(min = 44.appDp).clickable { details = !details },
-                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.appDp)) {
-                RailIcon("link", Modifier.size(18.appDp), NativeColors.muted)
-                BasicText(if (value.availability == null) "票价来源与查询详情" else "来源与查询详情", Modifier.weight(1f), style = TextStyle(color = NativeColors.muted, fontSize = 14.appSp))
-                RailIcon(if (details) "chevron-up" else "chevron-down", Modifier.size(16.appDp), NativeColors.muted)
+        if (notices.isNotEmpty()) FareNotice(notices.joinToString("；") + "。", tone = RailTone.NEUTRAL)
+
+        if (onRefresh != null) {
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                val snapshotTime = value.availability?.fetchedAt?.takeIf(String::isNotBlank)
+                    ?: value.fetchedAt?.takeIf(String::isNotBlank)
+                BasicText(
+                    text = snapshotTime?.let { "快照：$it" } ?: "实时余票快照",
+                    style = RailTheme.tabularStyle(RailTheme.inkTertiary, sizeSp = 12.5f, weight = FontWeight.Normal),
+                )
+                RailIconButton(
+                    icon = "refresh",
+                    contentDescription = "刷新快照",
+                    onClick = onRefresh,
+                    tint = RailTheme.accent,
+                    container = RailTheme.accentContainer,
+                    iconSize = 18.dp,
+                    tag = "fare-refresh-snapshot",
+                )
+            }
+        }
+
+        val detailsShape = RoundedCornerShape(12.dp)
+        Column(
+            Modifier.fillMaxWidth()
+                .clip(detailsShape)
+                .background(RailTheme.surfaceVariant),
+        ) {
+            Row(
+                Modifier.fillMaxWidth()
+                    .heightIn(min = 44.dp)
+                    .clip(detailsShape)
+                    .clickable(role = Role.Button) { details = !details }
+                    .padding(horizontal = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                RailIcon("link", Modifier.size(16.dp), RailTheme.inkTertiary)
+                BasicText(
+                    if (value.availability == null) "票价来源与查询详情" else "来源与查询详情",
+                    Modifier.weight(1f),
+                    style = RailTheme.captionStyle(RailTheme.inkSecondary),
+                )
+                RailIcon(if (details) "chevron-up" else "chevron-down", Modifier.size(15.dp), RailTheme.inkTertiary)
             }
             if (details) {
-                Box(Modifier.fillMaxWidth().height(1.appDp).background(NativeColors.line))
-                FareDetailRow("数据日期", value.date ?: "未提供")
-                FareDetailRow("票价状态", fareStatusLabel(value.priceStatus))
-                FareDetailRow("票价采样", value.fetchedAt ?: "未提供")
-                FareDetailRow("票价口径", badge)
-                BasicText("票价来源", Modifier.padding(top = 8.appDp, bottom = 4.appDp), style = fareCaptionStyle())
-                if (value.sources.isEmpty()) BasicText("来源未提供", style = fareBodyStyle())
-                value.sources.forEach { MarkdownAnswer("<$it>") }
-                value.availability?.let { available ->
-                    Box(Modifier.fillMaxWidth().padding(top = 10.appDp).height(1.appDp).background(NativeColors.line))
-                    FareDetailRow("余票状态", fareStatusLabel(available.status))
-                    FareDetailRow("余票采样", available.fetchedAt ?: "未提供")
-                    if (available.startTime != null || available.arriveTime != null)
-                        FareDetailRow("余票区间时刻", "${available.startTime ?: "—"}–${available.arriveTime ?: "—"}")
-                    available.duration?.let { FareDetailRow("余票历时", it) }
-                    BasicText("余票来源", Modifier.padding(vertical = 4.appDp), style = fareCaptionStyle())
-                    if (available.sources.isEmpty()) BasicText("来源未提供", style = fareBodyStyle())
-                    available.sources.forEach { MarkdownAnswer("<$it>") }
+                RailDivider(inset = 12.dp)
+                Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp)) {
+                    FareDetailRow("数据日期", value.date ?: "未提供")
+                    FareDetailRow("票价状态", fareStatusLabel(value.priceStatus))
+                    FareDetailRow("票价采样", value.fetchedAt ?: "未提供")
+                    FareDetailRow("票价口径", badge)
+                    BasicText("票价来源", Modifier.padding(top = 8.dp, bottom = 4.dp), style = fareCaptionStyle())
+                    if (value.sources.isEmpty()) BasicText("来源未提供", style = fareBodyStyle())
+                    value.sources.forEach { MarkdownAnswer("<$it>") }
+                    value.availability?.let { available ->
+                        Spacer(Modifier.height(8.dp))
+                        RailDivider()
+                        FareDetailRow("余票状态", fareStatusLabel(available.status))
+                        FareDetailRow("余票采样", available.fetchedAt ?: "未提供")
+                        if (available.startTime != null || available.arriveTime != null) {
+                            FareDetailRow("余票区间时刻", "${available.startTime ?: "—"}–${available.arriveTime ?: "—"}")
+                        }
+                        available.duration?.let { FareDetailRow("余票历时", it) }
+                        BasicText("余票来源", Modifier.padding(vertical = 4.dp), style = fareCaptionStyle())
+                        if (available.sources.isEmpty()) BasicText("来源未提供", style = fareBodyStyle())
+                        available.sources.forEach { MarkdownAnswer("<$it>") }
+                    }
+                    Spacer(Modifier.height(4.dp))
                 }
-                Spacer(Modifier.height(10.appDp))
             }
         }
     }
 }
 
-private fun fareBodyStyle() = TextStyle(color = NativeColors.ink, fontSize = 16.appSp, lineHeight = 24.appSp)
+private fun fareBodyStyle() = RailTheme.cardBodyStyle(RailTheme.inkPrimary)
 
-private fun fareCaptionStyle() = TextStyle(color = NativeColors.muted, fontSize = 13.appSp, lineHeight = 19.appSp)
+private fun fareCaptionStyle() = RailTheme.captionStyle(RailTheme.inkSecondary)
 
 @Composable
-private fun FareMetaPill(icon: String, label: String, modifier: Modifier) {
-    Row(modifier.background(NativeColors.selected, RoundedCornerShape(8.appDp))
-        .padding(horizontal = 10.appDp, vertical = 9.appDp),
-        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.appDp)) {
-        RailIcon(icon, Modifier.size(17.appDp), NativeColors.blue)
-        BasicText(label, Modifier.weight(1f), style = TextStyle(color = NativeColors.ink, fontSize = 14.appSp))
+private fun FareNotice(text: String, tone: RailTone = RailTone.NEUTRAL) {
+    val (bg, fg) = tone.colors()
+    val icon = when (tone) {
+        RailTone.DANGER -> "cloud-error"
+        RailTone.WARNING -> "warning"
+        else -> "info"
     }
-}
-
-@Composable
-private fun FareTime(label: String, value: String, modifier: Modifier) {
-    Column(modifier, verticalArrangement = Arrangement.spacedBy(4.appDp)) {
-        BasicText(label, style = fareCaptionStyle())
-        BasicText(value, style = TextStyle(color = NativeColors.ink, fontSize = 20.appSp, fontWeight = FontWeight.SemiBold))
-    }
-}
-
-@Composable
-private fun FareNotice(text: String, error: Boolean = false) {
-    Row(Modifier.fillMaxWidth().background(if (error) NativeColors.danger.copy(alpha = 0.08f) else NativeColors.selected,
-        RoundedCornerShape(8.appDp)).padding(10.appDp), horizontalArrangement = Arrangement.spacedBy(8.appDp)) {
-        RailIcon("info", Modifier.size(18.appDp), if (error) NativeColors.danger else NativeColors.blue)
-        BasicText(text, Modifier.weight(1f), style = TextStyle(color = NativeColors.muted, fontSize = 13.appSp, lineHeight = 20.appSp))
+    Row(
+        Modifier.fillMaxWidth()
+            .clip(RoundedCornerShape(10.dp))
+            .background(bg)
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.Top,
+    ) {
+        RailIcon(icon, Modifier.padding(top = 1.dp).size(16.dp), fg)
+        BasicText(
+            text,
+            Modifier.weight(1f),
+            style = RailTheme.captionStyle(if (tone == RailTone.NEUTRAL) RailTheme.inkSecondary else fg).copy(lineHeight = 18.sp),
+        )
     }
 }
 
 @Composable
 private fun FareDetailRow(label: String, value: String) {
-    Row(Modifier.fillMaxWidth().padding(vertical = 8.appDp), horizontalArrangement = Arrangement.spacedBy(12.appDp)) {
+    Row(
+        Modifier.fillMaxWidth().padding(vertical = 6.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
         BasicText(label, Modifier.weight(0.38f), style = fareCaptionStyle())
-        BasicText(value, Modifier.weight(0.62f), style = fareCaptionStyle().copy(color = NativeColors.ink))
+        BasicText(
+            value,
+            Modifier.weight(0.62f),
+            style = RailTheme.tabularStyle(RailTheme.inkPrimary, sizeSp = 12.5f, weight = FontWeight.Medium),
+        )
     }
 }
 
-private fun fareSeatNames(value: FareResult): List<String> = (value.prices.map { it.seat } + value.availability?.seats.orEmpty().map { it.seat }).distinct()
-private fun fareAmount(price: FarePrice?): String = price?.amount?.let { "$it ${if (price.currency == "CNY") "元" else price.currency}" } ?: "未提供"
+private fun fareSeatNames(value: FareResult): List<String> =
+    (value.prices.map { it.seat } + value.availability?.seats.orEmpty().map { it.seat }).distinct()
+
+private fun fareAmount(price: FarePrice?): String =
+    price?.amount?.let { "$it ${if (price.currency == "CNY") "元" else price.currency}" } ?: "未提供"
+
 internal fun availabilityLabel(seat: AvailabilitySeat?): String = when (seat?.status) {
     "available" -> seat.availability?.takeIf { it.all(Char::isDigit) && it.toLongOrNull()?.let { n -> n > 0 } == true }?.let { "$it 张" } ?: "查询时有票"
     "unavailable" -> "查询时无票"
     "waitlist" -> "候补"
     else -> "未提供"
 }
+
+private fun availabilityTone(seat: AvailabilitySeat?): RailTone = when (seat?.status) {
+    "available" -> {
+        val count = seat.availability?.takeIf { it.all(Char::isDigit) }?.toLongOrNull()
+        if (count != null && count in 1L..10L) RailTone.WARNING else RailTone.POSITIVE
+    }
+    "waitlist" -> RailTone.WARNING
+    "unavailable" -> RailTone.DANGER
+    else -> RailTone.NEUTRAL
+}
+
 private fun fareStatusLabel(status: String) = when (status) {
     "success" -> "已查到"; "partial" -> "信息不完整"; "empty" -> "无匹配记录"; "failed" -> "查询失败"; else -> "未查询"
 }
 
 @Composable
-private fun FareCombinedRow(seat: String, amount: String, available: String, status: String? = null, header: Boolean = false) {
-    Row(Modifier.fillMaxWidth().background(if (header) NativeColors.panel else NativeColors.surface, RoundedCornerShape(8.appDp))
-        .heightIn(min = 44.appDp).padding(horizontal = 10.appDp, vertical = 10.appDp), horizontalArrangement = Arrangement.spacedBy(6.appDp)) {
-        BasicText(seat, Modifier.weight(1.1f), style = TextStyle(color = if (header) NativeColors.muted else NativeColors.ink, fontSize = 14.appSp))
-        BasicText(amount, Modifier.weight(1f), style = TextStyle(color = if (header) NativeColors.muted else NativeColors.blue, fontSize = 14.appSp, fontWeight = if (header) FontWeight.Normal else FontWeight.SemiBold))
-        BasicText(available, Modifier.weight(0.8f), style = TextStyle(color = when {
-            header -> NativeColors.muted
-            status == "available" -> NativeColors.blue
-            status == "waitlist" -> if (NativeColors.dark) androidx.compose.ui.graphics.Color(0xFFF6C56B) else androidx.compose.ui.graphics.Color(0xFF986000)
-            else -> NativeColors.muted
-        }, fontSize = 14.appSp, fontWeight = if (header) FontWeight.Normal else FontWeight.Medium))
+private fun FareCombinedRow(
+    seat: String,
+    amount: String,
+    available: String,
+    tone: RailTone = RailTone.NEUTRAL,
+    header: Boolean = false,
+) {
+    Row(
+        Modifier.fillMaxWidth()
+            .then(
+                if (header) {
+                    Modifier.clip(RoundedCornerShape(RailTheme.badgeRadius))
+                        .background(RailTheme.surfaceVariant)
+                        .heightIn(min = 32.dp)
+                        .padding(horizontal = 10.dp, vertical = 6.dp)
+                } else {
+                    Modifier.heightIn(min = 48.dp)
+                        .padding(horizontal = 10.dp, vertical = 8.dp)
+                },
+            ),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        BasicText(
+            seat,
+            Modifier.weight(1.05f),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            style = if (header) RailTheme.overlineStyle(RailTheme.inkSecondary)
+            else RailTheme.cardBodyStyle(RailTheme.inkPrimary).copy(fontWeight = FontWeight.Medium),
+        )
+        BasicText(
+            amount,
+            Modifier.weight(0.95f),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            style = if (header) RailTheme.overlineStyle(RailTheme.inkSecondary)
+            else RailTheme.tabularStyle(RailTheme.inkPrimary, sizeSp = 14.5f, weight = FontWeight.SemiBold),
+        )
+        Box(Modifier.weight(0.95f), contentAlignment = Alignment.CenterEnd) {
+            if (header) {
+                BasicText(available, style = RailTheme.overlineStyle(RailTheme.inkSecondary))
+            } else {
+                RailStatusPill(text = available, tone = tone)
+            }
+        }
     }
 }
 
@@ -332,16 +629,30 @@ internal fun FareReceiptCard(lines: List<FareReceiptLine>) {
         lines.forEach { line ->
             when (line) {
                 is FareReceiptLine.Text -> if (line.value.isNotBlank()) {
-                    Column(Modifier.fillMaxWidth().background(NativeColors.panel, RoundedCornerShape(8.appDp)).padding(10.appDp)) {
+                    Column(
+                        Modifier.fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(RailTheme.surfaceVariant)
+                            .padding(12.dp),
+                    ) {
                         MarkdownAnswer(line.value)
                     }
                 }
                 is FareReceiptLine.Prices -> {
-                    BasicText(line.row.description, Modifier.fillMaxWidth().background(NativeColors.selected, RoundedCornerShape(8.appDp)).padding(10.appDp), style = TextStyle(color = NativeColors.ink,
-                        fontSize = 16.appSp, lineHeight = 24.appSp, fontWeight = FontWeight.SemiBold))
-                    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(1.appDp)) {
+                    BasicText(
+                        line.row.description,
+                        Modifier.fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(RailTheme.accentContainer)
+                            .padding(12.dp),
+                        style = RailTheme.labelStyle(RailTheme.accentOnContainer).copy(fontWeight = FontWeight.SemiBold),
+                    )
+                    Column(Modifier.fillMaxWidth()) {
                         FareSeatRow("席别", "票价", header = true)
-                        line.row.seats.forEach { FareSeatRow(it.label, "${it.amount} 元") }
+                        line.row.seats.forEachIndexed { idx, seat ->
+                            FareSeatRow(seat.label, "${seat.amount} 元")
+                            if (idx < line.row.seats.lastIndex) RailDivider()
+                        }
                     }
                 }
             }
@@ -351,13 +662,32 @@ internal fun FareReceiptCard(lines: List<FareReceiptLine>) {
 
 @Composable
 private fun FareSeatRow(label: String, amount: String, header: Boolean = false) {
-    Row(Modifier.fillMaxWidth().background(if (header) NativeColors.panel else NativeColors.surface,
-        RoundedCornerShape(8.appDp)).heightIn(min = 44.appDp)
-        .padding(horizontal = 12.appDp, vertical = 10.appDp),
-        horizontalArrangement = Arrangement.spacedBy(12.appDp)) {
-        BasicText(label, Modifier.weight(1f), style = TextStyle(
-            color = if (header) NativeColors.muted else NativeColors.ink, fontSize = 16.appSp))
-        BasicText(amount, style = TextStyle(color = if (header) NativeColors.muted else NativeColors.blue,
-            fontSize = 16.appSp, fontWeight = if (header) FontWeight.Normal else FontWeight.SemiBold))
+    Row(
+        Modifier.fillMaxWidth()
+            .then(
+                if (header) {
+                    Modifier.clip(RoundedCornerShape(RailTheme.badgeRadius))
+                        .background(RailTheme.surfaceVariant)
+                        .heightIn(min = 32.dp)
+                        .padding(horizontal = 10.dp, vertical = 6.dp)
+                } else {
+                    Modifier.heightIn(min = 48.dp)
+                        .padding(horizontal = 10.dp, vertical = 10.dp)
+                },
+            ),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        BasicText(
+            label,
+            Modifier.weight(1f),
+            style = if (header) RailTheme.overlineStyle(RailTheme.inkSecondary)
+            else RailTheme.cardBodyStyle(RailTheme.inkPrimary).copy(fontWeight = FontWeight.Medium),
+        )
+        BasicText(
+            amount,
+            style = if (header) RailTheme.overlineStyle(RailTheme.inkSecondary)
+            else RailTheme.tabularStyle(RailTheme.accent, sizeSp = 15f, weight = FontWeight.SemiBold),
+        )
     }
 }

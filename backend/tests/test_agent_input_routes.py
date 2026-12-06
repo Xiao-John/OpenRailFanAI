@@ -79,7 +79,11 @@ class AgentAttachmentRoutes(unittest.TestCase):
                 self.assertEqual(response.status_code, 200, response.text)
                 ocr.assert_called_once_with(PNG, 'image/png')
                 self.assertNotIn('images', model.call_args.kwargs)
-                self.assertEqual(payload(model)['files'], [{'name': 'a.png', 'text': '北京南站 G1', 'source': 'local_ocr'}])
+                files = payload(model)['files']
+                candidates = files[0].pop('railway_candidates')
+                self.assertEqual(candidates['entities']['train_codes'], ['G1'])
+                self.assertIn('待核实候选', candidates['note'])
+                self.assertEqual(files, [{'name': 'a.png', 'text': '北京南站 G1', 'source': 'local_ocr'}])
                 self.assertNotIn(base64.b64encode(PNG).decode(), model.call_args.kwargs['prompt_tail'])
                 self.assertEqual(response.json()['input_processing'][0]['mode'], 'local_ocr')
 
@@ -90,7 +94,10 @@ class AgentAttachmentRoutes(unittest.TestCase):
         self.assertEqual(response.status_code, 200, response.text)
         self.assertEqual(model.await_count, 2)
         ocr.assert_called_once()
-        self.assertEqual(payload(model)['files'], [{'name': 'notes.tex', 'text': 'TeX G1'},
+        files = payload(model)['files']
+        candidates = files[1].pop('railway_candidates')
+        self.assertEqual(candidates['entities']['train_codes'], ['G2'])
+        self.assertEqual(files, [{'name': 'notes.tex', 'text': 'TeX G1'},
                                                     {'name': 'a.png', 'text': '图中 G2', 'source': 'local_ocr'}])
         self.assertNotIn('images', model.call_args.kwargs)
         self.assertEqual([x['mode'] for x in response.json()['input_processing']], ['document_text', 'local_ocr'])

@@ -81,6 +81,7 @@ def _schedule(data: dict[str, Any]) -> dict[str, Any]:
         "kind": "train_schedule",
         "status": "empty" if not projected_stops else "success",
         "train_code": data.get("train_code"),
+        **({"requested_train_code": data["reform_alias"]["old"]} if data.get("reform_alias") else {}),
         "date": data.get("train_date"),
         "from_station": data.get("from_station") or data.get("first_station"),
         "to_station": data.get("to_station") or data.get("last_station"),
@@ -126,8 +127,25 @@ def _routing(data: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _without_duplicate_reform_receipts(entries):
+    # Prefer the receipt that explains the alias. Exact data equality keeps
+    # different dates, segments and changed availability separate.
+    aliases = []
+    for item in entries:
+        data = item.get("data")
+        if isinstance(data, dict) and data.get("reform_alias"):
+            aliases.append((item.get("tool"), item.get("query_date"),
+                            {key: value for key, value in data.items() if key != "reform_alias"}))
+    if not aliases:
+        return entries
+    return [item for item in entries if
+            (isinstance(item.get("data"), dict) and item["data"].get("reform_alias"))
+            or (item.get("tool"), item.get("query_date"), item.get("data")) not in aliases]
+
+
 def serialize_display_results(tool_data: list[dict[str, Any]], errors: list[dict[str, str]] | None = None) -> list[dict[str, Any]]:
     """Project the internal tool contract into versioned, UI-safe result objects."""
+    tool_data = _without_duplicate_reform_receipts(tool_data)
     # Existing clients retry a schedule batch using one date. Keep each date
     # in its own old-format card/batch, so retries cannot silently use day one.
     if (os.environ.get("APP_VARIANT", "main").lower() != "lm"

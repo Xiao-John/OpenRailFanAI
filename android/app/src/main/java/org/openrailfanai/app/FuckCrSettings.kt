@@ -1,12 +1,14 @@
 package org.openrailfanai.app
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.unit.sp
+import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -73,40 +75,119 @@ internal fun FuckCrSettingsSection(baseUrl: String) {
         catch (_: Exception) { feedback = if (confirmed == null) "暂时无法取得兼容状态，请刷新。" else "状态刷新失败，保留上次确认结果。" }
     }
     LaunchedEffect(baseUrl) { busy = true; try { refresh() } finally { busy = false } }
-    SettingsCard("车次规则兼容", "字母升官，代码加班。") {
-        val status = confirmed
-        BasicText(when {
-            unsupported -> "当前服务不支持"
-            status?.enabled == true -> "新版兼容已启用"
-            status != null && !status.canEnable -> "适配准备中"
-            status?.canEnable == true -> "新版适配已就绪"
-            else -> "正在确认兼容状态"
-        }, Modifier.testTag("fuck-cr-status"), style = TextStyle(color = NativeColors.muted, fontSize = 14.sp))
-        SettingsButton(if (busy && status?.canEnable == true) "正在确认…" else "一键FUCK_CR", Modifier.fillMaxWidth().testTag("fuck-cr-activate"),
-            primary = true, enabled = !busy && !unsupported && status?.canEnable == true && !status.enabled) {
-            if (busy || confirmed?.canEnable != true || confirmed?.enabled == true) return@SettingsButton
-            busy = true
-            scope.launch {
-                try {
-                    val result = withContext(Dispatchers.IO) { client.activate() }
-                    confirmed = result.status
-                    feedback = when {
-                        result.rejected -> "新版车次兼容规则尚未就绪。"
-                        result.status.enabled -> "新版兼容已由服务确认启用。"
-                        else -> "服务尚未确认启用，请刷新状态。"
-                    }
-                } catch (e: CancellationException) { throw e }
-                catch (_: Exception) { refresh(); if (feedback.isBlank()) feedback = "启用结果已重新核对，请以上方状态为准。" }
-                finally { busy = false }
+
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        RailSectionHeader("车次规则兼容")
+        RailCard(contentPadding = PaddingValues(16.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                val status = confirmed
+                val statusText = when {
+                    unsupported -> "当前服务不支持"
+                    status?.mode == "phase1" -> "第一阶段普速兼容已启用"
+                    status?.enabled == true -> "新版兼容已启用"
+                    status != null && !status.canEnable -> "适配准备中"
+                    status?.canEnable == true -> "新版适配已就绪"
+                    else -> "正在确认兼容状态"
+                }
+                val statusTone = when {
+                    unsupported -> RailTone.DANGER
+                    status?.mode == "phase1" || status?.enabled == true -> RailTone.POSITIVE
+                    status?.canEnable == true -> RailTone.INFO
+                    else -> RailTone.NEUTRAL
+                }
+                val statusIcon = when {
+                    unsupported -> "circle-x"
+                    status?.mode == "phase1" || status?.enabled == true -> "check"
+                    status == null -> "loader"
+                    else -> null
+                }
+
+                RailCardHeader(
+                    title = "车次规则兼容",
+                    icon = "train",
+                    tone = RailTone.WARNING,
+                    subtitle = "字母升官，代码加班。",
+                )
+
+                RailStatusPill(
+                    text = statusText,
+                    modifier = Modifier.testTag("fuck-cr-status"),
+                    tone = statusTone,
+                    icon = statusIcon,
+                    dot = statusIcon == null,
+                )
+
+                RailButton(
+                    label = if (busy && status?.canEnable == true) "正在确认…" else "一键FUCK_CR",
+                    onClick = {
+                        if (busy || confirmed?.canEnable != true || confirmed?.enabled == true) return@RailButton
+                        busy = true
+                        scope.launch {
+                            try {
+                                val result = withContext(Dispatchers.IO) { client.activate() }
+                                confirmed = result.status
+                                feedback = when {
+                                    result.rejected -> "新版车次兼容规则尚未就绪。"
+                                    result.status.enabled -> "新版兼容已由服务确认启用。"
+                                    else -> "服务尚未确认启用，请刷新状态。"
+                                }
+                            } catch (e: CancellationException) { throw e }
+                            catch (_: Exception) { refresh(); if (feedback.isBlank()) feedback = "启用结果已重新核对，请以上方状态为准。" }
+                            finally { busy = false }
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                    style = RailButtonStyle.PRIMARY,
+                    icon = if (busy && status?.canEnable == true) "loader" else "zap",
+                    enabled = !busy && !unsupported && status?.canEnable == true && !status.enabled,
+                    tag = "fuck-cr-activate",
+                )
+
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    RailButton(
+                        label = if (expanded) "收起说明" else "这是什么？",
+                        onClick = { expanded = !expanded },
+                        modifier = Modifier.weight(1f),
+                        style = RailButtonStyle.GHOST,
+                        icon = "help",
+                        compact = true,
+                        tag = "fuck-cr-explanation",
+                    )
+                    RailButton(
+                        label = "刷新状态",
+                        onClick = { busy = true; scope.launch { try { refresh() } finally { busy = false } } },
+                        modifier = Modifier.weight(1f),
+                        style = RailButtonStyle.TONAL,
+                        icon = "refresh",
+                        compact = true,
+                        enabled = !busy,
+                    )
+                }
+
+                RailReveal(expanded) {
+                    BasicText(
+                        if (status?.mode == "phase1") "支持 Z、N、V、Y 客运车次查询。已核实的旧号可按始发日期和区间转查。动车组继续沿用当前规则。"
+                        else "开关已经到岗，兼容规则还在赶末班车。\n\n这是应对车次规则变化的兼容入口。新版未就绪时仍按现行规则查询；按钮不会提前报喜。\n\n发布日期不是开关，表达对改革的热情也不能代替适配。",
+                        Modifier.fillMaxWidth()
+                            .clip(RoundedCornerShape(RailTheme.controlRadius))
+                            .background(RailTheme.surfaceVariant)
+                            .padding(12.dp),
+                        style = RailTheme.cardBodyStyle(RailTheme.inkSecondary),
+                    )
+                }
+
+                if (feedback.isNotBlank()) {
+                    BasicText(
+                        feedback,
+                        Modifier.fillMaxWidth()
+                            .clip(RoundedCornerShape(RailTheme.controlRadius))
+                            .background(RailTheme.surfaceVariant)
+                            .padding(12.dp)
+                            .testTag("fuck-cr-feedback"),
+                        style = RailTheme.cardBodyStyle(RailTheme.inkSecondary),
+                    )
+                }
             }
         }
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            SettingsButton(if (expanded) "收起说明" else "这是什么？", Modifier.testTag("fuck-cr-explanation")) { expanded = !expanded }
-            SettingsButton("刷新状态", enabled = !busy) { busy = true; scope.launch { try { refresh() } finally { busy = false } } }
-        }
-        RailReveal(expanded) {
-            BasicText("开关已经到岗，兼容规则还在赶末班车。\n\n这是应对车次规则变化的兼容入口。新版未就绪时仍按现行规则查询；按钮不会提前报喜。\n\n发布日期不是开关，表达对改革的热情也不能代替适配。", style = TextStyle(color = NativeColors.muted, fontSize = 14.sp, lineHeight = 21.sp))
-        }
-        if (feedback.isNotBlank()) BasicText(feedback, Modifier.testTag("fuck-cr-feedback"), style = TextStyle(color = NativeColors.muted, fontSize = 14.sp))
     }
 }

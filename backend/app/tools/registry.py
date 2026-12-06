@@ -76,14 +76,51 @@ async def invoke_by_name(name: str, params: dict):
     params = deepcopy(params)
     # Hash the complete settings and request overrides: neither identities nor secrets
     # appear in metrics, and different dates/actions/BYOK settings cannot share results.
-    key = (query_scope(), normalize_date(params.get("date") or params.get("time")),
+    from app.fuck_cr import Mode, selected_mode
+    from app.fuck_cr import phase1
+    mode = selected_mode()
+    key = (query_scope(), mode.value, phase1.REVISION if mode is Mode.PHASE1 else "", normalize_date(params.get("date") or params.get("time")),
            json.dumps(params, sort_keys=True, ensure_ascii=False, default=str))
     cache = _QUERIES.setdefault(name, QueryCache("query." + name))
     ttl = {"ticket.query": 15, "train.schedule": 30}.get(name, 0)
     async def fetch():
         from app.tools.ticket_snapshot import retain_scope
         async with retain_scope():
-            result = await tool.invoke(deepcopy(params))
+            effective = deepcopy(params)
+            alias = None
+            phase1_query = mode is Mode.PHASE1 and name in {"train.schedule", "ticket.query", "ticket.price"}
+            if phase1_query:
+                try:
+                    alias = await phase1.resolve(name, effective)
+                except Exception:
+                    # A failed evidence lookup cannot authorize changing the input.
+                    pass
+            if alias:
+                effective["train"] = alias.new
+            result = await tool.invoke(effective)
+            if alias:
+                data = result.data if isinstance(result.data, dict) else {}
+                if name == "train.schedule" and result.ok and (
+                    data.get("train_code") != alias.new
+                    or data.get("train_date") != normalize_date(effective.get("date") or effective.get("time"))
+                ):
+                    from app.tools.base import ToolResult
+                    result = ToolResult(ok=False, error="新号时刻结果与查询车次或始发日期不符。")
+                    data = {}
+                result.data = {**data, "reform_alias": {"old": alias.old, "new": alias.new}}
+                result.sources = list(dict.fromkeys([*result.sources, phase1.SOURCE]))
+                result.note = join_clause(alias.note, result.note)
+                if not result.ok:
+                    result.error = join_clause(alias.note, result.error)
+            elif phase1_query and (not result.ok or result.shown == 0 or
+                                   (name == "train.schedule" and isinstance(result.data, dict)
+                                    and not (result.data.get("stops") or result.data.get("routes")))):
+                note = phase1.unresolved_note(params)
+                if note:
+                    result.note = join_clause(result.note, note)
+                    result.sources = list(dict.fromkeys([*result.sources, phase1.SOURCE]))
+                    if not result.ok:
+                        result.error = join_clause(result.error, note)
         if ttl and result.ok:
             from datetime import datetime, timezone
             result.fetched_at = result.fetched_at or datetime.now(timezone.utc).isoformat()

@@ -83,7 +83,7 @@ class IncidentDelivery(unittest.IsolatedAsyncioTestCase):
     async def test_block_api_forwards_structured_action_and_request_provider(self):
         action = {"kind": "train_schedule_batch", "trains": ["G2"], "date": "2026-10-05"}
         request = ChatRequest(message="G999 的余票", display_action=action, provider="siliconflow", model="a-test-model", api_key="offline-test-key")
-        with patch.object(orchestrator, "run", AsyncMock(return_value="result")) as run:
+        with patch("app.api.chat._runtime", return_value=orchestrator), patch.object(orchestrator, "run", AsyncMock(return_value="result")) as run:
             self.assertEqual(await chat(request), "result")
         kwargs = run.await_args.kwargs
         self.assertEqual(kwargs["display_action"], action)

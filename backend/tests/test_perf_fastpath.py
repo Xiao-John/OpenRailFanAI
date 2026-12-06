@@ -14,7 +14,7 @@
 from __future__ import annotations
 
 import asyncio
-from unittest.mock import patch
+from unittest.mock import patch, AsyncMock
 
 from app.pipeline import fastpath, planner, prefetch
 from app.pipeline.schemas import COMBINED_JSON_SCHEMA, INTENT_JSON_SCHEMA, SLOTS_JSON_SCHEMA
@@ -135,7 +135,7 @@ def test_combined_schema_matches_sources():
 def test_prefetch_picks_one_strong_signal():
     """预取只在有强信号时启动，且最多一个工具（不对着外部站点乱打）。"""
 
-    async def _noop():
+    async def _noop(*args, **kwargs):
         return None
 
     async def run():
@@ -144,7 +144,8 @@ def test_prefetch_picks_one_strong_signal():
         pf_none = prefetch.start("沪苏湖高铁开通了吗")
         return pf_train, pf_od, pf_none
 
-    t, o, n = asyncio.run(run())
+    with patch("app.tools.registry.invoke_by_name", _noop):
+        t, o, n = asyncio.run(run())
     assert t is not None and t.started == ["emu.routing"], (t and t.started)
     assert o is not None and o.started == ["ticket.query"], (o and o.started)
     assert n is None, "无强信号时不应预取"
@@ -166,7 +167,8 @@ def test_prefetch_failure_is_silent():
         await pf.cancel()
         return True
 
-    assert asyncio.run(_run())
+    with patch("app.tools.registry.invoke_by_name", AsyncMock(return_value=None)):
+        assert asyncio.run(_run())
     print("[PASS] 预取取消/失败静默，不影响主流程")
 
 
@@ -174,7 +176,21 @@ def test_orchestrator_reports_planner():
     """块式接口必须透出 planner 字段（便于统计快路径命中率与误判率）。"""
     from app.pipeline import orchestrator
 
-    res = asyncio.run(orchestrator.run("G1经停哪些站？"))
+    from app.tools.train_schedule import TrainScheduleTool
+    from app.tools.base import ToolResult
+    from app.dates import railway_today
+
+    # This assertion exercises planner reporting, not the remote timetable API.
+    # Keep retrieval/projection real and replace only the data-source boundary.
+    schedule = ToolResult(ok=True, data={
+        "train_code": "G1", "train_date": railway_today().isoformat(),
+        "source": "12306-timetable", "stops_with_times": True,
+        "stops": [{"station": "北京南", "start_time": "08:00"}],
+    }, sources=["https://example.invalid/timetable-fixture"])
+    with patch.object(TrainScheduleTool, "invoke", AsyncMock(return_value=schedule)) as lookup:
+        res = asyncio.run(orchestrator.run("G1经停哪些站？"))
+    lookup.assert_awaited_once()
+    assert lookup.await_args.args[0]["train"] == "G1"
     assert res.planner == "deterministic", res.planner
     assert any("[决策]" in x and "快路径" in x for x in res.process_logs), res.process_logs[:2]
     print(f"[PASS] 编排透出 planner={res.planner}；日志：{res.process_logs[0][:56]}…")

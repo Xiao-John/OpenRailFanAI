@@ -176,7 +176,7 @@ def _time_phrase(text: str) -> str:
 
 
 def _train_code(text: str) -> str:
-    for m in re.finditer(r"(0?[GDCTZKYSLBN]\d{1,5}[A-Z]?|\d{1,4})(?:次|列车)?", text or "", re.I):
+    for m in re.finditer(r"(0?[GDCTZKYSLBNV]\d{1,5}[A-Z]?|\d{1,4})(?:次|列车)?", text or "", re.I):
         cand = m.group(1)
         if os.environ.get("APP_VARIANT", "main").lower() != "lm" and cand.isdigit():
             before, after = text[:m.start()], text[m.end():]

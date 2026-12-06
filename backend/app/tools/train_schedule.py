@@ -14,6 +14,8 @@
 """
 from __future__ import annotations
 
+import os
+
 import logging
 
 from app.dates import date_note, normalize_date
@@ -21,6 +23,7 @@ from app.tools import _rt12306 as rt
 from app.tools._rt12306 import Realtime12306Error
 from app.tools._http import format_error
 from app.tools.base import Tool, ToolResult
+from app.rail_code import is_passenger_code
 
 _log = logging.getLogger("railfan.tools.schedule")
 
@@ -217,6 +220,8 @@ class TrainScheduleTool(Tool):
         to_st = (params.get("to") or params.get("direction") or "").strip()
         raw_date = params.get("date") or params.get("time")
         date_str = normalize_date(raw_date)
+        if os.environ.get("APP_VARIANT", "main").lower() != "lm" and not is_passenger_code(train_code, date_str):
+            return ToolResult(ok=False, status="error", error="该标识不属于已支持的客运车次，无法查询客运时刻")
         # 用户给了时间表述但无法识别 → 如实说明已按今天查询
         date_warn = date_note(raw_date, date_str)
         # 是否允许下发"次日参考时刻"（仅当用户在问经停/历时站序时；由检索层按原话判断）

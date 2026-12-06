@@ -540,13 +540,17 @@ def _managed(function):
                     # consumers can resume/close from a different asyncio task.
                     token = _CALL.set(call)
                     try:
-                        kind, text = await inner.__anext__()
-                        _first_content(kind, text)
+                        item = await inner.__anext__()
+                        if isinstance(item, dict):
+                            _first_content("thinking" if item.get("type") == "thinking" else "text",
+                                           item.get("delta") or item.get("answer") or "")
+                        else:
+                            _first_content(*item)
                     except StopAsyncIteration:
                         break
                     finally:
                         _CALL.reset(token)
-                    yield kind, text
+                    yield item
             except (asyncio.CancelledError, GeneratorExit):
                 cancelled = True
                 raise
@@ -863,7 +867,7 @@ def _kwargs_for(
         if dialect == "responses":
             extra_body["reasoning"] = {"effort": "medium", "summary": "auto"}
             no_think_field = "reasoning"
-        elif provider.id == "deepseek":
+        elif provider.id in {"deepseek", "xiaomimimo"}:
             extra_body["thinking"] = {"type": "enabled"}
             no_think_field = "thinking"
         else:
@@ -1051,7 +1055,7 @@ def _map_responses_event(ev) -> tuple[list[tuple[str, str]], str | None]:
 def _stream_usage(chunk, dialect: str):
     """从流式 chunk/事件上取 usage（两种方言位置不同）。"""
     if dialect == "responses":
-        if (getattr(chunk, "type", "") or "") == "response.completed":
+        if (getattr(chunk, "type", "") or "") in {"response.completed", "response.incomplete", "response.failed"}:
             return getattr(getattr(chunk, "response", None), "usage", None)
         return None
     return getattr(chunk, "usage", None)
@@ -1634,3 +1638,15 @@ async def probe_provider(provider: Provider | None = None, *, with_models: bool 
         except Exception as e:  # noqa: BLE001
             _log.debug("列举模型失败（不影响可用性结论）：%s", type(e).__name__)
     return out
+
+
+@_managed
+async def stream_agent_turn(messages, tools, thinking_enabled=False):
+    """Stream a normalized native/JSON tool turn without SDK parsed helpers."""
+    from app.llm.agent import stream_agent_turn as stream
+    inner = stream(messages, tools, thinking_enabled=thinking_enabled)
+    try:
+        async for event in inner:
+            yield event
+    finally:
+        await inner.aclose()

@@ -343,6 +343,38 @@ def loop_isolation():
     print("[PASS] SDK clients never cross event loops")
 
 
+async def agent_stream_uses_managed_pool():
+    created = []
+    def handler(request):
+        assert llm._CALL.get() is not None
+        body = json.loads(request.content)
+        assert body["stream"] and "tools" in body
+        payload = {"id": "a", "object": "chat.completion.chunk", "created": 0,
+                   "model": "fake-model", "choices": [{"index": 0, "finish_reason": "stop",
+                   "delta": {"content": "hello"}}],
+                   "usage": {"prompt_tokens": 3, "completion_tokens": 2, "total_tokens": 5}}
+        return httpx.Response(200, headers={"content-type": "text/event-stream"},
+                             content=("data: " + json.dumps(payload) + "\n\ndata: [DONE]\n\n").encode())
+    with patch.object(llm, "get_settings", lambda: SETTINGS), \
+         patch.object(llm, "current_provider", lambda: PROVIDER), \
+         patch.object(llm, "DefaultAsyncHttpxClient", factory(handler, created)):
+        await llm.shutdown_clients()
+        before = metrics.snapshot()["llm"][PROVIDER.id]["calls"]
+        for _ in range(2):
+            events = [e async for e in llm.stream_agent_turn([{"role":"user","content":"hi"}], [])]
+            assert events[-1]["answer"] == "hello" and events[-1]["usage"]["total_tokens"] == 5
+            assert llm._CALL.get() is None
+        assert len(created) == 1
+        assert all(entry.borrowers == 0 for entry in pool.current_pool().entries.values())
+        assert metrics.snapshot()["llm"][PROVIDER.id]["calls"] - before == 2
+        stream = llm.stream_agent_turn([{"role":"user","content":"hi"}], [])
+        await stream.__anext__()
+        await asyncio.create_task(stream.aclose())
+        assert all(entry.borrowers == 0 for entry in pool.current_pool().entries.values())
+        await llm.shutdown_clients()
+    print("[PASS] Agent dictionary events acquire/reuse/release SDK leases, count once and close across tasks")
+
+
 async def main():
     await lifecycle()
     await cancelled_construction()
@@ -352,6 +384,7 @@ async def main():
     await stream_outcomes()
     await failure_and_open_cancel()
     await exhausted_context_budget()
+    await agent_stream_uses_managed_pool()
 
 
 if __name__ == "__main__":

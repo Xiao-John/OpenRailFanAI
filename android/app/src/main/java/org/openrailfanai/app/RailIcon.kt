@@ -1,6 +1,7 @@
 package org.openrailfanai.app
 
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -16,13 +17,18 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
 
-/** 核心标志保留品牌几何；功能图标统一使用固定版本的 Lucide 矢量。 */
+/** 核心标志使用用户提供的原始位图；功能图标统一使用固定版本的 Lucide 矢量。 */
 @Composable
 internal fun RailIcon(name: String, modifier: Modifier = Modifier, tint: Color = NativeColors.blue, semanticTag: String? = null) {
+    if (name == "train-logo") {
+        Image(
+            painter = painterResource(R.drawable.brand_logo),
+            contentDescription = null,
+            modifier = modifier.testTag(semanticTag ?: "icon-$name"),
+        )
+        return
+    }
     val resource = when (name) {
-        "sidebar" -> R.drawable.ic_sidebar_lucide
-        "memory" -> R.drawable.ic_memory_lucide
-        "more" -> R.drawable.ic_more_lucide
         "calendar" -> R.drawable.ic_calendar_lucide
         "clock" -> R.drawable.ic_clock_lucide
         "link" -> R.drawable.ic_link_lucide
@@ -35,9 +41,6 @@ internal fun RailIcon(name: String, modifier: Modifier = Modifier, tint: Color =
         "train-search" -> R.drawable.ic_train_search_lucide
         "person" -> R.drawable.ic_person_lucide
         "cloud-error" -> R.drawable.ic_cloud_error_lucide
-        "camera" -> R.drawable.ic_camera_lucide
-        "image" -> R.drawable.ic_image_lucide
-        "paperclip" -> R.drawable.ic_paperclip_lucide
         "file" -> R.drawable.ic_file_lucide
         "plus" -> R.drawable.ic_plus_lucide
         "back" -> R.drawable.ic_back_lucide
@@ -53,9 +56,72 @@ internal fun RailIcon(name: String, modifier: Modifier = Modifier, tint: Color =
         "send" -> R.drawable.ic_send_lucide
         "check" -> R.drawable.ic_check_lucide
         "warning" -> R.drawable.ic_warning_lucide
-        "share" -> R.drawable.ic_share_lucide
         "copy" -> R.drawable.ic_copy_lucide
         "refresh" -> R.drawable.ic_refresh_lucide
+        "more" -> R.drawable.ic_more_lucide
+        "share" -> R.drawable.ic_share_lucide
+        "camera" -> R.drawable.ic_camera_lucide
+        "image" -> R.drawable.ic_image_lucide
+        "paperclip" -> R.drawable.ic_paperclip_lucide
+        "memory" -> R.drawable.ic_memory_lucide
+        "sidebar" -> R.drawable.ic_sidebar_lucide
+        "chat" -> R.drawable.ic_chat_lucide
+        "grid" -> R.drawable.ic_grid_lucide
+        "book" -> R.drawable.ic_book_lucide
+        "notebook" -> R.drawable.ic_notebook_lucide
+        "ticket" -> R.drawable.ic_ticket_lucide
+        "train" -> R.drawable.ic_train_lucide
+        "station" -> R.drawable.ic_station_lucide
+        "route" -> R.drawable.ic_route_lucide
+        "map-pin" -> R.drawable.ic_map_pin_lucide
+        "map" -> R.drawable.ic_map_lucide
+        "swap" -> R.drawable.ic_swap_lucide
+        "arrow-right" -> R.drawable.ic_arrow_right_lucide
+        "arrow-up-right" -> R.drawable.ic_arrow_up_right_lucide
+        "track" -> R.drawable.ic_track_lucide
+        "sparkles" -> R.drawable.ic_sparkles_lucide
+        "scan" -> R.drawable.ic_scan_lucide
+        "scan-text" -> R.drawable.ic_scan_text_lucide
+        "monitor" -> R.drawable.ic_monitor_lucide
+        "gauge" -> R.drawable.ic_gauge_lucide
+        "users" -> R.drawable.ic_users_lucide
+        "seat" -> R.drawable.ic_seat_lucide
+        "circle" -> R.drawable.ic_circle_lucide
+        "circle-dot" -> R.drawable.ic_circle_dot_lucide
+        "loader" -> R.drawable.ic_loader_lucide
+        "check-plain" -> R.drawable.ic_check_plain_lucide
+        "filter" -> R.drawable.ic_filter_lucide
+        "sun" -> R.drawable.ic_sun_lucide
+        "moon" -> R.drawable.ic_moon_lucide
+        "star" -> R.drawable.ic_star_lucide
+        "zap" -> R.drawable.ic_zap_lucide
+        "flag" -> R.drawable.ic_flag_lucide
+        "milestone" -> R.drawable.ic_milestone_lucide
+        "waypoints" -> R.drawable.ic_waypoints_lucide
+        "binoculars" -> R.drawable.ic_binoculars_lucide
+        "sunrise" -> R.drawable.ic_sunrise_lucide
+        "aperture" -> R.drawable.ic_aperture_lucide
+        "chart" -> R.drawable.ic_chart_lucide
+        "radio-tower" -> R.drawable.ic_radio_tower_lucide
+        "repeat" -> R.drawable.ic_repeat_lucide
+        "compare" -> R.drawable.ic_compare_lucide
+        "list" -> R.drawable.ic_list_lucide
+        "calendar-days" -> R.drawable.ic_calendar_days_lucide
+        "circle-x" -> R.drawable.ic_circle_x_lucide
+        "circle-minus" -> R.drawable.ic_circle_minus_lucide
+        "external-link" -> R.drawable.ic_external_link_lucide
+        "more-vertical" -> R.drawable.ic_more_vertical_lucide
+        "house" -> R.drawable.ic_house_lucide
+        "signpost" -> R.drawable.ic_signpost_lucide
+        "bookmark" -> R.drawable.ic_bookmark_lucide
+        "compass" -> R.drawable.ic_compass_lucide
+        "timer" -> R.drawable.ic_timer_lucide
+        "hourglass" -> R.drawable.ic_hourglass_lucide
+        "eye" -> R.drawable.ic_eye_lucide
+        "ruler" -> R.drawable.ic_ruler_lucide
+        "navigation" -> R.drawable.ic_navigation_lucide
+        "clipboard" -> R.drawable.ic_clipboard_lucide
+        "sort" -> R.drawable.ic_sort_lucide
         else -> null
     }
     val painter = resource?.let { painterResource(it) }
@@ -67,42 +133,6 @@ internal fun RailIcon(name: String, modifier: Modifier = Modifier, tint: Color =
         if (painter != null) {
             withTransform({ translate(left, top) }) {
                 with(painter) { draw(Size(s, s), colorFilter = ColorFilter.tint(tint)) }
-            }
-        } else when (name) {
-            "train-logo" -> {
-                // Header and reply avatars share the same source-derived 32×32
-                // brand geometry, keeping both marks crisp at their existing sizes.
-                fun brandPoint(x: Float, y: Float) = p(x / 32f, y / 32f)
-                val brandBlue = if (NativeColors.dark) tint else Color(0xFF075BFF)
-                val body = Path().apply {
-                    moveTo(brandPoint(4.5f, 23f).x, brandPoint(4.5f, 23f).y)
-                    lineTo(brandPoint(5.6f, 8f).x, brandPoint(5.6f, 8f).y)
-                    cubicTo(brandPoint(6f, 3.4f).x, brandPoint(6f, 3.4f).y,
-                        brandPoint(8.5f, 1.5f).x, brandPoint(8.5f, 1.5f).y,
-                        brandPoint(16f, 1.5f).x, brandPoint(16f, 1.5f).y)
-                    cubicTo(brandPoint(23.5f, 1.5f).x, brandPoint(23.5f, 1.5f).y,
-                        brandPoint(26f, 3.4f).x, brandPoint(26f, 3.4f).y,
-                        brandPoint(26.4f, 8f).x, brandPoint(26.4f, 8f).y)
-                    lineTo(brandPoint(27.5f, 23f).x, brandPoint(27.5f, 23f).y)
-                    cubicTo(brandPoint(27.5f, 24.66f).x, brandPoint(27.5f, 24.66f).y,
-                        brandPoint(26.16f, 26f).x, brandPoint(26.16f, 26f).y,
-                        brandPoint(24.5f, 26f).x, brandPoint(24.5f, 26f).y)
-                    lineTo(brandPoint(7.5f, 26f).x, brandPoint(7.5f, 26f).y)
-                    cubicTo(brandPoint(5.84f, 26f).x, brandPoint(5.84f, 26f).y,
-                        brandPoint(4.5f, 24.66f).x, brandPoint(4.5f, 24.66f).y,
-                        brandPoint(4.5f, 23f).x, brandPoint(4.5f, 23f).y)
-                    close()
-                }
-                drawPath(body, brandBlue)
-                val railStroke = (2.2f / 32f * s).coerceAtLeast(1.dp.toPx())
-                drawLine(brandBlue, brandPoint(8f, 28f), brandPoint(3f, 31f), railStroke, cap = StrokeCap.Round)
-                drawLine(brandBlue, brandPoint(24f, 28f), brandPoint(29f, 31f), railStroke, cap = StrokeCap.Round)
-                drawLine(brandBlue, brandPoint(6f, 29.5f), brandPoint(26f, 29.5f), railStroke, cap = StrokeCap.Round)
-                drawRect(Color.White, brandPoint(11f, 4f), Size(s * 10f / 32f, s * 2f / 32f))
-                drawRect(Color.White, brandPoint(8f, 9f), Size(s * 6.5f / 32f, s * 6f / 32f))
-                drawRect(Color.White, brandPoint(17f, 9f), Size(s * 7f / 32f, s * 6f / 32f))
-                drawCircle(Color.White, s * 1.65f / 32f, brandPoint(10f, 21f))
-                drawCircle(Color.White, s * 1.65f / 32f, brandPoint(22f, 21f))
             }
         }
     }

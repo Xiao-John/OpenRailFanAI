@@ -28,8 +28,12 @@ def _amount(value: Any) -> str | None:
 def _base(item: dict, data: dict) -> dict:
     context = item.get("query_context") or {}
     requested_date = context.get("date") or context.get("time")
+    requested_code = context.get("train") or context.get("train_code") or data.get("train_code_filter")
+    alias = data.get("reform_alias")
+    if isinstance(alias, dict) and alias.get("old") == requested_code:
+        requested_code = alias.get("new") or requested_code
     return {"kind": "ticket_fare", "status": "failed",
-            "train_code": context.get("train") or context.get("train_code") or data.get("train_code_filter"),
+            "train_code": requested_code,
             "date": (normalize_date(requested_date) if requested_date else data.get("query_date")),
             "from_station": data.get("from_station") or context.get("from_station") or context.get("from"),
             "to_station": data.get("to_station") or context.get("to_station") or context.get("to"),
@@ -87,7 +91,7 @@ def _project_prices(receipts: list[dict], errors: list[dict]) -> list[dict]:
             results.append(result)
     for item in errors:
         if item.get("tool") == "ticket.price":
-            result = _base(item, {})
+            result = _base(item, item.get("data") if isinstance(item.get("data"), dict) else {})
             result["error"] = item.get("message") or "票价查询失败"
             results.append(result)
     return results

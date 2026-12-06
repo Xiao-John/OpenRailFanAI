@@ -3,216 +3,651 @@
     "name": "calendar",
     "icon": "calendar",
     "version": "0.468.0",
-    "source": "https://cdn.jsdelivr.net/npm/lucide-static@0.468.0/icons/calendar.svg"
+    "source": "https://cdn.jsdelivr.net/npm/lucide-static@0.468.0/icons/calendar.svg",
+    "strokeWidth": "1.75"
   },
   {
     "name": "clock",
     "icon": "clock",
     "version": "0.468.0",
-    "source": "https://cdn.jsdelivr.net/npm/lucide-static@0.468.0/icons/clock.svg"
+    "source": "https://cdn.jsdelivr.net/npm/lucide-static@0.468.0/icons/clock.svg",
+    "strokeWidth": "1.75"
   },
   {
     "name": "link",
     "icon": "link",
     "version": "0.468.0",
-    "source": "https://cdn.jsdelivr.net/npm/lucide-static@0.468.0/icons/link.svg"
+    "source": "https://cdn.jsdelivr.net/npm/lucide-static@0.468.0/icons/link.svg",
+    "strokeWidth": "1.75"
   },
   {
     "name": "info",
     "icon": "info",
     "version": "0.468.0",
-    "source": "https://cdn.jsdelivr.net/npm/lucide-static@0.468.0/icons/info.svg"
+    "source": "https://cdn.jsdelivr.net/npm/lucide-static@0.468.0/icons/info.svg",
+    "strokeWidth": "1.75"
   },
   {
     "name": "chevron",
     "icon": "chevron-right",
     "version": "0.468.0",
-    "source": "https://cdn.jsdelivr.net/npm/lucide-static@0.468.0/icons/chevron-right.svg"
+    "source": "https://cdn.jsdelivr.net/npm/lucide-static@0.468.0/icons/chevron-right.svg",
+    "strokeWidth": "1.75"
   },
   {
     "name": "chevron-down",
     "icon": "chevron-down",
     "version": "0.468.0",
-    "source": "https://cdn.jsdelivr.net/npm/lucide-static@0.468.0/icons/chevron-down.svg"
+    "source": "https://cdn.jsdelivr.net/npm/lucide-static@0.468.0/icons/chevron-down.svg",
+    "strokeWidth": "1.75"
   },
   {
     "name": "chevron-up",
     "icon": "chevron-up",
     "version": "0.468.0",
-    "source": "https://cdn.jsdelivr.net/npm/lucide-static@0.468.0/icons/chevron-up.svg"
+    "source": "https://cdn.jsdelivr.net/npm/lucide-static@0.468.0/icons/chevron-up.svg",
+    "strokeWidth": "1.75"
   },
   {
     "name": "chevron-left",
     "icon": "chevron-left",
     "version": "0.468.0",
-    "source": "https://cdn.jsdelivr.net/npm/lucide-static@0.468.0/icons/chevron-left.svg"
+    "source": "https://cdn.jsdelivr.net/npm/lucide-static@0.468.0/icons/chevron-left.svg",
+    "strokeWidth": "1.75"
   },
   {
     "name": "search",
     "icon": "search",
     "version": "0.468.0",
-    "source": "https://cdn.jsdelivr.net/npm/lucide-static@0.468.0/icons/search.svg"
+    "source": "https://cdn.jsdelivr.net/npm/lucide-static@0.468.0/icons/search.svg",
+    "strokeWidth": "1.75"
   },
   {
     "name": "train-search",
     "icon": "train-front",
     "version": "0.468.0",
-    "source": "https://cdn.jsdelivr.net/npm/lucide-static@0.468.0/icons/train-front.svg"
+    "source": "https://cdn.jsdelivr.net/npm/lucide-static@0.468.0/icons/train-front.svg",
+    "strokeWidth": "1.75"
   },
   {
     "name": "person",
     "icon": "user-round",
     "version": "0.468.0",
-    "source": "https://cdn.jsdelivr.net/npm/lucide-static@0.468.0/icons/user-round.svg"
+    "source": "https://cdn.jsdelivr.net/npm/lucide-static@0.468.0/icons/user-round.svg",
+    "strokeWidth": "1.75"
   },
   {
     "name": "cloud-error",
     "icon": "cloud-alert",
     "version": "0.468.0",
-    "source": "https://cdn.jsdelivr.net/npm/lucide-static@0.468.0/icons/cloud-alert.svg"
+    "source": "https://cdn.jsdelivr.net/npm/lucide-static@0.468.0/icons/cloud-alert.svg",
+    "strokeWidth": "1.75"
   },
   {
     "name": "file",
     "icon": "file-text",
     "version": "0.468.0",
-    "source": "https://cdn.jsdelivr.net/npm/lucide-static@0.468.0/icons/file-text.svg"
+    "source": "https://cdn.jsdelivr.net/npm/lucide-static@0.468.0/icons/file-text.svg",
+    "strokeWidth": "1.75"
   },
   {
     "name": "plus",
     "icon": "plus",
     "version": "0.468.0",
-    "source": "https://cdn.jsdelivr.net/npm/lucide-static@0.468.0/icons/plus.svg"
+    "source": "https://cdn.jsdelivr.net/npm/lucide-static@0.468.0/icons/plus.svg",
+    "strokeWidth": "1.75"
   },
   {
     "name": "back",
     "icon": "arrow-left",
     "version": "0.468.0",
-    "source": "https://cdn.jsdelivr.net/npm/lucide-static@0.468.0/icons/arrow-left.svg"
+    "source": "https://cdn.jsdelivr.net/npm/lucide-static@0.468.0/icons/arrow-left.svg",
+    "strokeWidth": "1.75"
   },
   {
     "name": "down",
     "icon": "arrow-down",
     "version": "0.468.0",
-    "source": "https://cdn.jsdelivr.net/npm/lucide-static@0.468.0/icons/arrow-down.svg"
+    "source": "https://cdn.jsdelivr.net/npm/lucide-static@0.468.0/icons/arrow-down.svg",
+    "strokeWidth": "1.75"
   },
   {
     "name": "up",
     "icon": "arrow-up",
     "version": "0.468.0",
-    "source": "https://cdn.jsdelivr.net/npm/lucide-static@0.468.0/icons/arrow-up.svg"
+    "source": "https://cdn.jsdelivr.net/npm/lucide-static@0.468.0/icons/arrow-up.svg",
+    "strokeWidth": "1.75"
   },
   {
     "name": "edit",
     "icon": "square-pen",
     "version": "0.468.0",
-    "source": "https://cdn.jsdelivr.net/npm/lucide-static@0.468.0/icons/square-pen.svg"
+    "source": "https://cdn.jsdelivr.net/npm/lucide-static@0.468.0/icons/square-pen.svg",
+    "strokeWidth": "1.75"
   },
   {
     "name": "trash",
     "icon": "trash-2",
     "version": "0.468.0",
-    "source": "https://cdn.jsdelivr.net/npm/lucide-static@0.468.0/icons/trash-2.svg"
+    "source": "https://cdn.jsdelivr.net/npm/lucide-static@0.468.0/icons/trash-2.svg",
+    "strokeWidth": "1.75"
   },
   {
     "name": "history",
     "icon": "history",
     "version": "0.468.0",
-    "source": "https://cdn.jsdelivr.net/npm/lucide-static@0.468.0/icons/history.svg"
+    "source": "https://cdn.jsdelivr.net/npm/lucide-static@0.468.0/icons/history.svg",
+    "strokeWidth": "1.75"
   },
   {
     "name": "settings",
     "icon": "settings",
     "version": "0.468.0",
-    "source": "https://cdn.jsdelivr.net/npm/lucide-static@0.468.0/icons/settings.svg"
+    "source": "https://cdn.jsdelivr.net/npm/lucide-static@0.468.0/icons/settings.svg",
+    "strokeWidth": "1.75"
   },
   {
     "name": "help",
     "icon": "circle-help",
     "version": "0.468.0",
-    "source": "https://cdn.jsdelivr.net/npm/lucide-static@0.468.0/icons/circle-help.svg"
+    "source": "https://cdn.jsdelivr.net/npm/lucide-static@0.468.0/icons/circle-help.svg",
+    "strokeWidth": "1.75"
   },
   {
     "name": "close",
     "icon": "x",
     "version": "0.468.0",
-    "source": "https://cdn.jsdelivr.net/npm/lucide-static@0.468.0/icons/x.svg"
+    "source": "https://cdn.jsdelivr.net/npm/lucide-static@0.468.0/icons/x.svg",
+    "strokeWidth": "1.75"
   },
   {
     "name": "stop",
     "icon": "square",
     "version": "0.468.0",
-    "source": "https://cdn.jsdelivr.net/npm/lucide-static@0.468.0/icons/square.svg"
+    "source": "https://cdn.jsdelivr.net/npm/lucide-static@0.468.0/icons/square.svg",
+    "strokeWidth": "1.75"
   },
   {
     "name": "send",
     "icon": "send",
     "version": "0.468.0",
-    "source": "https://cdn.jsdelivr.net/npm/lucide-static@0.468.0/icons/send.svg"
+    "source": "https://cdn.jsdelivr.net/npm/lucide-static@0.468.0/icons/send.svg",
+    "strokeWidth": "1.75"
   },
   {
     "name": "check",
     "icon": "circle-check",
     "version": "0.468.0",
-    "source": "https://cdn.jsdelivr.net/npm/lucide-static@0.468.0/icons/circle-check.svg"
+    "source": "https://cdn.jsdelivr.net/npm/lucide-static@0.468.0/icons/circle-check.svg",
+    "strokeWidth": "1.75"
   },
   {
     "name": "warning",
     "icon": "circle-alert",
     "version": "0.468.0",
-    "source": "https://cdn.jsdelivr.net/npm/lucide-static@0.468.0/icons/circle-alert.svg"
+    "source": "https://cdn.jsdelivr.net/npm/lucide-static@0.468.0/icons/circle-alert.svg",
+    "strokeWidth": "1.75"
   },
   {
     "name": "copy",
     "icon": "copy",
     "version": "0.468.0",
-    "source": "https://cdn.jsdelivr.net/npm/lucide-static@0.468.0/icons/copy.svg"
+    "source": "https://cdn.jsdelivr.net/npm/lucide-static@0.468.0/icons/copy.svg",
+    "strokeWidth": "1.75"
   },
   {
     "name": "refresh",
     "icon": "rotate-cw",
     "version": "0.468.0",
-    "source": "https://cdn.jsdelivr.net/npm/lucide-static@0.468.0/icons/rotate-cw.svg"
+    "source": "https://cdn.jsdelivr.net/npm/lucide-static@0.468.0/icons/rotate-cw.svg",
+    "strokeWidth": "1.75"
   },
   {
     "name": "more",
     "icon": "ellipsis",
     "version": "0.468.0",
-    "source": "https://cdn.jsdelivr.net/npm/lucide-static@0.468.0/icons/ellipsis.svg"
+    "source": "https://cdn.jsdelivr.net/npm/lucide-static@0.468.0/icons/ellipsis.svg",
+    "strokeWidth": "1.75"
   },
   {
     "name": "share",
     "icon": "share-2",
     "version": "0.468.0",
-    "source": "https://cdn.jsdelivr.net/npm/lucide-static@0.468.0/icons/share-2.svg"
+    "source": "https://cdn.jsdelivr.net/npm/lucide-static@0.468.0/icons/share-2.svg",
+    "strokeWidth": "1.75"
   },
   {
     "name": "camera",
     "icon": "camera",
     "version": "0.468.0",
-    "source": "https://cdn.jsdelivr.net/npm/lucide-static@0.468.0/icons/camera.svg"
+    "source": "https://cdn.jsdelivr.net/npm/lucide-static@0.468.0/icons/camera.svg",
+    "strokeWidth": "1.75"
   },
   {
     "name": "image",
     "icon": "image",
     "version": "0.468.0",
-    "source": "https://cdn.jsdelivr.net/npm/lucide-static@0.468.0/icons/image.svg"
+    "source": "https://cdn.jsdelivr.net/npm/lucide-static@0.468.0/icons/image.svg",
+    "strokeWidth": "1.75"
   },
   {
     "name": "paperclip",
     "icon": "paperclip",
     "version": "0.468.0",
-    "source": "https://cdn.jsdelivr.net/npm/lucide-static@0.468.0/icons/paperclip.svg"
+    "source": "https://cdn.jsdelivr.net/npm/lucide-static@0.468.0/icons/paperclip.svg",
+    "strokeWidth": "1.75"
   },
   {
     "name": "memory",
     "icon": "bookmark-plus",
     "version": "0.468.0",
-    "source": "https://cdn.jsdelivr.net/npm/lucide-static@0.468.0/icons/bookmark-plus.svg"
+    "source": "https://cdn.jsdelivr.net/npm/lucide-static@0.468.0/icons/bookmark-plus.svg",
+    "strokeWidth": "1.75"
   },
   {
     "name": "sidebar",
     "icon": "panel-left",
     "version": "0.468.0",
-    "source": "https://cdn.jsdelivr.net/npm/lucide-static@0.468.0/icons/panel-left.svg"
+    "source": "https://cdn.jsdelivr.net/npm/lucide-static@0.468.0/icons/panel-left.svg",
+    "strokeWidth": "1.75"
+  },
+  {
+    "name": "chat",
+    "icon": "message-circle",
+    "version": "0.468.0",
+    "source": "https://cdn.jsdelivr.net/npm/lucide-static@0.468.0/icons/message-circle.svg",
+    "strokeWidth": "1.75"
+  },
+  {
+    "name": "grid",
+    "icon": "layout-grid",
+    "version": "0.468.0",
+    "source": "https://cdn.jsdelivr.net/npm/lucide-static@0.468.0/icons/layout-grid.svg",
+    "strokeWidth": "1.75"
+  },
+  {
+    "name": "book",
+    "icon": "book-open",
+    "version": "0.468.0",
+    "source": "https://cdn.jsdelivr.net/npm/lucide-static@0.468.0/icons/book-open.svg",
+    "strokeWidth": "1.75"
+  },
+  {
+    "name": "notebook",
+    "icon": "notebook-pen",
+    "version": "0.468.0",
+    "source": "https://cdn.jsdelivr.net/npm/lucide-static@0.468.0/icons/notebook-pen.svg",
+    "strokeWidth": "1.75"
+  },
+  {
+    "name": "ticket",
+    "icon": "ticket",
+    "version": "0.468.0",
+    "source": "https://cdn.jsdelivr.net/npm/lucide-static@0.468.0/icons/ticket.svg",
+    "strokeWidth": "1.75"
+  },
+  {
+    "name": "train",
+    "icon": "train-front",
+    "version": "0.468.0",
+    "source": "https://cdn.jsdelivr.net/npm/lucide-static@0.468.0/icons/train-front.svg",
+    "strokeWidth": "1.75"
+  },
+  {
+    "name": "station",
+    "icon": "building-2",
+    "version": "0.468.0",
+    "source": "https://cdn.jsdelivr.net/npm/lucide-static@0.468.0/icons/building-2.svg",
+    "strokeWidth": "1.75"
+  },
+  {
+    "name": "route",
+    "icon": "route",
+    "version": "0.468.0",
+    "source": "https://cdn.jsdelivr.net/npm/lucide-static@0.468.0/icons/route.svg",
+    "strokeWidth": "1.75"
+  },
+  {
+    "name": "map-pin",
+    "icon": "map-pin",
+    "version": "0.468.0",
+    "source": "https://cdn.jsdelivr.net/npm/lucide-static@0.468.0/icons/map-pin.svg",
+    "strokeWidth": "1.75"
+  },
+  {
+    "name": "map",
+    "icon": "map",
+    "version": "0.468.0",
+    "source": "https://cdn.jsdelivr.net/npm/lucide-static@0.468.0/icons/map.svg",
+    "strokeWidth": "1.75"
+  },
+  {
+    "name": "swap",
+    "icon": "arrow-left-right",
+    "version": "0.468.0",
+    "source": "https://cdn.jsdelivr.net/npm/lucide-static@0.468.0/icons/arrow-left-right.svg",
+    "strokeWidth": "1.75"
+  },
+  {
+    "name": "arrow-right",
+    "icon": "arrow-right",
+    "version": "0.468.0",
+    "source": "https://cdn.jsdelivr.net/npm/lucide-static@0.468.0/icons/arrow-right.svg",
+    "strokeWidth": "1.75"
+  },
+  {
+    "name": "arrow-up-right",
+    "icon": "arrow-up-right",
+    "version": "0.468.0",
+    "source": "https://cdn.jsdelivr.net/npm/lucide-static@0.468.0/icons/arrow-up-right.svg",
+    "strokeWidth": "1.75"
+  },
+  {
+    "name": "track",
+    "icon": "train-track",
+    "version": "0.468.0",
+    "source": "https://cdn.jsdelivr.net/npm/lucide-static@0.468.0/icons/train-track.svg",
+    "strokeWidth": "1.75"
+  },
+  {
+    "name": "sparkles",
+    "icon": "sparkles",
+    "version": "0.468.0",
+    "source": "https://cdn.jsdelivr.net/npm/lucide-static@0.468.0/icons/sparkles.svg",
+    "strokeWidth": "1.75"
+  },
+  {
+    "name": "scan",
+    "icon": "scan-line",
+    "version": "0.468.0",
+    "source": "https://cdn.jsdelivr.net/npm/lucide-static@0.468.0/icons/scan-line.svg",
+    "strokeWidth": "1.75"
+  },
+  {
+    "name": "scan-text",
+    "icon": "scan-text",
+    "version": "0.468.0",
+    "source": "https://cdn.jsdelivr.net/npm/lucide-static@0.468.0/icons/scan-text.svg",
+    "strokeWidth": "1.75"
+  },
+  {
+    "name": "monitor",
+    "icon": "monitor",
+    "version": "0.468.0",
+    "source": "https://cdn.jsdelivr.net/npm/lucide-static@0.468.0/icons/monitor.svg",
+    "strokeWidth": "1.75"
+  },
+  {
+    "name": "gauge",
+    "icon": "gauge",
+    "version": "0.468.0",
+    "source": "https://cdn.jsdelivr.net/npm/lucide-static@0.468.0/icons/gauge.svg",
+    "strokeWidth": "1.75"
+  },
+  {
+    "name": "users",
+    "icon": "users",
+    "version": "0.468.0",
+    "source": "https://cdn.jsdelivr.net/npm/lucide-static@0.468.0/icons/users.svg",
+    "strokeWidth": "1.75"
+  },
+  {
+    "name": "seat",
+    "icon": "armchair",
+    "version": "0.468.0",
+    "source": "https://cdn.jsdelivr.net/npm/lucide-static@0.468.0/icons/armchair.svg",
+    "strokeWidth": "1.75"
+  },
+  {
+    "name": "circle",
+    "icon": "circle",
+    "version": "0.468.0",
+    "source": "https://cdn.jsdelivr.net/npm/lucide-static@0.468.0/icons/circle.svg",
+    "strokeWidth": "1.75"
+  },
+  {
+    "name": "circle-dot",
+    "icon": "circle-dot",
+    "version": "0.468.0",
+    "source": "https://cdn.jsdelivr.net/npm/lucide-static@0.468.0/icons/circle-dot.svg",
+    "strokeWidth": "1.75"
+  },
+  {
+    "name": "loader",
+    "icon": "loader-circle",
+    "version": "0.468.0",
+    "source": "https://cdn.jsdelivr.net/npm/lucide-static@0.468.0/icons/loader-circle.svg",
+    "strokeWidth": "1.75"
+  },
+  {
+    "name": "check-plain",
+    "icon": "check",
+    "version": "0.468.0",
+    "source": "https://cdn.jsdelivr.net/npm/lucide-static@0.468.0/icons/check.svg",
+    "strokeWidth": "1.75"
+  },
+  {
+    "name": "filter",
+    "icon": "sliders-horizontal",
+    "version": "0.468.0",
+    "source": "https://cdn.jsdelivr.net/npm/lucide-static@0.468.0/icons/sliders-horizontal.svg",
+    "strokeWidth": "1.75"
+  },
+  {
+    "name": "sun",
+    "icon": "sun",
+    "version": "0.468.0",
+    "source": "https://cdn.jsdelivr.net/npm/lucide-static@0.468.0/icons/sun.svg",
+    "strokeWidth": "1.75"
+  },
+  {
+    "name": "moon",
+    "icon": "moon",
+    "version": "0.468.0",
+    "source": "https://cdn.jsdelivr.net/npm/lucide-static@0.468.0/icons/moon.svg",
+    "strokeWidth": "1.75"
+  },
+  {
+    "name": "star",
+    "icon": "star",
+    "version": "0.468.0",
+    "source": "https://cdn.jsdelivr.net/npm/lucide-static@0.468.0/icons/star.svg",
+    "strokeWidth": "1.75"
+  },
+  {
+    "name": "zap",
+    "icon": "zap",
+    "version": "0.468.0",
+    "source": "https://cdn.jsdelivr.net/npm/lucide-static@0.468.0/icons/zap.svg",
+    "strokeWidth": "1.75"
+  },
+  {
+    "name": "flag",
+    "icon": "flag",
+    "version": "0.468.0",
+    "source": "https://cdn.jsdelivr.net/npm/lucide-static@0.468.0/icons/flag.svg",
+    "strokeWidth": "1.75"
+  },
+  {
+    "name": "milestone",
+    "icon": "milestone",
+    "version": "0.468.0",
+    "source": "https://cdn.jsdelivr.net/npm/lucide-static@0.468.0/icons/milestone.svg",
+    "strokeWidth": "1.75"
+  },
+  {
+    "name": "waypoints",
+    "icon": "waypoints",
+    "version": "0.468.0",
+    "source": "https://cdn.jsdelivr.net/npm/lucide-static@0.468.0/icons/waypoints.svg",
+    "strokeWidth": "1.75"
+  },
+  {
+    "name": "binoculars",
+    "icon": "binoculars",
+    "version": "0.468.0",
+    "source": "https://cdn.jsdelivr.net/npm/lucide-static@0.468.0/icons/binoculars.svg",
+    "strokeWidth": "1.75"
+  },
+  {
+    "name": "sunrise",
+    "icon": "sunrise",
+    "version": "0.468.0",
+    "source": "https://cdn.jsdelivr.net/npm/lucide-static@0.468.0/icons/sunrise.svg",
+    "strokeWidth": "1.75"
+  },
+  {
+    "name": "aperture",
+    "icon": "aperture",
+    "version": "0.468.0",
+    "source": "https://cdn.jsdelivr.net/npm/lucide-static@0.468.0/icons/aperture.svg",
+    "strokeWidth": "1.75"
+  },
+  {
+    "name": "chart",
+    "icon": "chart-no-axes-column",
+    "version": "0.468.0",
+    "source": "https://cdn.jsdelivr.net/npm/lucide-static@0.468.0/icons/chart-no-axes-column.svg",
+    "strokeWidth": "1.75"
+  },
+  {
+    "name": "radio-tower",
+    "icon": "radio-tower",
+    "version": "0.468.0",
+    "source": "https://cdn.jsdelivr.net/npm/lucide-static@0.468.0/icons/radio-tower.svg",
+    "strokeWidth": "1.75"
+  },
+  {
+    "name": "repeat",
+    "icon": "repeat",
+    "version": "0.468.0",
+    "source": "https://cdn.jsdelivr.net/npm/lucide-static@0.468.0/icons/repeat.svg",
+    "strokeWidth": "1.75"
+  },
+  {
+    "name": "compare",
+    "icon": "git-compare-arrows",
+    "version": "0.468.0",
+    "source": "https://cdn.jsdelivr.net/npm/lucide-static@0.468.0/icons/git-compare-arrows.svg",
+    "strokeWidth": "1.75"
+  },
+  {
+    "name": "list",
+    "icon": "list",
+    "version": "0.468.0",
+    "source": "https://cdn.jsdelivr.net/npm/lucide-static@0.468.0/icons/list.svg",
+    "strokeWidth": "1.75"
+  },
+  {
+    "name": "calendar-days",
+    "icon": "calendar-days",
+    "version": "0.468.0",
+    "source": "https://cdn.jsdelivr.net/npm/lucide-static@0.468.0/icons/calendar-days.svg",
+    "strokeWidth": "1.75"
+  },
+  {
+    "name": "circle-x",
+    "icon": "circle-x",
+    "version": "0.468.0",
+    "source": "https://cdn.jsdelivr.net/npm/lucide-static@0.468.0/icons/circle-x.svg",
+    "strokeWidth": "1.75"
+  },
+  {
+    "name": "circle-minus",
+    "icon": "circle-minus",
+    "version": "0.468.0",
+    "source": "https://cdn.jsdelivr.net/npm/lucide-static@0.468.0/icons/circle-minus.svg",
+    "strokeWidth": "1.75"
+  },
+  {
+    "name": "external-link",
+    "icon": "external-link",
+    "version": "0.468.0",
+    "source": "https://cdn.jsdelivr.net/npm/lucide-static@0.468.0/icons/external-link.svg",
+    "strokeWidth": "1.75"
+  },
+  {
+    "name": "more-vertical",
+    "icon": "ellipsis-vertical",
+    "version": "0.468.0",
+    "source": "https://cdn.jsdelivr.net/npm/lucide-static@0.468.0/icons/ellipsis-vertical.svg",
+    "strokeWidth": "1.75"
+  },
+  {
+    "name": "house",
+    "icon": "house",
+    "version": "0.468.0",
+    "source": "https://cdn.jsdelivr.net/npm/lucide-static@0.468.0/icons/house.svg",
+    "strokeWidth": "1.75"
+  },
+  {
+    "name": "signpost",
+    "icon": "signpost",
+    "version": "0.468.0",
+    "source": "https://cdn.jsdelivr.net/npm/lucide-static@0.468.0/icons/signpost.svg",
+    "strokeWidth": "1.75"
+  },
+  {
+    "name": "bookmark",
+    "icon": "bookmark",
+    "version": "0.468.0",
+    "source": "https://cdn.jsdelivr.net/npm/lucide-static@0.468.0/icons/bookmark.svg",
+    "strokeWidth": "1.75"
+  },
+  {
+    "name": "compass",
+    "icon": "compass",
+    "version": "0.468.0",
+    "source": "https://cdn.jsdelivr.net/npm/lucide-static@0.468.0/icons/compass.svg",
+    "strokeWidth": "1.75"
+  },
+  {
+    "name": "timer",
+    "icon": "timer",
+    "version": "0.468.0",
+    "source": "https://cdn.jsdelivr.net/npm/lucide-static@0.468.0/icons/timer.svg",
+    "strokeWidth": "1.75"
+  },
+  {
+    "name": "hourglass",
+    "icon": "hourglass",
+    "version": "0.468.0",
+    "source": "https://cdn.jsdelivr.net/npm/lucide-static@0.468.0/icons/hourglass.svg",
+    "strokeWidth": "1.75"
+  },
+  {
+    "name": "eye",
+    "icon": "eye",
+    "version": "0.468.0",
+    "source": "https://cdn.jsdelivr.net/npm/lucide-static@0.468.0/icons/eye.svg",
+    "strokeWidth": "1.75"
+  },
+  {
+    "name": "ruler",
+    "icon": "ruler",
+    "version": "0.468.0",
+    "source": "https://cdn.jsdelivr.net/npm/lucide-static@0.468.0/icons/ruler.svg",
+    "strokeWidth": "1.75"
+  },
+  {
+    "name": "navigation",
+    "icon": "navigation",
+    "version": "0.468.0",
+    "source": "https://cdn.jsdelivr.net/npm/lucide-static@0.468.0/icons/navigation.svg",
+    "strokeWidth": "1.75"
+  },
+  {
+    "name": "clipboard",
+    "icon": "clipboard-list",
+    "version": "0.468.0",
+    "source": "https://cdn.jsdelivr.net/npm/lucide-static@0.468.0/icons/clipboard-list.svg",
+    "strokeWidth": "1.75"
+  },
+  {
+    "name": "sort",
+    "icon": "arrow-up-down",
+    "version": "0.468.0",
+    "source": "https://cdn.jsdelivr.net/npm/lucide-static@0.468.0/icons/arrow-up-down.svg",
+    "strokeWidth": "1.75"
   }
 ]

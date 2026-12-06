@@ -18,6 +18,7 @@ from app.tools import _rt12306 as rt
 from app.tools._rt12306 import Realtime12306Error
 from app.tools._http import format_error
 from app.tools.base import Tool, ToolResult
+from app.rail_code import is_passenger_code
 from app.ticket_copy import AVAILABLE_TRAIN_COUNT, AVAILABILITY_SNAPSHOT, join_clause, seat_label
 
 
@@ -196,6 +197,8 @@ class TicketQueryTool(Tool):
         # 用户给了时间表述但无法识别 → 如实说明已按今天查询，绝不静默替换
         date_warn = date_note(raw_date, date_str)
         train_filter = (params.get("train") or "").strip().upper()
+        if os.environ.get("APP_VARIANT", "main").lower() != "lm" and train_filter and not is_passenger_code(train_filter, date_str):
+            return ToolResult(ok=False, status="error", error="该标识不属于已支持的客运车次，无法查询余票")
         limit = int(params.get("limit") or 10)
         # 过滤条件由检索层从用户原话解析后传入（如"晚上"→after_time=17:00、"二等座"→seat=second_class）
         want_filters = {
@@ -257,7 +260,7 @@ class TicketQueryTool(Tool):
         trains, applied = _apply_filters(trains, want_filters)
 
         if not trains:
-            empty_meta = dict(data={"availability_status": "empty", "from_station": from_name,
+            empty_meta = dict(status="empty", data={"availability_status": "empty", "trains": [], "from_station": from_name,
                                    "to_station": to_name, "train_date": date_str},
                               sources=["https://kyfw.12306.cn/otn/leftTicket/queryI"], fetched_at=sampled_at) if os.environ.get("APP_VARIANT", "main").lower() != "lm" else {}
             presale = _presale_hint(date_str)

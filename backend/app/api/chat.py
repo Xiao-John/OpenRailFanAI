@@ -1,142 +1,171 @@
-"""聊天路由。
-
-- POST /api/chat           块式：一次返回完整 PipelineResult（供测试/兼容）。
-- POST /api/chat/stream    流式(SSE)：逐事件推送——阶段进度 → think 增量 → 回答增量 → done。
-
-多轮上下文
-    请求体可带 `history`（此前已完成的消息，不含本次 message）。
-    三层流水线（意图/抽取/生成）都会使用它。
-
-暂停输出
-    前端用 AbortController 中断 fetch；服务端在每个事件前检查
-    `request.is_disconnected()`，一旦客户端断开立即停止（同时释放 LLM 流），
-    避免继续消耗 token。前端保留已渲染的部分文本。
-"""
+"""HTTP adapters for the shared chat event runtime."""
 from __future__ import annotations
 
 import asyncio
+from contextlib import suppress
 import json
 import logging
 import os
 import re
-from fastapi import APIRouter, Request
+
+from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import StreamingResponse
 
-from app.models import ChatRequest, PipelineResult
-from app.pipeline import orchestrator
-from app.personal_memory import memory_context
+from app.agent_v2.access import local_capabilities
+from app.api.local import local_mutation
+from app.models import ChatRequest
+from app.memory_v2.context import memory_request
+from app.assistant_profile.context import profile_scope
+from app.assistant_profile.store import default_profile
+from app.assistant_personality.context import personality_scope
+from app.assistant_personality.store import default_snapshot
 
 _log = logging.getLogger("railfan.api")
-
 router = APIRouter(tags=["chat"])
 
 
-def _to_history(req: ChatRequest) -> list[dict]:
-    """ChatRequest.history → orchestrator 需要的 list[dict]。"""
-    return [{"role": m.role, "content": m.content} for m in req.history]
+def _runtime():
+    # LM migration remains explicit; Main does not import the legacy pipeline.
+    if os.environ.get("APP_VARIANT", "main").lower() == "lm":
+        from app.pipeline import orchestrator
+        return orchestrator
+    from app.agent_v2 import runtime
+    return runtime
 
 
-def _safe_label(value: Optional[str], *, max_len: int = 32) -> str:
-    """净化进入日志的用户可控字段。
-
-    `session_id` 由前端提供，若原样写日志可注入换行伪造日志行（实测可复现）；
-    这里统一剥离控制字符并限制长度。
-    """
-    if not value:
-        return "-"
-    cleaned = re.sub(r"[\x00-\x1f\x7f]", "", str(value))[:max_len]
-    return cleaned or "-"
+def _arguments(req: ChatRequest) -> dict:
+    values = dict(history=[m.dict() for m in req.history], llm=req.llm_spec(),
+                  display_action=req.display_action, client_capabilities=req.client_capabilities)
+    if os.environ.get("APP_VARIANT", "main").lower() != "lm":
+        values.update(ui_context=req.ui_context.dict() if req.ui_context else None, session_id=req.session_id)
+    return values
 
 
-@router.post("/chat", response_model=PipelineResult)
-async def chat(req: ChatRequest) -> PipelineResult:
-    """块式接口：一次返回完整结果（测试/兼容用）。"""
+def _safe_label(value: str | None, *, max_len: int = 32) -> str:
+    return re.sub(r"[\x00-\x1f\x7f]", "", value or "")[:max_len] or "-"
+
+
+def _local_access(request):
+    if request is None or getattr(request, "client", None) is None:
+        return False
+    try:
+        local_mutation(request)
+    except HTTPException:
+        return False
+    return True
+
+
+def _memory_scope(req, request):
+    if req.memory_mode == "off":
+        return memory_request(None)
+    if os.environ.get("APP_VARIANT", "main").lower() == "lm":
+        raise HTTPException(422, "此版本未提供本机记忆服务")
+    if not _local_access(request):
+        raise HTTPException(403, "本机记忆仅允许本机同源请求")
+    return memory_request(req.message, req.session_id, req.memory_exclude_ids)
+
+
+@router.post("/chat", response_model=None)
+async def chat(req: ChatRequest, request: Request = None) -> dict:
+    """Collect the same runtime used by SSE, retaining the complete done contract."""
     _log.info("chat(block) session=%s", _safe_label(req.session_id))
-    with memory_context(req.personal_memory):
-        return await orchestrator.run(req.message, history=_to_history(req), llm=req.llm_spec(), display_action=req.display_action, client_capabilities=req.client_capabilities)
+    with _memory_scope(req, request), local_capabilities(_local_access(request)), profile_scope(_local_access(request)), personality_scope(_local_access(request)):
+        result = await _runtime().run(req.message, **_arguments(req))
+    return result.dict() if hasattr(result, "dict") else result
 
 
 def _sse_encode(event: dict) -> str:
-    """把一个事件 dict 编码为一条 SSE `data:` 行（并以空行结束）。"""
     return "data: " + json.dumps(event, ensure_ascii=False) + "\n\n"
 
 
 @router.post("/chat/stream")
 async def chat_stream(req: ChatRequest, request: Request) -> StreamingResponse:
-    """流式接口(SSE)：阶段进度 + 思考增量 + 回答增量 + 结束计费事件。
-
-    客户端断开（用户点“停止”或关闭页面）时立即停止生成。
-    """
     _log.info("chat(stream) session=%s", _safe_label(req.session_id))
-    history = _to_history(req)
-
-    async def _gen():
-        agen = orchestrator.run_stream(req.message, history=history, llm=req.llm_spec(), display_action=req.display_action, client_capabilities=req.client_capabilities)
-        completed = False
-        try:
-            async for event in agen:
-                # 客户端已断开 → 停止生成（释放 LLM 流，不再消耗 token）
-                if await request.is_disconnected():
-                    _log.info("客户端断开，提前停止生成")
-                    break
-                yield _sse_encode(event)
-                if event.get("type") in ("done", "error"):
-                    completed = True
-        except asyncio.CancelledError:
-            # 服务端/客户端取消：安静退出，交由 aclose 释放上游资源
-            _log.info("生成被取消（客户端中断）")
-            raise
-        except Exception as e:  # noqa: BLE001
-            _log.exception("SSE 生成异常: %s", e)
-            yield _sse_encode({"type": "error", "message": f"服务异常：{type(e).__name__}"})
-        finally:
-            # 确保上游 LLM 异步生成器被关闭（触发 httpx 流释放）。
-            # 早期关闭可能让上游抛 GeneratorExit/RuntimeError，这里吞掉，
-            # 避免"用户停止"时在日志里刷出无意义的堆栈。
-            try:
-                await agen.aclose()
-            except (GeneratorExit, RuntimeError):
-                pass
-            except Exception:  # noqa: BLE001
-                _log.debug("关闭上游生成器时出现异常", exc_info=True)
-            if not completed:
-                _log.debug("流式生成未正常完成（可能被用户停止）")
+    _memory_scope(req, request)  # Validate local-only selection before starting SSE.
 
     async def gen():
-        stream = _gen()
+        identity_state = {}
+        personality_state = {}
+        owner = asyncio.current_task()
+        disconnected = False
+        completed = False
+        snapshot = {"answer": "", "thinking": "", "display_results": [], "tool_steps": [],
+                    "sources": [], "usage": {}, "usage_available": False, "latency_ms": 0, "answer_policy": "knowledge"}
+
+        async def watch_disconnect():
+            nonlocal disconnected
+            while True:
+                if await request.is_disconnected():
+                    disconnected = True
+                    owner.cancel()
+                    return
+                await asyncio.sleep(0.025)
+
+        watcher = asyncio.create_task(watch_disconnect())
+        stream = _runtime().run_stream(req.message, **_arguments(req))
         try:
             while True:
                 try:
-                    # 不把 ContextVar token 持有到 yield 之后，允许跨任务取消。
-                    with memory_context(req.personal_memory):
+                    # Context is copied into the runtime's request task on first iteration.
+                    with _memory_scope(req, request), local_capabilities(_local_access(request)), profile_scope(_local_access(request), identity_state), personality_scope(_local_access(request), personality_state):
                         event = await stream.__anext__()
                 except StopAsyncIteration:
                     break
-                yield event
+                kind = event.get("type")
+                if kind == "assistant_profile":
+                    snapshot["assistant"] = event["profile"]
+                elif kind == "assistant_personality":
+                    snapshot["personality"] = event["personality"]
+                elif kind in {"answer", "thinking", "think"}:
+                    key = "answer" if kind == "answer" else "thinking"
+                    snapshot[key] += str(event.get("delta") or "")
+                elif kind == "replace":
+                    snapshot["answer"] = str(event.get("text") or "")
+                elif kind == "display_result" and isinstance(event.get("card"), dict):
+                    snapshot["display_results"].append(event["card"])
+                elif kind in {"tool_call", "tool_result"}:
+                    step = {k: v for k, v in event.items() if k != "type"}
+                    if kind == "tool_call":
+                        step["status"] = "running"
+                    previous = next((s for s in snapshot["tool_steps"] if s.get("call_id") == step.get("call_id")), None)
+                    if previous is None:
+                        snapshot["tool_steps"].append(step)
+                    else:
+                        previous.update(step)
+                    snapshot["sources"] = list(dict.fromkeys([*snapshot["sources"], *event.get("sources", [])]))
+                yield _sse_encode(event)
+                if kind == "done":
+                    completed = True
+                    break
+            if not completed and not disconnected:
+                message = "生成提前结束；已取得的结果已保留。"
+                yield _sse_encode({"type": "error", "message": message, "category": "internal"})
+                yield _sse_encode({"type": "done", **snapshot, "assistant": identity_state.get("profile", default_profile()), "personality": {k:personality_state.get("personality", default_snapshot())[k] for k in ("revision","sha256","is_default")}, "error": message, "error_category": "internal"})
+        except asyncio.CancelledError:
+            if not disconnected:
+                raise
+        except Exception:
+            # Exception bodies may contain upstream credentials or content.
+            _log.warning("chat stream failed")
+            if not completed and not disconnected:
+                message = "生成暂时不可用；已取得的结果已保留。"
+                yield _sse_encode({"type": "error", "message": message, "category": "internal"})
+                yield _sse_encode({"type": "done", **snapshot, "assistant": identity_state.get("profile", default_profile()), "personality": {k:personality_state.get("personality", default_snapshot())[k] for k in ("revision","sha256","is_default")}, "error": message, "error_category": "internal"})
         finally:
-            with memory_context(req.personal_memory):
-                await stream.aclose()
+            watcher.cancel()
+            with suppress(asyncio.CancelledError):
+                await watcher
+            await stream.aclose()
 
-    return StreamingResponse(
-        gen(),
-        media_type="text/event-stream",
-        headers={
-            "Cache-Control": "no-cache",
-            "X-Accel-Buffering": "no",
-            "Connection": "keep-alive",
-        },
-    )
+    return StreamingResponse(gen(), media_type="text/event-stream", headers={
+        "Cache-Control": "no-cache", "X-Accel-Buffering": "no", "Connection": "keep-alive",
+    })
 
 
 @router.get("/sessions")
 async def sessions_info() -> dict:
-    """会话能力自述（前端用于探测是否支持多轮上下文）。"""
-    return {
-        **({"supported_client_capabilities": ["ticket_fare_availability_v1"]} if os.environ.get("APP_VARIANT", "main").lower() != "lm" else {}),
-        "multi_turn": True,
-        "cancellable": True,
-        "max_history_turns": 6,
-        # 无需登录：对话匿名可用（不引入账户与计费）
-        "auth_required": False,
-        "billing_enabled": False,
-    }
+    capabilities = []
+    if os.environ.get("APP_VARIANT", "main").lower() != "lm":
+        capabilities = ["ticket_fare_availability_v1", "agent_v2", "rail_code_lookup_v1", "display_schema_v2", "ui_context_v1", "station_screen_v2", "rail_route_v2", "raillog_v1", "ocr_extract_v1", "spotting_window_v1", "transfer_plan_v1", "interaction_timing_v1", "capability_stream_v1", "personal_memory_v2", "assistant_profile_v1", "assistant_personality_v1", "prompt_bundle_v1"]
+    return {**({"supported_client_capabilities": capabilities} if capabilities else {}), "multi_turn": True,
+            "cancellable": True, "max_history_turns": 6, "auth_required": False, "billing_enabled": False}

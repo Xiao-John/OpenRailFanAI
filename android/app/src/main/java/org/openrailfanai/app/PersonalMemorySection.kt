@@ -1,144 +1,751 @@
 package org.openrailfanai.app
 
-import androidx.compose.ui.draw.clip
-
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.widget.Toast
+import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.text.BasicText
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.CancellationException
+import org.json.JSONObject
+
+private val KIND_OPTIONS = listOf(
+    "preference" to "偏好",
+    "profile" to "资料",
+    "plan" to "计划",
+    "note" to "备注",
+)
 
 @Composable
-internal fun PersonalMemorySection(settings: MainSettingsRepository, baseUrl: String) {
+internal fun PersonalMemorySection(
+    settings: MainSettingsRepository,
+    baseUrl: String,
+    sessionId: String? = null,
+    onSettingsChanged: ((Boolean) -> Unit)? = null,
+) {
     val context = LocalContext.current
-    val store = remember { PersonalMemoryStore(context) }
-    val client = remember(baseUrl) { MemorySummaryClient(baseUrl) }
+    val repo = remember(baseUrl) { MemoryV2Repository(baseUrl) }
     val scope = rememberCoroutineScope()
-    var enabled by remember { mutableStateOf(store.enabled) }
-    var revision by remember { mutableStateOf(store.revision) }
-    var draft by remember { mutableStateOf("") }
+
+    var enabled by remember { mutableStateOf(false) }
+    var revision by remember { mutableStateOf(0L) }
+    var records by remember { mutableStateOf<List<MemoryRecordItem>?>(null) }
+    var includeArchived by remember { mutableStateOf(false) }
+    var busy by remember { mutableStateOf(false) }
+
+    var draftKind by remember { mutableStateOf("preference") }
+    var draftText by remember { mutableStateOf("") }
+    var draftExpires by remember { mutableStateOf("") }
+
     var message by remember { mutableStateOf("") }
     var summary by remember { mutableStateOf("") }
-    var loading by remember { mutableStateOf(false) }
+    var summaryRevision by remember { mutableStateOf<Long?>(null) }
+    var loadingSummary by remember { mutableStateOf(false) }
     var confirmSummary by remember { mutableStateOf(false) }
     var confirmClear by remember { mutableStateOf(false) }
     var showRecords by remember { mutableStateOf(false) }
-    var job by remember { mutableStateOf<Job?>(null) }
+    var editingRecord by remember { mutableStateOf<MemoryRecordItem?>(null) }
+
+    var summaryJob by remember { mutableStateOf<Job?>(null) }
     var generation by remember { mutableStateOf(0L) }
-    val rows = remember(revision) { runCatching { store.records() }.getOrNull() }
-    DisposableEffect(client) { onDispose { client.cancel(); job?.cancel() } }
-    fun invalidate() {
-        generation++; client.cancel(); job?.cancel(); loading = false; summary = ""; revision = store.revision
+
+    fun invalidateSummary() {
+        generation++
+        repo.cancelSummary()
+        summaryJob?.cancel()
+        loadingSummary = false
+        summary = ""
+        summaryRevision = null
     }
-    fun applyEnabled(value: Boolean) {
-        runCatching { store.setEnabled(value); enabled = value; invalidate(); message = if (value) "已开启；可保存消息或使用“记住：内容”。" else "已关闭，后续对话不再附带记忆；已有记忆保留，可单独清空。" }
-            .onFailure { message = "无法保存记忆开关，请重试。" }
-    }
-    SettingsCard("个人记忆", "默认关闭。开启后，相关记忆会随提问发送给当前模型服务商；只保存你明确选定的内容。") {
-        // 与“记住 API Key”“图片”保持一致：整行提供点击与开关语义，滑块只负责拖动。
-        Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(RoundedCornerShape(12.dp))
-            .toggleable(value = enabled, enabled = true, role = Role.Switch) { applyEnabled(it) }
-            .padding(vertical = 8.dp),
-            horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-            BasicText("启用跨对话记忆", Modifier.weight(1f), style = TextStyle(color = NativeColors.ink, fontSize = 16.sp))
-            SettingsSwitch(enabled, true) { applyEnabled(it) }
-        }
-        BasicText(if (rows == null) "记忆文件无法读取，原文件未改动。" else "本机已保存 ${rows.length()} 条；不会自动收集全部聊天。", style = TextStyle(color = NativeColors.muted, fontSize = 14.sp))
-        if (enabled) {
-            Field("添加一条明确记忆", draft, multiline = true) { draft = it }
-            SettingsButton("保存这条记忆", Modifier.fillMaxWidth(), enabled = draft.isNotBlank() && !loading) {
-                runCatching { store.remember(draft, "用户在设置中明确保存"); draft = ""; invalidate(); message = "已保存到本机。" }
-                    .onFailure { message = it.message ?: "保存失败，原记忆保留。" }
-            }
-        }
-        SettingsButton(if (loading) "正在重新读取并总结…" else "查看记忆总结", Modifier.fillMaxWidth(), enabled = enabled && !loading && rows != null && rows.length() > 0) { confirmSummary = true }
-        if (loading) SettingsButton("取消总结", Modifier.fillMaxWidth()) { invalidate(); message = "已取消；已经发往服务商的内容无法撤回。" }
-        BasicText("开关只控制跨对话记忆，当前对话历史仍正常使用。总结由当前已保存的模型按需生成，不是全部原始记录，也不会替换记忆文件。", style = TextStyle(color = NativeColors.muted, fontSize = 14.sp))
-        if (summary.isNotBlank()) {
-            BasicText("本次模型总结", style = TextStyle(color = NativeColors.ink, fontSize = 17.sp))
-            MarkdownAnswer(summary, Modifier.fillMaxWidth())
-        }
-        SettingsButton(if (showRecords) "收起原始记录管理" else "管理原始记录", Modifier.fillMaxWidth(), enabled = rows != null) { showRecords = !showRecords }
-        if (showRecords && rows != null) for (i in 0 until rows.length()) {
-            val row = rows.getJSONObject(i)
-            BasicText(row.optString("text"), style = TextStyle(color = NativeColors.ink, fontSize = 15.sp))
-            BasicText("${row.optString("source")} · ${row.optString("saved_at")}", style = TextStyle(color = NativeColors.muted, fontSize = 13.sp))
-            SettingsButton("删除此条", Modifier.fillMaxWidth()) {
-                runCatching { store.remove(row.getString("id")); invalidate(); message = "已删除。" }.onFailure { message = "删除失败，请重试。" }
-            }
-        }
-        SettingsButton("清空全部记忆", Modifier.fillMaxWidth(), enabled = rows == null || rows.length() > 0) { confirmClear = true }
-        if (message.isNotBlank()) BasicText(message, style = TextStyle(color = NativeColors.muted, fontSize = 14.sp))
-    }
-    if (confirmSummary) Dialog(onDismissRequest = { confirmSummary = false }) {
-        SettingsCard("由当前模型总结记忆", "本次将重新读取本机全部记忆，并发送给当前已保存的模型服务商；会产生模型用量。仅在你确认后发送。") {
-            BasicText("只将记忆作为总结资料，不额外读取聊天或附件；密钥仅用于模型认证。总结可能有遗漏，原始记忆不会被修改。", style = TextStyle(color = NativeColors.muted, fontSize = 14.sp))
-            SettingsButton("确认读取并生成总结", Modifier.fillMaxWidth(), primary = true) {
-                confirmSummary = false
-                val spec = settings.requestLlmSpec()
-                if (spec == null) message = "请先保存并选择一个对话模型。" else {
-                    summary = ""; message = ""; loading = true
-                    val epoch = store.revision
-                    val callId = ++generation
-                    job = scope.launch {
-                        try {
-                            // 在执行时读取磁盘快照，不使用设置页打开时的列表或旧总结。
-                            val answer = withContext(Dispatchers.IO) { client.summarize(store.summarySnapshot(), spec) }
-                            if (generation == callId && store.enabled && store.revision == epoch) summary = answer
-                        } catch (cancelled: CancellationException) { throw cancelled }
-                        catch (_: Exception) { if (generation == callId && store.revision == epoch) message = "生成失败；原记忆保留。请检查当前模型连接及上下文窗口。" }
-                        finally { if (generation == callId) loading = false }
-                    }
+
+    fun refreshAll(archived: Boolean = includeArchived) {
+        scope.launch {
+            busy = true
+            val res = runCatching {
+                withContext(Dispatchers.IO) {
+                    val s = repo.getSettings()
+                    val list = repo.listRecords(sessionId = sessionId, includeArchived = archived)
+                    s to list
                 }
             }
-            SettingsButton("取消", Modifier.fillMaxWidth()) { confirmSummary = false }
+            busy = false
+            res.onSuccess { (s, list) ->
+                val changed = s.revision != revision || s.enabled != enabled
+                enabled = s.enabled
+                revision = list.revision
+                records = list.records
+                if (changed) {
+                    if (summaryRevision != null && summaryRevision != list.revision) {
+                        summary = ""
+                        summaryRevision = null
+                    }
+                    onSettingsChanged?.invoke(s.enabled)
+                }
+            }.onFailure { err ->
+                message = err.message ?: "无法读取本机记忆库。"
+            }
         }
     }
-    if (confirmClear) Dialog(onDismissRequest = { confirmClear = false }) {
-        SettingsCard("清空全部记忆？", "仅删除本机记忆；不会删除历史对话，也不能撤回已经发送给模型服务商的内容。") {
-            SettingsButton("确认清空", Modifier.fillMaxWidth(), primary = true) {
-                runCatching { store.clear(); invalidate(); message = "记忆已清空。" }.onFailure { message = "清空失败，请重试。" }
-                confirmClear = false
+
+    LaunchedEffect(baseUrl, sessionId) {
+        refreshAll(includeArchived)
+    }
+
+    DisposableEffect(repo) {
+        onDispose {
+            repo.cancelSummary()
+            summaryJob?.cancel()
+        }
+    }
+
+    fun applyEnabled(value: Boolean) {
+        scope.launch {
+            busy = true
+            val res = runCatching {
+                withContext(Dispatchers.IO) { repo.setEnabled(value, confirmed = true) }
             }
-            SettingsButton("取消", Modifier.fillMaxWidth()) { confirmClear = false }
+            busy = false
+            res.onSuccess { s ->
+                enabled = s.enabled
+                revision = s.revision
+                invalidateSummary()
+                onSettingsChanged?.invoke(s.enabled)
+                message = if (s.enabled) {
+                    "已开启本机个人记忆（rev ${s.revision}）；可保存消息或使用“记住：内容”。"
+                } else {
+                    "已关闭，后续对话将发送 memory_mode=off；已有记忆保留，仍可查看、编辑、导出或清空。"
+                }
+            }.onFailure { err ->
+                message = err.message ?: "无法保存记忆开关，请重试。"
+            }
+        }
+    }
+
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        RailSectionHeader("个人记忆 v2")
+        RailCard(contentPadding = PaddingValues(16.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                RailCardHeader(
+                    title = "个人记忆",
+                    icon = "bookmark",
+                    tone = RailTone.ACCENT,
+                    subtitle = "默认关闭。开启后，相关记忆会随提问发送给当前模型服务商；只保存你明确确认的内容。",
+                    trailing = {
+                        RailStatusPill(
+                            text = if (enabled) "rev $revision" else "已关闭",
+                            tone = if (enabled) RailTone.POSITIVE else RailTone.NEUTRAL,
+                            dot = enabled,
+                        )
+                    },
+                )
+                Row(
+                    Modifier.fillMaxWidth().heightIn(min = 52.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .toggleable(value = enabled, enabled = !busy, role = Role.Switch) { applyEnabled(it) }
+                        .padding(vertical = 6.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    BasicText("启用跨对话记忆", Modifier.weight(1f), style = RailTheme.bodyStyle().copy(fontWeight = FontWeight.Medium))
+                    Spacer(Modifier.width(12.dp))
+                    SettingsSwitch(enabled, !busy) { applyEnabled(it) }
+                }
+                val list = records
+                BasicText(
+                    if (list == null) "正在读取本机记忆库…" else "当前可见 ${list.size} 条（库版本 rev $revision）；不会自动收集全部聊天。",
+                    style = RailTheme.tabularStyle(RailTheme.inkSecondary, sizeSp = 13f, weight = FontWeight.Normal),
+                )
+
+                Row(
+                    Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    KIND_OPTIONS.forEach { (key, label) ->
+                        RailChip(
+                            label = label,
+                            selected = draftKind == key,
+                            onClick = { draftKind = key },
+                            enabled = !busy,
+                        )
+                    }
+                }
+                Field("添加一条明确记忆", draftText, multiline = true) { draftText = it }
+                if (draftKind == "plan") {
+                    Field("计划有效截止日期（必填，如 2026-12-31）", draftExpires) { draftExpires = it }
+                }
+                RailButton(
+                    label = "确认并保存这条记忆",
+                    onClick = {
+                        scope.launch {
+                            busy = true
+                            val res = runCatching {
+                                withContext(Dispatchers.IO) {
+                                    repo.createAndConfirm(
+                                        sessionId = sessionId.orEmpty().ifBlank { "settings" },
+                                        text = draftText,
+                                        kind = draftKind,
+                                        source = "user",
+                                        scope = "global",
+                                        expiresAt = draftExpires.takeIf { draftKind == "plan" || it.isNotBlank() },
+                                    )
+                                }
+                            }
+                            busy = false
+                            res.onSuccess { confirmed ->
+                                draftText = ""
+                                draftExpires = ""
+                                revision = confirmed.storeRevision
+                                invalidateSummary()
+                                message = "已保存到本机记忆（rev ${confirmed.storeRevision}）。"
+                                refreshAll(includeArchived)
+                            }.onFailure { err ->
+                                message = err.message ?: "保存失败，原记忆保留。"
+                            }
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                    style = RailButtonStyle.TONAL,
+                    icon = "check",
+                    enabled = draftText.isNotBlank() && !busy && !loadingSummary,
+                )
+
+                RailButton(
+                    label = if (loadingSummary) "正在读取最新快照并总结…" else "查看记忆总结",
+                    onClick = { confirmSummary = true },
+                    modifier = Modifier.fillMaxWidth(),
+                    style = RailButtonStyle.TONAL,
+                    icon = if (loadingSummary) "loader" else "sparkles",
+                    enabled = enabled && !loadingSummary && !busy && (list?.isNotEmpty() == true),
+                )
+                if (loadingSummary) {
+                    RailButton(
+                        label = "取消总结",
+                        onClick = { invalidateSummary(); message = "已取消；已经发往服务商的内容无法撤回。" },
+                        modifier = Modifier.fillMaxWidth(),
+                        style = RailButtonStyle.GHOST,
+                        compact = true,
+                    )
+                }
+                BasicText(
+                    "总结按需读取当前未归档快照并校验版本；若总结期间发生编辑、关闭或清空，旧摘要会被自动丢弃。",
+                    style = RailTheme.captionStyle(),
+                )
+
+                if (summary.isNotBlank()) {
+                    Column(
+                        Modifier.fillMaxWidth()
+                            .clip(RoundedCornerShape(RailTheme.controlRadius))
+                            .background(RailTheme.surfaceVariant)
+                            .padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            BasicText("本次模型总结", Modifier.weight(1f), style = RailTheme.titleStyle())
+                            summaryRevision?.let { RailStatusPill("rev $it", tone = RailTone.VIOLET) }
+                        }
+                        MarkdownAnswer(summary, Modifier.fillMaxWidth())
+                    }
+                }
+
+                RailDivider()
+
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    RailButton(
+                        label = if (showRecords) "收起记录" else "管理记录",
+                        onClick = {
+                            showRecords = !showRecords
+                            if (showRecords) refreshAll(includeArchived)
+                        },
+                        modifier = Modifier.weight(1f),
+                        style = RailButtonStyle.GHOST,
+                        icon = if (showRecords) "chevron-up" else "list",
+                        compact = true,
+                    )
+                    RailButton(
+                        label = "导出 JSON",
+                        onClick = {
+                            scope.launch {
+                                val res = runCatching { withContext(Dispatchers.IO) { repo.exportJson() } }
+                                res.onSuccess { json ->
+                                    val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                                    cm.setPrimaryClip(ClipData.newPlainText("OpenRailFanAI Memory v2", json))
+                                    Toast.makeText(context, "已复制当前本机记忆导出 JSON", Toast.LENGTH_SHORT).show()
+                                }.onFailure { err ->
+                                    message = err.message ?: "导出失败。"
+                                }
+                            }
+                        },
+                        style = RailButtonStyle.GHOST,
+                        icon = "copy",
+                        compact = true,
+                    )
+                }
+
+                if (showRecords && list != null) {
+                    Row(
+                        Modifier.fillMaxWidth().heightIn(min = 44.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .toggleable(value = includeArchived, enabled = !busy, role = Role.Switch) { next ->
+                                includeArchived = next
+                                refreshAll(next)
+                            }
+                            .padding(horizontal = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        BasicText("显示已归档记录", style = RailTheme.labelStyle(RailTheme.inkSecondary))
+                        SettingsSwitch(includeArchived, !busy) { next ->
+                            includeArchived = next
+                            refreshAll(next)
+                        }
+                    }
+
+                    if (list.isEmpty()) {
+                        RailEmptyState(
+                            icon = "bookmark",
+                            title = "暂无记忆记录",
+                            body = "你可以在上方手动添加，或在聊天中点选消息旁边的“记忆”图标。",
+                        )
+                    } else {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            list.forEach { row ->
+                                Column(
+                                    Modifier.fillMaxWidth()
+                                        .clip(RoundedCornerShape(RailTheme.controlRadius))
+                                        .background(RailTheme.surfaceVariant)
+                                        .padding(12.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    Row(
+                                        Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    ) {
+                                        RailStatusPill(MemoryV2Repository.kindLabel(row.kind), tone = RailTone.ACCENT)
+                                        if (row.archived) RailStatusPill("已归档", tone = RailTone.NEUTRAL)
+                                        if (row.scope == "session") RailStatusPill("仅本会话", tone = RailTone.INFO)
+                                        Spacer(Modifier.weight(1f))
+                                        BasicText(
+                                            "rev ${row.revision}",
+                                            style = RailTheme.tabularStyle(RailTheme.inkTertiary, sizeSp = 11.5f, weight = FontWeight.Normal),
+                                        )
+                                    }
+                                    BasicText(row.text, style = RailTheme.bodyStyle())
+                                    val metaParts = buildList {
+                                        add(MemoryV2Repository.sourceLabel(row.source))
+                                        row.expiresAt?.let { add("截止 ${it.take(10)}") }
+                                        row.updatedAt?.let { add(it.take(16).replace('T', ' ')) }
+                                    }
+                                    BasicText(metaParts.joinToString(" · "), style = RailTheme.captionStyle())
+                                    Row(
+                                        Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    ) {
+                                        RailButton(
+                                            label = "编辑",
+                                            onClick = { editingRecord = row },
+                                            modifier = Modifier.weight(1f),
+                                            style = RailButtonStyle.TONAL,
+                                            icon = "edit",
+                                            compact = true,
+                                            enabled = !busy,
+                                        )
+                                        RailButton(
+                                            label = if (row.archived) "恢复" else "归档",
+                                            onClick = {
+                                                scope.launch {
+                                                    busy = true
+                                                    val res = runCatching {
+                                                        withContext(Dispatchers.IO) {
+                                                            if (row.archived) {
+                                                                repo.updateAndConfirm(
+                                                                    sessionId = sessionId.orEmpty().ifBlank { "settings" },
+                                                                    recordId = row.id,
+                                                                    expectedRevision = row.revision,
+                                                                    fields = JSONObject().put("archived", false),
+                                                                )
+                                                            } else {
+                                                                repo.archiveAndConfirm(
+                                                                    sessionId = sessionId.orEmpty().ifBlank { "settings" },
+                                                                    recordId = row.id,
+                                                                    expectedRevision = row.revision,
+                                                                )
+                                                            }
+                                                        }
+                                                    }
+                                                    busy = false
+                                                    res.onSuccess {
+                                                        invalidateSummary()
+                                                        message = if (row.archived) "已恢复该条记忆。" else "已归档该条记忆。"
+                                                        refreshAll(includeArchived)
+                                                    }.onFailure { err ->
+                                                        message = err.message ?: "操作失败，请刷新重试。"
+                                                        if (err is MemoryConflictException) refreshAll(includeArchived)
+                                                    }
+                                                }
+                                            },
+                                            modifier = Modifier.weight(1f),
+                                            style = RailButtonStyle.GHOST,
+                                            compact = true,
+                                            enabled = !busy,
+                                        )
+                                        RailButton(
+                                            label = "删除",
+                                            onClick = {
+                                                scope.launch {
+                                                    busy = true
+                                                    val res = runCatching {
+                                                        withContext(Dispatchers.IO) {
+                                                            repo.deleteAndConfirm(
+                                                                sessionId = sessionId.orEmpty().ifBlank { "settings" },
+                                                                recordId = row.id,
+                                                                expectedRevision = row.revision,
+                                                            )
+                                                        }
+                                                    }
+                                                    busy = false
+                                                    res.onSuccess {
+                                                        invalidateSummary()
+                                                        message = "已删除该条记忆。"
+                                                        refreshAll(includeArchived)
+                                                    }.onFailure { err ->
+                                                        message = err.message ?: "删除失败，请重试。"
+                                                        if (err is MemoryConflictException) refreshAll(includeArchived)
+                                                    }
+                                                }
+                                            },
+                                            style = RailButtonStyle.DANGER,
+                                            icon = "trash",
+                                            compact = true,
+                                            enabled = !busy,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                RailButton(
+                    label = "清空全部记忆",
+                    onClick = { confirmClear = true },
+                    modifier = Modifier.fillMaxWidth(),
+                    style = RailButtonStyle.DANGER,
+                    icon = "trash",
+                    compact = true,
+                    enabled = !busy && (list == null || list.isNotEmpty()),
+                )
+
+                if (message.isNotBlank()) {
+                    BasicText(
+                        message,
+                        Modifier.fillMaxWidth()
+                            .clip(RoundedCornerShape(RailTheme.controlRadius))
+                            .background(RailTheme.surfaceVariant)
+                            .padding(12.dp),
+                        style = RailTheme.cardBodyStyle(RailTheme.inkSecondary),
+                    )
+                }
+            }
+        }
+    }
+
+    editingRecord?.let { target ->
+        EditMemoryRecordDialog(
+            record = target,
+            onDismiss = { editingRecord = null },
+            onSave = { newKind, newText, newExpires ->
+                editingRecord = null
+                scope.launch {
+                    busy = true
+                    val res = runCatching {
+                        val fields = JSONObject()
+                            .put("kind", newKind)
+                            .put("text", newText.trim())
+                        val normExp = MemoryV2Repository.normalizeExpiryIso(newExpires)
+                        if (newKind == "plan") {
+                            require(!normExp.isNullOrBlank()) { "计划类记忆必须提供有效截止日期" }
+                            fields.put("expires_at", normExp)
+                        } else if (!normExp.isNullOrBlank()) {
+                            fields.put("expires_at", normExp)
+                        }
+                        withContext(Dispatchers.IO) {
+                            repo.updateAndConfirm(
+                                sessionId = sessionId.orEmpty().ifBlank { "settings" },
+                                recordId = target.id,
+                                expectedRevision = target.revision,
+                                fields = fields,
+                            )
+                        }
+                    }
+                    busy = false
+                    res.onSuccess {
+                        invalidateSummary()
+                        message = "已更新记忆（rev ${it.storeRevision}）。"
+                        refreshAll(includeArchived)
+                    }.onFailure { err ->
+                        message = err.message ?: "更新失败，请刷新重试。"
+                        if (err is MemoryConflictException) refreshAll(includeArchived)
+                    }
+                }
+            },
+        )
+    }
+
+    if (confirmSummary) Dialog(onDismissRequest = { confirmSummary = false }) {
+        SettingsSheetDialog(
+            title = "由当前模型总结记忆",
+            subtitle = "本次将重新读取当前未归档记忆快照（rev $revision），并发送给当前已保存的模型服务商；仅在你确认后发送。",
+            icon = "sparkles",
+            tone = RailTone.VIOLET,
+        ) {
+            BasicText(
+                "只将记忆作为总结资料，不读取聊天历史或附件；密钥仅用于本次认证。若总结期间记忆发生变更，旧结果会自动作废。",
+                style = RailTheme.cardBodyStyle(RailTheme.inkSecondary),
+            )
+            RailButton(
+                label = "确认读取并生成总结",
+                onClick = {
+                    confirmSummary = false
+                    val spec = settings.requestLlmSpec()
+                    if (spec == null) {
+                        message = "请先保存并选择一个对话模型。"
+                    } else {
+                        summary = ""
+                        summaryRevision = null
+                        message = ""
+                        loadingSummary = true
+                        val expectedRev = revision
+                        val callId = ++generation
+                        summaryJob = scope.launch {
+                            try {
+                                val res = withContext(Dispatchers.IO) {
+                                    repo.summarize(spec = spec, sessionId = sessionId, expectedRevision = expectedRev)
+                                }
+                                if (generation == callId && enabled) {
+                                    summary = res.summary
+                                    summaryRevision = res.revision
+                                    revision = res.revision
+                                }
+                            } catch (cancelled: CancellationException) {
+                                throw cancelled
+                            } catch (e: MemoryConflictException) {
+                                if (generation == callId) {
+                                    message = e.message ?: "记忆已变更，已丢弃旧摘要。"
+                                    refreshAll(includeArchived)
+                                }
+                            } catch (e: Exception) {
+                                if (generation == callId) {
+                                    message = e.message ?: "生成失败；原记忆保留。请检查当前模型连接及上下文窗口。"
+                                }
+                            } finally {
+                                if (generation == callId) loadingSummary = false
+                            }
+                        }
+                    }
+                },
+                modifier = Modifier.fillMaxWidth(),
+                style = RailButtonStyle.PRIMARY,
+                icon = "sparkles",
+            )
+            RailButton("取消", { confirmSummary = false }, Modifier.fillMaxWidth(), style = RailButtonStyle.GHOST)
+        }
+    }
+
+    if (confirmClear) Dialog(onDismissRequest = { confirmClear = false }) {
+        SettingsSheetDialog(
+            title = "清空全部记忆？",
+            subtitle = "仅删除本机记忆库；不会删除历史对话，也不能撤回已经发送给模型服务商的内容。",
+            icon = "trash",
+            tone = RailTone.DANGER,
+        ) {
+            RailButton(
+                label = "确认清空",
+                onClick = {
+                    confirmClear = false
+                    scope.launch {
+                        busy = true
+                        val res = runCatching { withContext(Dispatchers.IO) { repo.clear(confirmed = true) } }
+                        busy = false
+                        res.onSuccess {
+                            invalidateSummary()
+                            message = "记忆已清空。"
+                            refreshAll(includeArchived)
+                        }.onFailure { err ->
+                            message = err.message ?: "清空失败，请重试。"
+                        }
+                    }
+                },
+                modifier = Modifier.fillMaxWidth(),
+                style = RailButtonStyle.DANGER,
+                icon = "trash",
+            )
+            RailButton("取消", { confirmClear = false }, Modifier.fillMaxWidth(), style = RailButtonStyle.GHOST)
         }
     }
 }
 
 @Composable
-internal fun SaveMessageMemoryDialog(text: String, source: String, onDismiss: () -> Unit) {
-    val context = LocalContext.current
-    val store = remember { PersonalMemoryStore(context) }
-    var value by remember(text) { mutableStateOf(text) }
-    var error by remember { mutableStateOf("") }
+private fun EditMemoryRecordDialog(
+    record: MemoryRecordItem,
+    onDismiss: () -> Unit,
+    onSave: (kind: String, text: String, expiresAt: String) -> Unit,
+) {
+    var kind by remember(record.id) { mutableStateOf(record.kind) }
+    var text by remember(record.id) { mutableStateOf(record.text) }
+    var expires by remember(record.id) { mutableStateOf(record.expiresAt?.take(10).orEmpty()) }
     Dialog(onDismissRequest = onDismiss) {
         Column(Modifier.fillMaxWidth().heightIn(max = 560.dp).verticalScroll(rememberScrollState())) {
-            SettingsCard("记住这条消息", "保存前可以编辑，最多 2000 字。助手回复按历史资料保存，不视作已核实的实时事实。") {
-                if (!store.enabled) BasicText("个人记忆已关闭，请先在设置中开启。", style = TextStyle(color = NativeColors.muted, fontSize = 16.sp))
-                else {
-                    Field("要记住的内容", value, multiline = true) { value = it }
-                    BasicText("${value.length} / 2000 字；开启时可能随后续提问发送给模型。", style = TextStyle(color = NativeColors.muted, fontSize = 14.sp))
-                    SettingsButton("确认记住", Modifier.fillMaxWidth(), primary = true, enabled = value.isNotBlank() && value.length <= 2000) {
-                        runCatching { store.remember(value, source); android.widget.Toast.makeText(context, "已记住，可在设置中管理", android.widget.Toast.LENGTH_SHORT).show(); onDismiss() }
-                            .onFailure { error = it.message ?: "未能保存记忆" }
+            SettingsSheetDialog(
+                title = "编辑记忆",
+                subtitle = "修改将通过草稿确认并递增记录版本（当前 rev ${record.revision}）。",
+                icon = "edit",
+                tone = RailTone.ACCENT,
+            ) {
+                Row(
+                    Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    KIND_OPTIONS.forEach { (key, label) ->
+                        RailChip(label = label, selected = kind == key, onClick = { kind = key })
                     }
                 }
-                if (error.isNotBlank()) BasicText(error, style = TextStyle(color = NativeColors.muted, fontSize = 14.sp))
-                SettingsButton("取消", Modifier.fillMaxWidth(), onClick = onDismiss)
+                Field("记忆内容", text, multiline = true) { text = it }
+                if (kind == "plan") {
+                    Field("计划有效截止日期（必填，如 2026-12-31）", expires) { expires = it }
+                }
+                RailButton(
+                    label = "保存修改",
+                    onClick = { onSave(kind, text, expires) },
+                    modifier = Modifier.fillMaxWidth(),
+                    style = RailButtonStyle.PRIMARY,
+                    icon = "check",
+                    enabled = text.isNotBlank() && (kind != "plan" || expires.isNotBlank()),
+                )
+                RailButton("取消", onDismiss, Modifier.fillMaxWidth(), style = RailButtonStyle.GHOST)
+            }
+        }
+    }
+}
+
+@Composable
+internal fun SaveMessageMemoryDialog(
+    text: String,
+    source: String,
+    baseUrl: String? = null,
+    sessionId: String = "chat",
+    onDismiss: () -> Unit,
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var value by remember(text) { mutableStateOf(text.take(2100)) }
+    var kind by remember { mutableStateOf("note") }
+    var expiresAt by remember { mutableStateOf("") }
+    var saving by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf("") }
+    var memoryEnabled by remember { mutableStateOf<Boolean?>(null) }
+
+    val apiSource = remember(source) {
+        if (source.contains("助手")) "assistant" else "user"
+    }
+
+    LaunchedEffect(baseUrl) {
+        if (!baseUrl.isNullOrBlank()) {
+            memoryEnabled = runCatching {
+                withContext(Dispatchers.IO) { MemoryV2Repository(baseUrl).getSettings().enabled }
+            }.getOrNull()
+        }
+    }
+
+    Dialog(onDismissRequest = onDismiss) {
+        Column(Modifier.fillMaxWidth().heightIn(max = 580.dp).verticalScroll(rememberScrollState())) {
+            SettingsSheetDialog(
+                title = "记住这条消息",
+                subtitle = "保存前可以编辑，最多 2100 字。助手回复按历史资料保存，不视作已核实的实时事实。",
+                icon = "bookmark",
+                tone = RailTone.ACCENT,
+            ) {
+                if (baseUrl.isNullOrBlank()) {
+                    BasicText("本地服务尚未就绪，请稍后再试。", style = RailTheme.bodyStyle(RailTheme.inkSecondary))
+                } else {
+                    if (memoryEnabled == false) {
+                        RailStatusPill("当前跨对话记忆开关关闭；保存后可在设置中开启使用", tone = RailTone.WARNING, icon = "info")
+                    }
+                    Row(
+                        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        KIND_OPTIONS.forEach { (key, label) ->
+                            RailChip(label = label, selected = kind == key, onClick = { kind = key }, enabled = !saving)
+                        }
+                    }
+                    Field("要记住的内容", value, multiline = true) { value = it }
+                    if (kind == "plan") {
+                        Field("计划截止日期（必填，如 2026-12-31）", expiresAt) { expiresAt = it }
+                    }
+                    BasicText(
+                        "${value.length} / 2100 字 · 来源：${MemoryV2Repository.sourceLabel(apiSource)}",
+                        style = RailTheme.tabularStyle(RailTheme.inkSecondary, sizeSp = 12.5f, weight = FontWeight.Normal),
+                    )
+                    RailButton(
+                        label = if (saving) "正在保存…" else "确认记住",
+                        onClick = {
+                            saving = true
+                            error = ""
+                            scope.launch {
+                                val res = runCatching {
+                                    withContext(Dispatchers.IO) {
+                                        MemoryV2Repository(baseUrl).createAndConfirm(
+                                            sessionId = sessionId.ifBlank { "chat" },
+                                            text = value,
+                                            kind = kind,
+                                            source = apiSource,
+                                            scope = "global",
+                                            expiresAt = expiresAt.takeIf { kind == "plan" || it.isNotBlank() },
+                                        )
+                                    }
+                                }
+                                saving = false
+                                res.onSuccess {
+                                    Toast.makeText(context, "已记住，可在设置中管理", Toast.LENGTH_SHORT).show()
+                                    onDismiss()
+                                }.onFailure { err ->
+                                    error = err.message ?: "未能保存记忆"
+                                }
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                        style = RailButtonStyle.PRIMARY,
+                        icon = if (saving) "loader" else "check",
+                        enabled = !saving && value.isNotBlank() && value.length <= 2100 && (kind != "plan" || expiresAt.isNotBlank()),
+                    )
+                }
+                if (error.isNotBlank()) {
+                    RailStatusPill(error, tone = RailTone.DANGER, icon = "circle-x")
+                }
+                RailButton("取消", onDismiss, Modifier.fillMaxWidth(), style = RailButtonStyle.GHOST)
             }
         }
     }

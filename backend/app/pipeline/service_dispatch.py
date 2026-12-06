@@ -11,10 +11,10 @@ import re
 from app.pipeline.extract import Slots
 from app.pipeline.intent import Intent
 from app.pipeline.service_dates import select_dates
-from app.tools._rt12306 import is_train_code
+from app.tools._rt12306 import is_train_code, passenger_code_supported
 
 MAX_TRAINS = 10
-_TRAIN = re.compile(r"(?<![A-Za-z0-9])(?:0?[GDCTZKYSLBN]\d{1,5}[A-Z]?|\d{1,4})(?![A-Za-z0-9])", re.I)
+_TRAIN = re.compile(r"(?<![A-Za-z0-9])(?:0?[GDCTZKYSLBNV]\d{1,5}[A-Z]?|\d{1,4})(?![A-Za-z0-9])", re.I)
 _MODEL = re.compile(r"(?<![A-Za-z0-9])CRH?[0-9A-Za-z-]{2,12}(?![A-Za-z0-9])", re.I)
 _PATTERNS = {
     "schedule": r"时刻表|图定时刻|经停|停靠|站序",
@@ -33,7 +33,7 @@ def train_codes(text: str) -> list[str]:
     codes = []
     for match in _TRAIN.finditer(clean):
         code = match.group(0).upper()
-        if not is_train_code(code) or any(a <= match.start() < b for a, b in models):
+        if not passenger_code_supported(code) or any(a <= match.start() < b for a, b in models):
             continue
         if code.isdigit():
             before, after = clean[:match.start()], clean[match.end():]

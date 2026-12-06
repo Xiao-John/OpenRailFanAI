@@ -16,7 +16,7 @@ class ChatRepository(private val baseUrl: String, context: Context? = null) {
     @Volatile private var activeConnection: HttpURLConnection? = null
     @Volatile private var activeWorker: Thread? = null
     @Volatile private var capabilitiesChecked = false
-    @Volatile private var ticketFareAvailabilitySupported = false
+    @Volatile private var supportedCapabilities: List<String> = emptyList()
 
     fun cancel() { activeWorker?.interrupt(); activeConnection?.disconnect() }
 
@@ -49,8 +49,16 @@ class ChatRepository(private val baseUrl: String, context: Context? = null) {
         var latency: Double? = null
         var processLogs: List<String> = emptyList()
         var slots: JSONArray? = null
+        val streamedToolSteps = mutableListOf<ToolStep>()
+        var finalToolSteps: List<ToolStep> = emptyList()
+        var answerPolicy: String? = null
+        var memoryContext: MemoryContextInfo? = null
+        var assistantProfile: JSONObject? = null
+        var assistantPersonality: JSONObject? = null
+        val streamedResults = mutableListOf<Pair<String?, DisplayResult>>()
+        val streamedResultsRaw = mutableListOf<Pair<String?, JSONObject>>()
         try {
-            val capabilities = if (ensureCapabilities()) listOf("ticket_fare_availability_v1") else emptyList()
+            val capabilities = ensureCapabilities()
             val effectiveRequest = request.copy(clientCapabilities = capabilities)
             connection.outputStream.use { it.write(effectiveRequest.toJson().toString().toByteArray(StandardCharsets.UTF_8)) }
             val code = connection.responseCode
@@ -58,21 +66,82 @@ class ChatRepository(private val baseUrl: String, context: Context? = null) {
             InputStreamReader(connection.inputStream, StandardCharsets.UTF_8).buffered().use { reader ->
                 readSseEvents(reader) { event ->
                     when (event.optString("type")) {
+                        "tool_call" -> {
+                            val step = ToolStep(
+                                callId = event.optString("call_id").ifBlank { "tc_${streamedToolSteps.size + 1}" },
+                                tool = event.optString("tool", "tool"),
+                                label = event.optString("label").ifBlank { event.optString("tool", "工具查询") },
+                                status = "running",
+                                summary = event.optString("summary", ""),
+                            )
+                            val idx = streamedToolSteps.indexOfFirst { it.callId == step.callId }
+                            if (idx >= 0) streamedToolSteps[idx] = step else streamedToolSteps.add(step)
+                        }
+                        "tool_result" -> {
+                            val step = ToolStepParser.parse(event)
+                            val idx = streamedToolSteps.indexOfFirst { it.callId == step.callId }
+                            if (idx >= 0) streamedToolSteps[idx] = step else streamedToolSteps.add(step)
+                        }
+                        "display_result" -> {
+                            event.optJSONObject("card")?.let { card ->
+                                val cardId = card.optString("card_id").takeIf(String::isNotBlank)
+                                val parsed = DisplayResultParser.parseSingle(card)
+                                val idx = if (cardId != null) streamedResults.indexOfFirst { it.first == cardId } else -1
+                                if (idx >= 0) {
+                                    streamedResults[idx] = cardId to parsed
+                                    streamedResultsRaw[idx] = cardId to card
+                                } else {
+                                    streamedResults.add(cardId to parsed)
+                                    streamedResultsRaw.add(cardId to card)
+                                }
+                            }
+                        }
+                        "memory_context" -> {
+                            memoryContext = MemoryContextParser.parse(event)
+                        }
+                        "assistant_profile" -> {
+                            event.optJSONObject("profile")?.let { assistantProfile = it }
+                        }
+                        "assistant_personality" -> {
+                            event.optJSONObject("personality")?.let { assistantPersonality = it }
+                        }
                         "answer" -> answer.append(event.optString("delta"))
                         "think", "thinking" -> thinking.append(event.optString("delta"))
                         "replace" -> { answer.setLength(0); answer.append(event.optString("text")) }
                         "error" -> error = event.optString("message").takeIf(String::isNotBlank)
                         "done" -> {
+                            if (event.has("answer") && !event.isNull("answer")) {
+                                answer.setLength(0)
+                                answer.append(event.optString("answer"))
+                            }
                             val finalThinking = event.optString("thinking").takeIf(String::isNotBlank)
                             if (finalThinking != null) { thinking.setLength(0); thinking.append(finalThinking) }
                             intent = event.string("intent")
+                            answerPolicy = event.string("answer_policy")
                             slots = event.optJSONArray("slots")
                             sources = stringArray(event.optJSONArray("sources"))
-                            results = DisplayResultParser.parseArray(event.optJSONArray("display_results"))
-                            displayResultsJson = event.optJSONArray("display_results")?.toString() ?: "[]"
+                            val doneSteps = ToolStepParser.parseArray(event.optJSONArray("tool_steps"))
+                            if (doneSteps.isNotEmpty()) finalToolSteps = doneSteps
+                            if (event.has("display_results") && !event.isNull("display_results")) {
+                                val doneCards = event.optJSONArray("display_results")
+                                results = DisplayResultParser.parseArray(doneCards)
+                                displayResultsJson = doneCards?.toString() ?: "[]"
+                            } else if (streamedResults.isNotEmpty()) {
+                                results = streamedResults.map { it.second }
+                                displayResultsJson = JSONArray().also { arr -> streamedResultsRaw.forEach { arr.put(it.second) } }.toString()
+                            }
                             usage = event.optJSONObject("usage") ?: JSONObject()
                             latency = if (event.has("latency_ms") && !event.isNull("latency_ms")) event.optDouble("latency_ms") else null
                             processLogs = stringArray(event.optJSONArray("process_logs"))
+                            event.optJSONObject("memory_context")?.let { mc ->
+                                memoryContext = MemoryContextParser.parse(mc)
+                            }
+                            event.optJSONObject("assistant")?.let { ap ->
+                                assistantProfile = ap
+                            }
+                            event.optJSONObject("personality")?.let { pers ->
+                                assistantPersonality = pers
+                            }
                             if (event.has("error") && !event.isNull("error")) error = event.optString("error")
                         }
                     }
@@ -82,7 +151,8 @@ class ChatRepository(private val baseUrl: String, context: Context? = null) {
             val photoSpotJson = if (intent == "photo_spot" && error == null && !Thread.currentThread().isInterrupted) {
                 PhotoSpotRepository(baseUrl).snapshot(photoScope(slots), sources).toString()
             } else null
-            return ChatStreamOutcome(answer.toString(), error, intent, sources, results, usage, latency, processLogs, displayResultsJson, photoSpotJson, thinking.toString())
+            val resolvedSteps = if (finalToolSteps.isNotEmpty()) finalToolSteps else streamedToolSteps.toList()
+            return ChatStreamOutcome(answer.toString(), error, intent, sources, results, usage, latency, processLogs, displayResultsJson, photoSpotJson, thinking.toString(), resolvedSteps, answerPolicy, memoryContext, assistantProfile, assistantPersonality)
         } catch (e: ChatHttpException) {
             throw e
         } catch (e: Exception) {
@@ -138,10 +208,28 @@ class ChatRepository(private val baseUrl: String, context: Context? = null) {
     }
 
     /** Probe once per backend instance; unknown or failed probes keep legacy delivery safe. */
-    private fun ensureCapabilities(): Boolean {
-        if (capabilitiesChecked) return ticketFareAvailabilitySupported
+    private fun ensureCapabilities(): List<String> {
+        if (capabilitiesChecked) return supportedCapabilities
         synchronized(this) {
-            if (capabilitiesChecked) return ticketFareAvailabilitySupported
+            if (capabilitiesChecked) return supportedCapabilities
+            val known = setOf(
+                "ticket_fare_availability_v1",
+                "agent_v2",
+                "rail_code_lookup_v1",
+                "display_schema_v2",
+                "ui_context_v1",
+                "station_screen_v2",
+                "rail_route_v2",
+                "raillog_v1",
+                "ocr_extract_v1",
+                "spotting_window_v1",
+                "transfer_plan_v1",
+                "memory_v2",
+                "assistant_profile_v1",
+                "assistant_personality_v1",
+                "prompt_bundle_v1",
+                "interaction_timing_v1",
+            )
             val probe = (URL("$baseUrl/api/sessions").openConnection() as HttpURLConnection).apply {
                 connectTimeout = 4_000; readTimeout = 4_000; requestMethod = "GET"
             }
@@ -149,17 +237,17 @@ class ChatRepository(private val baseUrl: String, context: Context? = null) {
                 if (probe.responseCode in 200..299) {
                     val json = probe.inputStream.bufferedReader(StandardCharsets.UTF_8).use { JSONObject(it.readText()) }
                     val values = json.optJSONArray("supported_client_capabilities")
-                    ticketFareAvailabilitySupported = (0 until (values?.length() ?: 0)).any {
-                        values?.optString(it) == "ticket_fare_availability_v1"
-                    }
+                    supportedCapabilities = (0 until (values?.length() ?: 0))
+                        .mapNotNull { values?.optString(it)?.takeIf { cap -> cap in known } }
+                        .distinct()
                 }
             } catch (_: Exception) {
-                ticketFareAvailabilitySupported = false
+                supportedCapabilities = emptyList()
             } finally {
                 probe.disconnect()
                 capabilitiesChecked = true
             }
-            return ticketFareAvailabilitySupported
+            return supportedCapabilities
         }
     }
 

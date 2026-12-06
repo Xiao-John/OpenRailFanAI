@@ -28,7 +28,7 @@
 
 **Android**：从 [Releases](https://github.com/Xiao-John/OpenRailFanAI/releases) 下载对应安装包，按该版本说明配置模型。
 
-**从源码运行**：需要 Python 3.10 或以上，推荐 3.12。数据查询需要能访问相应数据源的网络。
+**从源码运行**：Main 2.0 使用 Python 3.12，与 Android 内嵌运行时一致。数据查询需要能访问相应数据源的网络。
 
 在仓库根目录执行：
 
@@ -48,7 +48,7 @@ PORT=8001 bash scripts/setup.sh
 
 ## 开发
 
-后端采用 Python、FastAPI 和 Pydantic v1；浏览器界面采用 HTML 与 JavaScript。查询流程为识别请求、提取参数、调用数据源、生成回答。
+后端采用 Python、FastAPI 和 Pydantic v1；浏览器界面采用 HTML 与 JavaScript。Main 查询采用 Tool-Calling Agent：模型按需调用标准数据工具，工具直接产生结构化卡片，随后生成解释。流式与非流式接口共用运行时；LM 保留独立兼容流程。
 
 | 目录 | 内容 |
 | --- | --- |
@@ -69,7 +69,9 @@ bash backend/tests/run_all.sh
 ## 文档
 
 - [文档索引](docs/README.md)
-- [架构与实现](docs/EXPL.md)
+- [2.0 后端设计与验收](docs/v2-backend-design.md)
+- [前后端接口接续](docs/v2-backend-frontend-handoff.md)
+- [架构与实现（历史）](docs/EXPL.md)
 - [数据源说明](docs/datasources.md)
 - [Android 构建](docs/android.md)
 

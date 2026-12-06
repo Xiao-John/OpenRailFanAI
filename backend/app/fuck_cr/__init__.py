@@ -9,6 +9,7 @@ from enum import Enum
 class Mode(str, Enum):
     LEGACY = 'legacy'
     SHADOW = 'shadow'
+    PHASE1 = 'phase1'
     REFORM_2026 = 'reform_2026'
 
 
@@ -16,7 +17,7 @@ def validate_mode(value: str) -> str:
     try:
         mode = Mode(value)
     except (ValueError, TypeError):
-        raise ValueError('FUCK_CR_MODE must be legacy, shadow or reform_2026') from None
+        raise ValueError('FUCK_CR_MODE must be legacy, shadow, phase1 or reform_2026') from None
     if mode is Mode.REFORM_2026:
         raise ValueError('FUCK_CR_MODE=reform_2026 is reserved: production rules and provider validation are not ready; use legacy or shadow')
     return mode.value

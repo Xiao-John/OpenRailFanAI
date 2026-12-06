@@ -187,7 +187,7 @@ class DeliveryIntegration(unittest.IsolatedAsyncioTestCase):
     async def test_api_routes_forward_capabilities_before_streaming(self):
         req=ChatRequest(message='你好',client_capabilities=[CAP])
         run=AsyncMock(return_value=PipelineResult(intent='闲聊'))
-        with patch.object(chat.orchestrator,'run',run):
+        with patch.object(chat, '_runtime', return_value=SimpleNamespace(run=run)):
             await chat.chat(req)
         self.assertEqual(run.call_args.kwargs['client_capabilities'],[CAP])
         captured=[]
@@ -195,7 +195,7 @@ class DeliveryIntegration(unittest.IsolatedAsyncioTestCase):
             captured.append(kwargs)
             yield {'type':'done','display_results':[]}
         request=SimpleNamespace(is_disconnected=AsyncMock(return_value=False))
-        with patch.object(chat.orchestrator,'run_stream',stream):
+        with patch.object(chat, '_runtime', return_value=SimpleNamespace(run_stream=stream)):
             response=await chat.chat_stream(req,request)
             chunks=[chunk async for chunk in response.body_iterator]
         self.assertEqual(captured[0]['client_capabilities'],[CAP])
