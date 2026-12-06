@@ -494,12 +494,6 @@ fun MainSettingsScreen(
                 }
             }
 
-            AssistantProfileSection(
-                baseUrl = client.updateBaseUrl,
-                onOpenPersonalityEditor = onOpenPersonalityEditor,
-                onProfileChanged = onAssistantProfileChanged,
-            )
-            PersonalMemorySection(repository, client.updateBaseUrl)
             FuckCrSettingsSection(client.updateBaseUrl)
             UpdateSettingsSection(client, onOpenUrl)
 

@@ -70,7 +70,10 @@ fun HistoryScreen(
     onSettings: () -> Unit,
     onHelp: () -> Unit,
     onMemory: () -> Unit = {},
+    onAssistantProfile: () -> Unit = {},
     onRailCodeLookup: () -> Unit = {},
+    assistantProfile: AssistantProfile = AssistantProfile(),
+    baseUrl: String? = null,
     modifier: Modifier = Modifier,
     applySystemInsets: Boolean = true,
     systemInsets: WindowInsets = WindowInsets.safeDrawing,
@@ -210,6 +213,43 @@ fun HistoryScreen(
                 ) {
                     // Quick shortcuts
                     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Row(
+                            Modifier.fillMaxWidth()
+                                .heightIn(min = 52.dp)
+                                .clip(RoundedCornerShape(14.dp))
+                                .clickable(role = Role.Button, onClick = onAssistantProfile)
+                                .semantics {
+                                    contentDescription = "助手与人格"
+                                    role = Role.Button
+                                }
+                                .testTag("sidebar-assistant-profile")
+                                .padding(horizontal = 8.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            AssistantAvatarImage(
+                                avatar = assistantProfile.avatar,
+                                baseUrl = baseUrl,
+                                size = 34.dp,
+                                revision = assistantProfile.revision,
+                            )
+                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                                BasicText(
+                                    assistantProfile.name,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    style = RailTheme.bodyStyle(RailTheme.inkPrimary).copy(fontWeight = FontWeight.Medium),
+                                )
+                                BasicText(
+                                    "名字、头像与 personality.md",
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    style = RailTheme.captionStyle(),
+                                )
+                            }
+                            RailIcon("chevron", Modifier.size(16.dp), RailTheme.inkTertiary)
+                        }
+
                         Row(
                             Modifier.fillMaxWidth()
                                 .heightIn(min = 50.dp)

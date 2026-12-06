@@ -129,6 +129,7 @@ internal fun MainChatScreen(
     onToggleExcludeMemory: (String) -> Unit = {},
     onClearExcludedMemories: () -> Unit = {},
     assistantProfile: AssistantProfile = AssistantProfile(),
+    onOpenAssistantProfile: () -> Unit = {},
 ) {
     var saveMemory by remember { mutableStateOf<Pair<String, String>?>(null) }
     // 同一个阈值同时控制输入消息和回复的记忆入口。
@@ -256,16 +257,35 @@ internal fun MainChatScreen(
                 RailIcon("sidebar", Modifier.size(22.dp), RailTheme.inkPrimary, "main-sidebar-icon")
             }
             Row(
-                Modifier.align(androidx.compose.ui.Alignment.Center),
-                horizontalArrangement = Arrangement.spacedBy(7.dp),
+                Modifier.align(androidx.compose.ui.Alignment.Center)
+                    .heightIn(min = 44.dp)
+                    .clip(CircleShape)
+                    .clickable(role = Role.Button, onClick = onOpenAssistantProfile)
+                    .semantics {
+                        contentDescription = "助手与人格设置"
+                        role = Role.Button
+                    }
+                    .testTag("main-persona-entry")
+                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
             ) {
-                RailIcon("train-logo", Modifier.width(26.dp).height(28.dp), RailTheme.accent, "main-brand-icon")
-                BasicText("RailFanAI", Modifier.testTag("main-brand-label"), style = TextStyle(
+                if (assistantProfile.avatar.kind != "logo" && !photoBackendUrl.isNullOrBlank()) {
+                    AssistantAvatarImage(
+                        avatar = assistantProfile.avatar,
+                        baseUrl = photoBackendUrl,
+                        size = 30.dp,
+                        revision = assistantProfile.revision,
+                        modifier = Modifier.testTag("main-brand-icon"),
+                    )
+                } else {
+                    RailIcon("train-logo", Modifier.width(28.dp).height(30.dp), RailTheme.accent, "main-brand-icon")
+                }
+                BasicText(assistantProfile.name, Modifier.testTag("main-brand-label"), style = TextStyle(
                     color = RailTheme.inkPrimary,
                     fontSize = 18.sp,
                     fontWeight = FontWeight.Bold,
-                    letterSpacing = (-0.3).sp,
+                    letterSpacing = (-0.2).sp,
                 ))
             }
             Box(
@@ -303,6 +323,8 @@ internal fun MainChatScreen(
             .captureLayoutConstraints("main-list-container", onLayoutDiagnostics).testTag("main-list-container")) {
         if (messages.isEmpty() && !chatState.busy) {
             ChatWelcome(
+                assistantProfile = assistantProfile,
+                baseUrl = photoBackendUrl,
                 onDraft = { draft -> onFollowup(draft); inputFocusRequester.requestFocus() },
                 onRailCodeLookup = onRailCodeLookup,
             )
@@ -736,7 +758,7 @@ internal fun MainChatScreen(
                     .semantics { contentDescription = "消息输入框" }.testTag("main-input-field"),
                 decorationBox = { inner ->
                     if (input.isEmpty()) BasicText(
-                        if (messages.isEmpty()) "输入你的问题…" else "继续追问…",
+                        if (messages.isEmpty()) "向${assistantProfile.name}提问…" else "继续和${assistantProfile.name}聊…",
                         Modifier.testTag("main-input-placeholder"),
                         style = RailTheme.bodyStyle(RailTheme.inkTertiary),
                     )
@@ -931,37 +953,60 @@ private fun AttachmentImportAction(
     }
 }
 
-/** Empty conversations expose working examples rather than a blank message list. */
+/** Muse-style single-persona welcome centered around the active assistant (default 叶芃). */
 @Composable
-private fun ChatWelcome(onDraft: (String) -> Unit, onRailCodeLookup: (() -> Unit)? = null) {
+private fun ChatWelcome(
+    assistantProfile: AssistantProfile,
+    baseUrl: String?,
+    onDraft: (String) -> Unit,
+    onRailCodeLookup: (() -> Unit)? = null,
+) {
     Column(
         Modifier.fillMaxSize()
             .verticalScroll(rememberScrollState())
-            .padding(horizontal = 4.dp, vertical = 16.dp)
+            .padding(horizontal = 4.dp, vertical = 20.dp)
             .testTag("chat-welcome"),
         verticalArrangement = Arrangement.Center,
         horizontalAlignment = androidx.compose.ui.Alignment.CenterHorizontally,
     ) {
-        Box(
-            Modifier.size(64.dp)
-                .clip(RoundedCornerShape(20.dp))
-                .background(RailTheme.accentContainer),
-            contentAlignment = androidx.compose.ui.Alignment.Center,
-        ) {
-            RailIcon("train-logo", Modifier.width(34.dp).height(36.dp), RailTheme.accent)
+        if (assistantProfile.avatar.kind != "logo" && !baseUrl.isNullOrBlank()) {
+            AssistantAvatarImage(
+                avatar = assistantProfile.avatar,
+                baseUrl = baseUrl,
+                size = 80.dp,
+                revision = assistantProfile.revision,
+            )
+        } else {
+            Box(
+                Modifier.size(80.dp)
+                    .clip(CircleShape)
+                    .background(RailTheme.accentContainer),
+                contentAlignment = androidx.compose.ui.Alignment.Center,
+            ) {
+                RailIcon("train-logo", Modifier.size(54.dp), RailTheme.accent)
+            }
         }
-        Spacer(Modifier.height(16.dp))
+        Spacer(Modifier.height(20.dp))
         BasicText(
-            "想查哪趟列车？",
-            style = RailTheme.displayStyle(RailTheme.inkPrimary).copy(fontSize = 26.sp, lineHeight = 32.sp, textAlign = TextAlign.Center),
+            "你好，我是${assistantProfile.name}",
+            style = RailTheme.headlineStyle(RailTheme.inkSecondary).copy(
+                fontSize = 20.sp,
+                lineHeight = 26.sp,
+                fontWeight = FontWeight.Medium,
+                textAlign = TextAlign.Center,
+            ),
         )
         Spacer(Modifier.height(6.dp))
         BasicText(
-            "时刻、余票、交路与 CR 2026 新旧车次，直接问我。",
-            style = RailTheme.cardBodyStyle(RailTheme.inkSecondary).copy(textAlign = TextAlign.Center),
+            "想查什么列车？",
+            style = RailTheme.displayStyle(RailTheme.inkPrimary).copy(
+                fontSize = 28.sp,
+                lineHeight = 35.sp,
+                textAlign = TextAlign.Center,
+            ),
         )
         if (onRailCodeLookup != null) {
-            Spacer(Modifier.height(16.dp))
+            Spacer(Modifier.height(20.dp))
             Row(
                 Modifier.heightIn(min = 44.dp)
                     .clip(CircleShape)
@@ -980,7 +1025,7 @@ private fun ChatWelcome(onDraft: (String) -> Unit, onRailCodeLookup: (() -> Unit
                 RailIcon("arrow-right", Modifier.size(15.dp), RailTheme.accentOnContainer)
             }
         }
-        Spacer(Modifier.height(22.dp))
+        Spacer(Modifier.height(24.dp))
         data class WelcomeExample(val label: String, val hint: String, val icon: String, val tone: RailTone, val query: String)
         val examples = listOf(
             WelcomeExample("查票价", "京沪高铁余票与票价", "ticket", RailTone.ACCENT, "明天北京南到上海虹桥的高铁余票和票价"),

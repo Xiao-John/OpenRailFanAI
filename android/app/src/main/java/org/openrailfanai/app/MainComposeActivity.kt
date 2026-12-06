@@ -21,6 +21,8 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.size
+import androidx.compose.runtime.Composable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -83,6 +85,8 @@ class MainComposeActivity : ComponentActivity(), BackendService.Listener {
     private var memoryEnabled by mutableStateOf(false)
     private var excludedMemoryIds by mutableStateOf<Set<String>>(emptySet())
     private var assistantProfile by mutableStateOf(AssistantProfile())
+    private var backendReady by mutableStateOf(false)
+    private var startupFailedDetail by mutableStateOf<String?>(null)
     private var settingsKeyError by mutableStateOf(false)
     private lateinit var conversationStore: ConversationStore
     private var conversationId by mutableStateOf("")
@@ -146,10 +150,12 @@ class MainComposeActivity : ComponentActivity(), BackendService.Listener {
                         .onFailure { Toast.makeText(this@MainComposeActivity, "链接未能打开，请检查浏览器", Toast.LENGTH_SHORT).show() }
                 }
             }) {
-            BackHandler(enabled = pageNavigation.canGoBack) {
+            BackHandler(enabled = backendReady && pageNavigation.canGoBack) {
                 navigateBackOrDelegateToActivity()
             }
-            when (pageNavigation.current) {
+            if (!backendReady) {
+                StartupSplashScreen(errorDetail = startupFailedDetail)
+            } else when (pageNavigation.current) {
                 MainPage.RAIL_CODE_LOOKUP -> {
                     RailCodeLookupScreen(
                         baseUrl = if (connectedPort > 0) "http://127.0.0.1:$connectedPort" else null,
@@ -184,6 +190,22 @@ class MainComposeActivity : ComponentActivity(), BackendService.Listener {
                                 onSettingsChanged = { memoryEnabled = it },
                             )
                             else BasicText("正在连接设备内服务…", style = RailTheme.bodyStyle(RailTheme.inkSecondary))
+                        }
+                    }
+                }
+                MainPage.ASSISTANT_PROFILE -> {
+                    Column(Modifier.fillMaxSize().background(RailTheme.canvas).windowInsetsPadding(WindowInsets.safeDrawing).imePadding()) {
+                        RailTopBar(
+                            title = "助手与人格",
+                            modifier = Modifier.padding(horizontal = 12.dp),
+                            onBack = { navigateBackOrDelegateToActivity() },
+                        )
+                        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp)) {
+                            if (connectedPort > 0) AssistantProfileSection(
+                                baseUrl = "http://127.0.0.1:$connectedPort",
+                                onOpenPersonalityEditor = { pageNavigation = pageNavigation.navigateTo(MainPage.PERSONALITY_EDITOR) },
+                                onProfileChanged = { assistantProfile = it },
+                            )
                         }
                     }
                 }
@@ -311,6 +333,7 @@ class MainComposeActivity : ComponentActivity(), BackendService.Listener {
                 },
                 onClearExcludedMemories = { excludedMemoryIds = emptySet() },
                 assistantProfile = assistantProfile,
+                onOpenAssistantProfile = { pageNavigation = pageNavigation.navigateTo(MainPage.ASSISTANT_PROFILE) },
                 applySystemInsets = false,
                 ) }
                 WorkspaceTab.TOOLS -> ToolsWorkbenchScreen(
@@ -415,7 +438,10 @@ class MainComposeActivity : ComponentActivity(), BackendService.Listener {
                         },
                         onSettings = { pageNavigation = pageNavigation.navigateTo(MainPage.SETTINGS) },
                         onMemory = { pageNavigation = pageNavigation.navigateTo(MainPage.MEMORY) },
+                        onAssistantProfile = { pageNavigation = pageNavigation.navigateTo(MainPage.ASSISTANT_PROFILE) },
                         onRailCodeLookup = { pageNavigation = pageNavigation.navigateTo(MainPage.RAIL_CODE_LOOKUP) },
+                        assistantProfile = assistantProfile,
+                        baseUrl = baseUrl,
                         onHelp = { startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(HELP_URL))) },
                     )
                 }
@@ -464,13 +490,15 @@ class MainComposeActivity : ComponentActivity(), BackendService.Listener {
         super.onSaveInstanceState(outState)
     }
 
-    override fun onBackendStage(stage: String) { status = "正在启动：$stage" }
+    override fun onBackendStage(stage: String) {
+        // 启动阶段由纯净启动页承接，不向用户暴露内部步骤文案。
+    }
 
     override fun onBackendReady(port: Int, selfCheck: String) {
-        status = "正在连接设备内服务…"
         io.execute {
+            val base = "http://127.0.0.1:$port"
             val probe = runCatching {
-                val connection = URL("http://127.0.0.1:$port/health").openConnection() as HttpURLConnection
+                val connection = URL("$base/health").openConnection() as HttpURLConnection
                 connection.connectTimeout = 3000
                 connection.readTimeout = 3000
                 try {
@@ -478,29 +506,28 @@ class MainComposeActivity : ComponentActivity(), BackendService.Listener {
                     check(code == 200) { "HTTP $code" }
                 } finally { connection.disconnect() }
             }
+            val enabled = if (probe.isSuccess) runCatching { MemoryV2Repository(base).getSettings().enabled }.getOrDefault(false) else false
+            val profile = if (probe.isSuccess) runCatching { AssistantProfileRepository(base).getProfile() }.getOrNull() else null
             runOnUiThread {
                 if (probe.isSuccess) {
-                    val base = "http://127.0.0.1:$port"
                     repository = ChatRepository(base, applicationContext)
                     connectedPort = port
-                    status = "后端已连接（127.0.0.1:$port）"
-                    io.execute {
-                        val enabled = runCatching { MemoryV2Repository(base).getSettings().enabled }.getOrDefault(false)
-                        val profile = runCatching { AssistantProfileRepository(base).getProfile() }.getOrNull()
-                        runOnUiThread {
-                            memoryEnabled = enabled
-                            if (profile != null) assistantProfile = profile
-                        }
-                    }
+                    memoryEnabled = enabled
+                    if (profile != null) assistantProfile = profile
+                    startupFailedDetail = null
+                    status = ""
+                    backendReady = true
                 } else {
                     connectedPort = 0
-                    status = "后端连接失败：${probe.exceptionOrNull()?.message ?: "网络错误"}"
+                    startupFailedDetail = probe.exceptionOrNull()?.message ?: "服务连接失败"
                 }
             }
         }
     }
 
-    override fun onBackendFailed(detail: String) { status = "后端启动失败：$detail" }
+    override fun onBackendFailed(detail: String) {
+        startupFailedDetail = detail
+    }
 
     private fun openNewConversation() {
         val current = conversationStore.all().firstOrNull { it.id == conversationId }
@@ -950,5 +977,47 @@ class MainComposeActivity : ComponentActivity(), BackendService.Listener {
         private const val REQUEST_AGENT_CAMERA = 8744
         private const val STATE_PAGE_STACK = "main_page_stack"
         private const val HELP_URL = "https://github.com/OpenRailFanAI/OpenRailFanAI"
+    }
+}
+
+/**
+ * Pure brand launch screen shown while the local backend initializes.
+ * Shows only the brand logo and slogan — never exposes technical "正在启动…" stage strings.
+ */
+@Composable
+private fun StartupSplashScreen(errorDetail: String?) {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(RailTheme.canvas)
+            .windowInsetsPadding(WindowInsets.safeDrawing)
+            .padding(horizontal = 32.dp),
+        contentAlignment = androidx.compose.ui.Alignment.Center,
+    ) {
+        if (errorDetail != null) {
+            RailEmptyState(
+                icon = "cloud-error",
+                title = "服务启动失败",
+                body = errorDetail,
+                tone = RailTone.DANGER,
+            )
+        } else {
+            Column(
+                horizontalAlignment = androidx.compose.ui.Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(20.dp),
+            ) {
+                RailIcon("train-logo", Modifier.size(96.dp), RailTheme.accent)
+                BasicText(
+                    text = "让铁路出行更简单",
+                    style = TextStyle(
+                        color = RailTheme.inkSecondary,
+                        fontSize = 18.sp,
+                        lineHeight = 26.sp,
+                        fontWeight = androidx.compose.ui.text.font.FontWeight.Medium,
+                        letterSpacing = 1.2.sp,
+                    ),
+                )
+            }
+        }
     }
 }
