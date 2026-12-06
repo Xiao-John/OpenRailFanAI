@@ -31,13 +31,14 @@ final class BackendController: ObservableObject {
         let dataDir = appSupport.appendingPathComponent("OpenRailFanAI", isDirectory: true).path
 
         DispatchQueue.global(qos: .userInitiated).async {
-            var err: NSError?
-            let started = PythonBridge.startBackend(withWebappDir: webappDir, dataDir: dataDir, dictSrc: dictSrc, error: &err)
-            DispatchQueue.main.async {
-                if !started {
-                    self.errorMessage = err?.localizedDescription ?? "本地服务启动失败"
-                } else {
+            do {
+                try PythonBridge.startBackend(withWebappDir: webappDir, dataDir: dataDir, dictSrc: dictSrc)
+                DispatchQueue.main.async {
                     self.startPolling()
+                }
+            } catch {
+                DispatchQueue.main.async {
+                    self.errorMessage = error.localizedDescription
                 }
             }
         }
