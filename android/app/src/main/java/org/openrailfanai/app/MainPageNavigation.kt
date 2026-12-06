@@ -6,6 +6,7 @@ internal enum class MainPage {
     HISTORY,
     SETTINGS,
     MEMORY,
+    ASSISTANT_PROFILE,
     RAIL_CODE_LOOKUP,
     PERSONALITY_EDITOR,
 }
