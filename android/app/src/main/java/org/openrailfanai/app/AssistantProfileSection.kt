@@ -2,13 +2,18 @@ package org.openrailfanai.app
 
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Canvas as AndroidCanvas
+import android.graphics.Matrix
+import android.graphics.Paint
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -20,20 +25,34 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathFillType
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.ByteArrayOutputStream
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.roundToInt
 
 /**
  * Renders the assistant avatar according to `avatar.kind`:
@@ -93,11 +112,54 @@ internal fun AssistantAvatarImage(
     }
 }
 
-private data class PendingAvatarUpload(
-    val bytes: ByteArray,
-    val mime: String,
-    val preview: Bitmap,
+private data class PendingAvatarCrop(
+    val source: Bitmap,
 )
+
+private fun decodeScaledBitmap(bytes: ByteArray, maxDim: Int = 2048): Bitmap? {
+    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+    if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+    var sample = 1
+    while (bounds.outWidth / sample > maxDim || bounds.outHeight / sample > maxDim) {
+        sample *= 2
+    }
+    val opts = BitmapFactory.Options().apply { inSampleSize = sample }
+    return BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
+}
+
+/**
+ * Renders the current interactive crop window into a clean 512x512 PNG byte array.
+ * Guaranteed standard PNG (no trailing JPEG/EXIF/MPF bytes, always well within 2 MiB & 4MP limits).
+ */
+private fun renderCroppedAvatarPng(
+    source: Bitmap,
+    viewportPx: Int,
+    scale: Float,
+    offsetX: Float,
+    offsetY: Float,
+    outputSize: Int = 512,
+): ByteArray {
+    val vp = viewportPx.coerceAtLeast(1).toFloat()
+    val bw = source.width.toFloat()
+    val bh = source.height.toFloat()
+    val baseScale = max(vp / bw, vp / bh)
+    val totalScale = baseScale * scale
+    val factor = outputSize.toFloat() / vp
+
+    val out = Bitmap.createBitmap(outputSize, outputSize, Bitmap.Config.ARGB_8888)
+    val canvas = AndroidCanvas(out)
+    val matrix = Matrix().apply {
+        postTranslate(-bw / 2f, -bh / 2f)
+        postScale(totalScale * factor, totalScale * factor)
+        postTranslate(outputSize / 2f + offsetX * factor, outputSize / 2f + offsetY * factor)
+    }
+    canvas.drawBitmap(source, matrix, Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG))
+    val baos = ByteArrayOutputStream()
+    out.compress(Bitmap.CompressFormat.PNG, 100, baos)
+    out.recycle()
+    return baos.toByteArray()
+}
 
 /**
  * Settings card for Assistant Profile (name, avatar presets/upload/reset) + `personality.md` entry.
@@ -128,7 +190,7 @@ internal fun AssistantProfileSection(
     // Presets (read-only)
     var presets by remember { mutableStateOf<List<AvatarPreset>>(emptyList()) }
     var previewPreset by remember { mutableStateOf<AvatarPreset?>(null) }
-    var pendingUpload by remember { mutableStateOf<PendingAvatarUpload?>(null) }
+    var pendingCrop by remember { mutableStateOf<PendingAvatarCrop?>(null) }
     var confirmResetProfile by remember { mutableStateOf(false) }
 
     // Personality revision domain (summary only; never mixed with profile.revision)
@@ -179,29 +241,15 @@ internal fun AssistantProfileSection(
         scope.launch {
             val loaded = withContext(Dispatchers.IO) {
                 runCatching {
-                    val resolver = context.contentResolver
-                    val rawMime = resolver.getType(uri).orEmpty().lowercase()
-                    val bytes = resolver.openInputStream(uri)?.use { it.readBytes() }
+                    val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
                         ?: throw IllegalArgumentException("无法读取所选图片")
-                    if (bytes.size > 2 * 1024 * 1024) {
-                        throw IllegalArgumentException("头像图片不能超过 2 MiB，请更换更小的图片。")
-                    }
-                    val mime = when {
-                        rawMime == "image/png" || (bytes.size >= 8 && bytes[0] == 0x89.toByte() && bytes[1] == 0x50.toByte()) -> "image/png"
-                        rawMime == "image/webp" || (bytes.size >= 12 && String(bytes, 0, 4) == "RIFF" && String(bytes, 8, 4) == "WEBP") -> "image/webp"
-                        rawMime == "image/jpeg" || rawMime == "image/jpg" || (bytes.size >= 3 && bytes[0] == 0xFF.toByte() && bytes[1] == 0xD8.toByte()) -> "image/jpeg"
-                        else -> throw IllegalArgumentException("仅支持 PNG、JPEG 或 WebP 格式头像。")
-                    }
-                    val bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+                    val bmp = decodeScaledBitmap(bytes, maxDim = 2048)
                         ?: throw IllegalArgumentException("图片无法解码，请更换有效图片。")
-                    if (bmp.width.toLong() * bmp.height.toLong() > 4_000_000L) {
-                        throw IllegalArgumentException("头像像素超过 400 万上限（${bmp.width}×${bmp.height}）。")
-                    }
-                    PendingAvatarUpload(bytes = bytes, mime = mime, preview = bmp)
+                    PendingAvatarCrop(source = bmp)
                 }
             }
             loaded.onSuccess {
-                pendingUpload = it
+                pendingCrop = it
                 profileError = null
             }.onFailure { err ->
                 profileError = err.message ?: "无法读取所选头像。"
@@ -523,56 +571,33 @@ internal fun AssistantProfileSection(
         }
     }
 
-    // Custom upload avatar preview & confirm dialog
-    pendingUpload?.let { upload ->
-        var dialogError by remember(upload) { mutableStateOf<String?>(null) }
-        Dialog(onDismissRequest = { if (!profileSaving) pendingUpload = null }) {
-            SettingsSheetDialog(
-                title = "预览自定义头像",
-                subtitle = "仅用于本机界面展示，不上传至模型服务商。",
-                icon = "image",
-                tone = RailTone.ACCENT,
-            ) {
-                Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                    Image(
-                        bitmap = upload.preview.asImageBitmap(),
-                        contentDescription = "自定义头像预览",
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier.size(112.dp).clip(CircleShape),
-                    )
-                }
-                dialogError?.let { RailStatusPill(it, tone = RailTone.DANGER, icon = "circle-x") }
-                RailButton(
-                    label = if (profileSaving) "上传中…" else "确认上传",
-                    onClick = {
-                        scope.launch {
-                            profileSaving = true
-                            dialogError = null
-                            val res = runCatching {
-                                withContext(Dispatchers.IO) {
-                                    repo.uploadAvatar(upload.bytes, upload.mime, expectedRevision = profile.revision, confirmed = true)
-                                }
-                            }
-                            profileSaving = false
-                            res.onSuccess { updated ->
-                                profile = updated
-                                pendingUpload = null
-                                profileNotice = "自定义头像已保存。"
-                                onProfileChanged?.invoke(updated)
-                            }.onFailure { err ->
-                                dialogError = err.message ?: "上传失败，请重试。"
-                                if (err is AssistantConflictException) loadProfile()
-                            }
+    // Interactive in-app circular avatar cropper & uploader
+    pendingCrop?.let { crop ->
+        AvatarCropDialog(
+            source = crop.source,
+            saving = profileSaving,
+            onDismiss = { if (!profileSaving) pendingCrop = null },
+            onConfirmUpload = { pngBytes, onError ->
+                scope.launch {
+                    profileSaving = true
+                    val res = runCatching {
+                        withContext(Dispatchers.IO) {
+                            repo.uploadAvatar(pngBytes, "image/png", expectedRevision = profile.revision, confirmed = true)
                         }
-                    },
-                    modifier = Modifier.fillMaxWidth(),
-                    style = RailButtonStyle.PRIMARY,
-                    icon = "check",
-                    enabled = !profileSaving,
-                )
-                RailButton("取消", { pendingUpload = null }, Modifier.fillMaxWidth(), style = RailButtonStyle.GHOST, enabled = !profileSaving)
-            }
-        }
+                    }
+                    profileSaving = false
+                    res.onSuccess { updated ->
+                        profile = updated
+                        pendingCrop = null
+                        profileNotice = "自定义头像已裁剪并保存。"
+                        onProfileChanged?.invoke(updated)
+                    }.onFailure { err ->
+                        onError(err.message ?: "上传失败，请重试。")
+                        if (err is AssistantConflictException) loadProfile()
+                    }
+                }
+            },
+        )
     }
 
     // Confirm reset profile (name + avatar only; NOT personality.md)
@@ -966,6 +991,171 @@ internal fun PersonalityEditorScreen(
                 icon = "refresh",
             )
             RailButton("取消", { confirmReset = false }, Modifier.fillMaxWidth(), style = RailButtonStyle.GHOST)
+        }
+    }
+}
+
+/**
+ * In-app interactive circular avatar cropper (pinch-to-zoom + drag-to-pan + quick zoom controls).
+ * Renders the exact visible circle to a clean 512x512 PNG before uploading.
+ */
+@Composable
+private fun AvatarCropDialog(
+    source: Bitmap,
+    saving: Boolean,
+    onDismiss: () -> Unit,
+    onConfirmUpload: (pngBytes: ByteArray, onError: (String) -> Unit) -> Unit,
+) {
+    val scope = rememberCoroutineScope()
+    var scale by remember(source) { mutableStateOf(1f) }
+    var offset by remember(source) { mutableStateOf(Offset.Zero) }
+    var viewportPx by remember { mutableStateOf(0) }
+    var cropping by remember { mutableStateOf(false) }
+    var dialogError by remember(source) { mutableStateOf<String?>(null) }
+
+    fun clampOffset(raw: Offset, currentScale: Float, vp: Int): Offset {
+        if (vp <= 0) return Offset.Zero
+        val vpf = vp.toFloat()
+        val base = max(vpf / source.width.toFloat(), vpf / source.height.toFloat())
+        val maxX = max(0f, (source.width * base * currentScale - vpf) / 2f)
+        val maxY = max(0f, (source.height * base * currentScale - vpf) / 2f)
+        return Offset(raw.x.coerceIn(-maxX, maxX), raw.y.coerceIn(-maxY, maxY))
+    }
+
+    Dialog(onDismissRequest = { if (!saving && !cropping) onDismiss() }) {
+        SettingsSheetDialog(
+            title = "裁剪头像",
+            subtitle = "单指拖动位置，双指缩放大小；仅本机展示，不上传至模型。",
+            icon = "image",
+            tone = RailTone.ACCENT,
+        ) {
+            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                Box(
+                    Modifier
+                        .size(256.dp)
+                        .clip(RoundedCornerShape(18.dp))
+                        .background(Color(0xFF0B0E14))
+                        .onSizeChanged { sz: IntSize ->
+                            viewportPx = min(sz.width, sz.height)
+                            offset = clampOffset(offset, scale, viewportPx)
+                        }
+                        .pointerInput(source, viewportPx) {
+                            detectTransformGestures { _, pan, zoom, _ ->
+                                val nextScale = (scale * zoom).coerceIn(1f, 5f)
+                                val nextOffset = clampOffset(offset + pan, nextScale, viewportPx)
+                                scale = nextScale
+                                offset = nextOffset
+                            }
+                        }
+                        .testTag("avatar-crop-viewport"),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Image(
+                        bitmap = source.asImageBitmap(),
+                        contentDescription = "待裁剪头像",
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .graphicsLayer {
+                                scaleX = scale
+                                scaleY = scale
+                                translationX = offset.x
+                                translationY = offset.y
+                            },
+                    )
+                    // Circular viewfinder mask
+                    Canvas(Modifier.fillMaxSize()) {
+                        val path = Path().apply {
+                            fillType = PathFillType.EvenOdd
+                            addRect(Rect(0f, 0f, size.width, size.height))
+                            addOval(Rect(0f, 0f, size.width, size.height))
+                        }
+                        drawPath(path, color = Color(0x99000000))
+                        drawCircle(
+                            color = Color.White.copy(alpha = 0.85f),
+                            radius = size.minDimension / 2f - 1.dp.toPx(),
+                            style = Stroke(width = 1.5.dp.toPx()),
+                        )
+                    }
+                }
+            }
+
+            // One-hand quick zoom controls (>=44dp touch targets)
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                RailButton(
+                    label = "缩小",
+                    onClick = {
+                        val next = (scale - 0.35f).coerceIn(1f, 5f)
+                        scale = next
+                        offset = clampOffset(offset, next, viewportPx)
+                    },
+                    style = RailButtonStyle.GHOST,
+                    enabled = scale > 1.01f && !saving && !cropping,
+                    compact = true,
+                )
+                RailButton(
+                    label = "${(scale * 100).roundToInt()}%",
+                    onClick = { scale = 1f; offset = Offset.Zero },
+                    style = RailButtonStyle.TONAL,
+                    enabled = !saving && !cropping,
+                    compact = true,
+                )
+                RailButton(
+                    label = "放大",
+                    onClick = {
+                        val next = (scale + 0.35f).coerceIn(1f, 5f)
+                        scale = next
+                        offset = clampOffset(offset, next, viewportPx)
+                    },
+                    style = RailButtonStyle.GHOST,
+                    enabled = scale < 4.95f && !saving && !cropping,
+                    compact = true,
+                )
+            }
+
+            dialogError?.let { RailStatusPill(it, tone = RailTone.DANGER, icon = "circle-x") }
+
+            RailButton(
+                label = if (cropping || saving) "正在裁剪上传…" else "裁剪并保存头像",
+                onClick = {
+                    if (cropping || saving || viewportPx <= 0) return@RailButton
+                    cropping = true
+                    dialogError = null
+                    val snapScale = scale
+                    val snapOffset = offset
+                    val snapVp = viewportPx
+                    scope.launch {
+                        val encoded = withContext(Dispatchers.Default) {
+                            runCatching {
+                                renderCroppedAvatarPng(
+                                    source = source,
+                                    viewportPx = snapVp,
+                                    scale = snapScale,
+                                    offsetX = snapOffset.x,
+                                    offsetY = snapOffset.y,
+                                    outputSize = 512,
+                                )
+                            }
+                        }
+                        cropping = false
+                        encoded.onSuccess { pngBytes ->
+                            onConfirmUpload(pngBytes) { errMsg -> dialogError = errMsg }
+                        }.onFailure { err ->
+                            dialogError = err.message ?: "裁剪失败，请重试。"
+                        }
+                    }
+                },
+                modifier = Modifier.fillMaxWidth(),
+                style = RailButtonStyle.PRIMARY,
+                icon = if (cropping || saving) "loader" else "check",
+                enabled = !cropping && !saving,
+                tag = "avatar-crop-confirm",
+            )
+            RailButton("取消", onDismiss, Modifier.fillMaxWidth(), style = RailButtonStyle.GHOST, enabled = !cropping && !saving)
         }
     }
 }
