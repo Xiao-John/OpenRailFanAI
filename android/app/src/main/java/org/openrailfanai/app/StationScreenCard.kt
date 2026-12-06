@@ -32,7 +32,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 
-private const val STATION_SCREEN_COLLAPSE_LIMIT = 8
+private const val STATION_SCREEN_COLLAPSE_LIMIT = 5
 
 @Composable
 fun StationScreenCard(

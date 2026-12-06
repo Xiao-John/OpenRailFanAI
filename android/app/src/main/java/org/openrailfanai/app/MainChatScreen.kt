@@ -146,20 +146,19 @@ internal fun MainChatScreen(
     val density = LocalDensity.current
     fun nearBottom(): Boolean {
         val info = listState.layoutInfo
-        if (!listState.canScrollForward) return true
+        if (info.totalItemsCount == 0 || !listState.canScrollForward) return true
         val last = info.visibleItemsInfo.lastOrNull() ?: return true
-        if (last.index != info.totalItemsCount - 1) return false
+        if (last.index < info.totalItemsCount - 2) return false
         val threshold = with(density) {
-            minOf(maxOf(120.dp.toPx(), info.viewportSize.height * 0.12f), info.viewportSize.height * 0.25f)
+            minOf(maxOf(140.dp.toPx(), info.viewportSize.height * 0.22f), info.viewportSize.height * 0.35f)
         }
-        return (last.offset + last.size - info.viewportEndOffset) <= threshold
+        if (last.index == info.totalItemsCount - 1) {
+            return (last.offset + last.size - info.viewportEndOffset) <= threshold
+        }
+        // Second-to-last item is visible and extends near the bottom: check remaining slack.
+        return false
     }
-    fun isActuallyAtBottom(): Boolean {
-        val info = listState.layoutInfo
-        val last = info.visibleItemsInfo.lastOrNull() ?: return info.totalItemsCount == 0
-        return !listState.canScrollForward && last.index == info.totalItemsCount - 1 &&
-            last.offset + last.size <= info.viewportEndOffset + 1
-    }
+    fun isActuallyAtBottom(): Boolean = nearBottom()
     val tokenTotal = conversationTokens ?: messages.filter { it.role == "assistant" }.sumOf { replyTokenUsage(it.meta) ?: 0L }
     val persistedResults = messages.filter { it.role == "assistant" }.flatMap {
         DisplayResultParser.parseArray(it.meta?.optJSONArray("displayResults"))
@@ -215,9 +214,13 @@ internal fun MainChatScreen(
         }.collect { diagnostic ->
             onScrollDiagnostics?.invoke(diagnostic.firstVisibleIndex, diagnostic.firstVisibleOffset,
                 diagnostic.viewportStart, diagnostic.viewportEnd, diagnostic.visibleIndices)
-            diagnostic.atBottom?.let { bottom ->
+            diagnostic.atBottom?.let { near ->
                 // IME 导致的视口变化不算“用户离开底部”；只有真实滚动才更新阅读状态。
-                if (!scrollingToLatest && listState.isScrollInProgress) onReadingChange(!bottom)
+                if (!scrollingToLatest && listState.isScrollInProgress) {
+                    onReadingChange(!near)
+                } else if (!scrollingToLatest && near && chatState.reading) {
+                    onReadingChange(false)
+                }
             }
         }
     }
@@ -431,7 +434,7 @@ internal fun MainChatScreen(
                                 Box(Modifier.width(42.dp).heightIn(min = 32.dp), contentAlignment = androidx.compose.ui.Alignment.TopStart) {
                                     if (!hasTopContent) AssistantAvatar(tagged = true, profile = messageProfile, baseUrl = photoBackendUrl)
                                 }
-                                FareResultList(storedFareCards, Modifier.weight(1f))
+                                FareResultList(storedFareCards, Modifier.weight(1f), onTrainTap = onTrainTap)
                             }
                         }
                         renderedResults.forEachIndexed { resultIndex, result ->

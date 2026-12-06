@@ -11,6 +11,10 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -76,8 +80,10 @@ fun RailCodeAliasCard(
                     onQueryTrain = onQueryTrain,
                 )
             } else {
+                var showAll by remember(value) { mutableStateOf(false) }
+                val visible = if (showAll || value.items.size <= 5) value.items else value.items.take(5)
                 Column(modifier = Modifier.fillMaxWidth()) {
-                    value.items.forEachIndexed { index, item ->
+                    visible.forEachIndexed { index, item ->
                         if (index > 0) RailDivider(inset = 12.dp)
                         val route = formatAliasRoute(item.origin, item.destination)
                         val effective = item.effectiveDate?.takeIf(String::isNotBlank)
@@ -95,6 +101,16 @@ fun RailCodeAliasCard(
                             trailing = {
                                 RailStatusPill("查时刻", tone = RailTone.ACCENT)
                             },
+                        )
+                    }
+                    if (value.items.size > 5) {
+                        RailButton(
+                            label = if (showAll) "收起列表" else "展开全部 ${value.items.size} 条",
+                            onClick = { showAll = !showAll },
+                            modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
+                            style = RailButtonStyle.GHOST,
+                            icon = if (showAll) "chevron-up" else "chevron-down",
+                            compact = true,
                         )
                     }
                 }
