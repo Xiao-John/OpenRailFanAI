@@ -36,7 +36,7 @@ SYSTEM_PROMPT = """你是铁路摄影机位数据清洗助手。你的任务是�
 3. 每个机位必须附带 1–3 条 `evidence`：直接从原文**逐字复制**的关键原句片段（每条 10–80 字），用于程序自动核验。
 4. 如果文章不是机位分享（如纯游记、新闻、运转记录、教程、吐槽且不含具体拍车地点），设置 `is_spot_article: false` 且 `spots: []`。
 5. 如果原文明确提到某机位已封网/拆迁/禁止进入，`status` 设为 `"fenced_or_closed"`，并在 `access_and_safety` 中写明原文说明。
-6. 禁止长篇思考或逐步推演，直接输出合法 JSON 对象，各字段值保持简洁准确。
+6. 思考过程必须极其简短（不超过 150 字要点，只核对机位数量、站线归属与是否封网，禁止逐字复述原文），随后直接输出合法 JSON 对象。
 
 输出必须是合法 JSON 对象，结构如下：
 {
@@ -160,7 +160,7 @@ async def clean_one(
     api_key: str,
     model: str,
     max_chars: int,
-    disable_thinking: bool,
+    reasoning_effort: str,
     known_stations: set[str],
     known_lines: set[str],
 ) -> tuple[dict, int, int]:
@@ -180,9 +180,11 @@ async def clean_one(
             {"role": "user", "content": full_source},
         ],
     }
-    if disable_thinking:
+    if reasoning_effort == "none":
         payload["enable_thinking"] = False
         payload["chat_template_kwargs"] = {"enable_thinking": False}
+    elif reasoning_effort in ("low", "medium", "high"):
+        payload["reasoning_effort"] = reasoning_effort
     headers = {
         "Authorization": f"Bearer {api_key}",
         "Content-Type": "application/json",
@@ -203,6 +205,9 @@ async def clean_one(
                     changed = False
                     if "response_format" in err_txt and "response_format" in payload:
                         payload.pop("response_format", None)
+                        changed = True
+                    if "reasoning_effort" in err_txt and "reasoning_effort" in payload:
+                        payload.pop("reasoning_effort", None)
                         changed = True
                     if ("enable_thinking" in err_txt or "chat_template_kwargs" in err_txt) and "enable_thinking" in payload:
                         payload.pop("enable_thinking", None)
@@ -334,7 +339,7 @@ async def run(args: argparse.Namespace) -> None:
                 api_key=api_key,
                 model=model,
                 max_chars=args.max_chars,
-                disable_thinking=not args.allow_thinking,
+                reasoning_effort=args.reasoning_effort,
                 known_stations=known_stations,
                 known_lines=known_lines,
             )
@@ -377,7 +382,12 @@ def main() -> None:
     parser.add_argument("--max-chars", type=int, default=6000, help="Max article chars sent to LLM (default: 6000)")
     parser.add_argument("--min-chars", type=int, default=80, help="Skip articles shorter than N chars")
     parser.add_argument("--limit", type=int, default=0, help="Limit articles to process (0 = all)")
-    parser.add_argument("--allow-thinking", action="store_true", help="Do not send enable_thinking=false flags")
+    parser.add_argument(
+        "--reasoning-effort",
+        choices=("none", "low", "medium", "high"),
+        default="low",
+        help="Bounded reasoning effort (default: low — best L2 accuracy without overthinking)",
+    )
     args = parser.parse_args()
     asyncio.run(run(args))
 
