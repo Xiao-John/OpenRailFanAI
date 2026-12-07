@@ -45,11 +45,25 @@ _BROWSER_UA = (
 _INITIAL_STATE_RE = re.compile(r"window\.__INITIAL_STATE__\s*=\s*(\{.*?\});\s*(?:\(function|</script>)", re.S)
 
 DEFAULT_CITIES = [
+    # 一线及重点枢纽（29 城）
     "北京", "上海", "广州", "深圳", "杭州", "南京", "成都", "重庆",
-    "武汉", "西安", "郑州", "天津", "沈阳", "哈尔滨", "长春", "大连",
-    "济南", "青岛", "苏州", "无锡", "宁波", "温州", "合肥", "福州",
-    "厦门", "长沙", "南昌", "南宁", "昆明", "贵阳", "兰州", "太原",
-    "石家庄", "呼和浩特", "乌鲁木齐", "西宁", "银川", "拉萨", "徐州", "株洲",
+    "武汉", "西安", "郑州", "天津", "沈阳", "哈尔滨", "济南", "青岛",
+    "苏州", "宁波", "合肥", "福州", "厦门", "长沙", "南昌", "南宁",
+    "昆明", "兰州", "太原", "石家庄", "乌鲁木齐",
+    # 其余省会及高频车迷拍摄城市（40 城）
+    "长春", "大连", "呼和浩特", "银川", "西宁", "拉萨", "贵阳", "海口",
+    "无锡", "常州", "扬州", "南通", "徐州", "嘉兴", "绍兴", "金华", "温州",
+    "蚌埠", "芜湖", "阜阳", "株洲", "衡阳", "怀化", "洛阳", "商丘",
+    "襄阳", "宜昌", "绵阳", "宝鸡", "大同", "包头", "唐山", "秦皇岛",
+    "烟台", "潍坊", "齐齐哈尔", "牡丹江", "鹰潭", "九江", "赣州",
+    "柳州", "桂林", "泉州", "湛江", "遵义",
+]
+
+DEFAULT_LINES = [
+    "京沪线", "京广线", "陇海线", "沪昆线", "京哈线", "丰沙线", "京原线",
+    "京包线", "成昆线", "宝成线", "兰新线", "青藏线", "焦柳线", "鹰厦线",
+    "杭深线", "萧甬线", "宣杭线", "沪宁线", "胶济线", "沈大线", "滨洲线",
+    "南昆线", "渝怀线", "贵广线", "合福线",
 ]
 
 DEFAULT_QUERY_TEMPLATES = [
@@ -134,32 +148,62 @@ def extract_opus_text(opus_info: dict) -> tuple[str, dict]:
     return strip_to_plain_text("\n".join(parts)), meta
 
 
-def load_credential(cookie_file: Path | None) -> Credential | None:
-    sessdata = os.environ.get("BILI_SESSDATA", "").strip()
-    bili_jct = os.environ.get("BILI_BILI_JCT", "").strip()
-    buvid3 = os.environ.get("BILI_BUVID3", "").strip()
+def load_credentials(cookie_file: Path | None) -> list[Credential]:
+    """Load one or more Bilibili credentials from BILI_SESSDATA_LIST / BILI_SESSDATA / cookie_file."""
+    creds: list[Credential] = []
+    seen: set[str] = set()
+
+    def _add(sd: str, jct: str = "", b3: str = "") -> None:
+        sd = sd.strip()
+        if not sd or sd in seen:
+            return
+        seen.add(sd)
+        creds.append(Credential(sessdata=sd, bili_jct=jct.strip() or None, buvid3=b3.strip() or None))
+
+    raw_list = os.environ.get("BILI_SESSDATA_LIST", "").strip()
+    if raw_list:
+        for item in re.split(r"[\n,;]+", raw_list):
+            _add(item)
+
+    single = os.environ.get("BILI_SESSDATA", "").strip()
+    if single:
+        _add(single, os.environ.get("BILI_BILI_JCT", ""), os.environ.get("BILI_BUVID3", ""))
+
     if cookie_file and cookie_file.exists():
         raw = cookie_file.read_text(encoding="utf-8").strip()
-        if raw.startswith("{"):
+        if raw.startswith("["):
+            for entry in json.loads(raw):
+                if isinstance(entry, str):
+                    _add(entry)
+                elif isinstance(entry, dict):
+                    _add(str(entry.get("SESSDATA") or entry.get("sessdata") or ""),
+                         str(entry.get("bili_jct") or ""), str(entry.get("buvid3") or ""))
+        elif raw.startswith("{"):
             data = json.loads(raw)
-            sessdata = sessdata or str(data.get("SESSDATA") or data.get("sessdata") or "").strip()
-            bili_jct = bili_jct or str(data.get("bili_jct") or "").strip()
-            buvid3 = buvid3 or str(data.get("buvid3") or "").strip()
+            _add(str(data.get("SESSDATA") or data.get("sessdata") or ""),
+                 str(data.get("bili_jct") or ""), str(data.get("buvid3") or ""))
         else:
-            for part in raw.split(";"):
-                if "=" not in part:
+            for line in raw.splitlines():
+                line = line.strip()
+                if not line or line.startswith("#"):
                     continue
-                k, v = part.split("=", 1)
-                k, v = k.strip(), v.strip()
-                if k == "SESSDATA" and not sessdata:
-                    sessdata = v
-                elif k == "bili_jct" and not bili_jct:
-                    bili_jct = v
-                elif k == "buvid3" and not buvid3:
-                    buvid3 = v
-    if not any((sessdata, bili_jct, buvid3)):
-        return None
-    return Credential(sessdata=sessdata or None, bili_jct=bili_jct or None, buvid3=buvid3 or None)
+                if "SESSDATA=" in line:
+                    sd = jct = b3 = ""
+                    for part in line.split(";"):
+                        if "=" not in part:
+                            continue
+                        k, v = (x.strip() for x in part.split("=", 1))
+                        if k == "SESSDATA":
+                            sd = v
+                        elif k == "bili_jct":
+                            jct = v
+                        elif k == "buvid3":
+                            b3 = v
+                    _add(sd, jct, b3)
+                else:
+                    _add(line)
+
+    return creds
 
 
 def load_existing_cv_ids(output_path: Path) -> set[int]:
@@ -220,15 +264,17 @@ async def crawl(args: argparse.Namespace) -> None:
     output_path = Path(args.output)
     output_path.parent.mkdir(parents=True, exist_ok=True)
 
-    cred = load_credential(Path(args.cookie_file) if args.cookie_file else None)
-    if cred is None and not args.search_only:
+    creds = load_credentials(Path(args.cookie_file) if args.cookie_file else None)
+    if not creds and not args.search_only:
         print(
-            "[WARN] 未检测到 BILI_SESSDATA/BILI_BUVID3，搜索可正常运行，但拉取专栏正文可能被 B站风控拦截。\n"
-            "       建议配置环境变量 BILI_SESSDATA / BILI_BUVID3 或 --cookie-file。",
+            "[WARN] 未检测到 BILI_SESSDATA/BILI_SESSDATA_LIST，搜索可正常运行，但拉取专栏正文可能被 B站风控拦截。\n"
+            "       建议配置环境变量 BILI_SESSDATA / BILI_SESSDATA_LIST 或 --cookie-file。",
             file=sys.stderr,
         )
 
-    cities = [c.strip() for c in args.cities.split(",") if c.strip()] if args.cities else DEFAULT_CITIES
+    cities = [c.strip() for c in args.cities.split(",") if c.strip()] if args.cities else list(DEFAULT_CITIES)
+    if args.include_lines:
+        cities.extend(DEFAULT_LINES)
     templates = (
         [t.strip() for t in args.templates.split(",") if t.strip()]
         if args.templates
@@ -236,7 +282,10 @@ async def crawl(args: argparse.Namespace) -> None:
     )
 
     done_ids = load_existing_cv_ids(output_path)
-    print(f"[INFO] Output: {output_path} | Already crawled: {len(done_ids)} articles | Cities: {len(cities)}")
+    print(
+        f"[INFO] Output: {output_path} | Already crawled: {len(done_ids)} articles | "
+        f"Scopes: {len(cities)} | Cookie pool: {len(creds)} account(s)"
+    )
 
     # Phase 1: Discover candidate articles across cities
     candidates: dict[int, dict] = {}
@@ -308,15 +357,6 @@ async def crawl(args: argparse.Namespace) -> None:
     if args.max_articles > 0:
         items = items[: args.max_articles]
 
-    cookies: dict[str, str] = {}
-    if cred is not None:
-        if cred.sessdata:
-            cookies["SESSDATA"] = cred.sessdata
-        if cred.bili_jct:
-            cookies["bili_jct"] = cred.bili_jct
-        if cred.buvid3:
-            cookies["buvid3"] = cred.buvid3
-
     headers = {
         "User-Agent": _BROWSER_UA,
         "Referer": "https://www.bilibili.com/",
@@ -324,20 +364,35 @@ async def crawl(args: argparse.Namespace) -> None:
         "Accept-Language": "zh-CN,zh;q=0.9",
     }
 
-    async with httpx.AsyncClient(follow_redirects=True, headers=headers) as http_client:
-        if "buvid3" not in cookies:
-            try:
-                spi = await http_client.get("https://api.bilibili.com/x/frontend/finger/spi", timeout=10.0)
-                b3 = (spi.json().get("data") or {}).get("b_3")
-                if b3:
-                    cookies["buvid3"] = b3
-            except Exception:
-                pass
-        http_client.cookies.update(cookies)
+    # Build one independent AsyncClient + unique buvid3 per credential for round-robin rotation
+    pool_creds = creds if creds else [None]
+    clients: list[httpx.AsyncClient] = []
+    try:
+        for c in pool_creds:
+            cl = httpx.AsyncClient(follow_redirects=True, headers=headers)
+            ck: dict[str, str] = {}
+            if c is not None:
+                if c.sessdata:
+                    ck["SESSDATA"] = c.sessdata
+                if c.bili_jct:
+                    ck["bili_jct"] = c.bili_jct
+                if c.buvid3:
+                    ck["buvid3"] = c.buvid3
+            if "buvid3" not in ck:
+                try:
+                    spi = await cl.get("https://api.bilibili.com/x/frontend/finger/spi", timeout=10.0)
+                    b3 = (spi.json().get("data") or {}).get("b_3")
+                    if b3:
+                        ck["buvid3"] = b3
+                except Exception:
+                    pass
+            cl.cookies.update(ck)
+            clients.append(cl)
 
         with output_path.open("a", encoding="utf-8") as out_f:
             for idx, item in enumerate(items, start=1):
                 cv_id = item["cv_id"]
+                http_client = clients[(idx - 1) % len(clients)]
                 text, info = await fetch_article_text(cv_id, http_client)
                 if info:
                     if info.get("title"):
@@ -381,7 +436,10 @@ async def crawl(args: argparse.Namespace) -> None:
                         f"  [FETCH] {idx}/{len(items)} | ok={ok_count}, short/skipped={empty_count} | last=cv{cv_id} ({len(text)} chars)",
                         flush=True,
                     )
-                await asyncio.sleep(args.delay + random.uniform(0.3, 0.8))
+                await asyncio.sleep(args.delay + random.uniform(0.2, 0.5))
+    finally:
+        for cl in clients:
+            await cl.aclose()
 
     print(f"[DONE] Fetched {len(items)} articles -> {output_path} (ok={ok_count}, short/blocked={empty_count})")
 
@@ -389,7 +447,8 @@ async def crawl(args: argparse.Namespace) -> None:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", default="data/bili_articles.jsonl", help="Output JSONL path (resumable)")
-    parser.add_argument("--cities", default="", help="Comma-separated cities (default: 40 major hubs)")
+    parser.add_argument("--cities", default="", help="Comma-separated cities (default: 69 nationwide hubs)")
+    parser.add_argument("--include-lines", action="store_true", help="Also search 25 major railway trunk lines")
     parser.add_argument("--templates", default="", help="Comma-separated query templates with {city}")
     parser.add_argument("--pages", type=int, default=2, help="Search pages per query (default: 2)")
     parser.add_argument("--min-year", type=int, default=2021, help="Skip articles older than year (default: 2021)")
