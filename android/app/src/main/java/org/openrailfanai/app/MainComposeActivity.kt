@@ -81,6 +81,8 @@ class MainComposeActivity : ComponentActivity(), BackendService.Listener {
     private var activeTab by mutableStateOf(WorkspaceTab.CHAT)
     private var lookupInitialQuery by mutableStateOf("")
     private var selectedTrainChip by mutableStateOf<String?>(null)
+    private var ocrExtractedEntities by mutableStateOf<OcrExtractedEntities?>(null)
+    private var pendingCameraOcrMode by mutableStateOf(false)
     private var pendingUiContext by mutableStateOf<UiContextPayload?>(null)
     private var memoryEnabled by mutableStateOf(false)
     private var excludedMemoryIds by mutableStateOf<Set<String>>(emptySet())
@@ -346,7 +348,7 @@ class MainComposeActivity : ComponentActivity(), BackendService.Listener {
                     },
                     onTrainTap = { code -> selectedTrainChip = code },
                     onOpenCameraOcr = {
-                        activeTab = WorkspaceTab.CHAT
+                        pendingCameraOcrMode = true
                         openAgentCamera()
                     },
                     applySystemInsets = false,
@@ -364,7 +366,7 @@ class MainComposeActivity : ComponentActivity(), BackendService.Listener {
                     },
                     onTrainTap = { code -> selectedTrainChip = code },
                     onOpenCameraOcr = {
-                        activeTab = WorkspaceTab.CHAT
+                        pendingCameraOcrMode = true
                         openAgentCamera()
                     },
                     applySystemInsets = false,
@@ -399,6 +401,40 @@ class MainComposeActivity : ComponentActivity(), BackendService.Listener {
                         },
                         onLogTrip = { draft ->
                             selectedTrainChip = null
+                            input = draft
+                            activeTab = WorkspaceTab.CHAT
+                        },
+                    )
+                }
+                ocrExtractedEntities?.let { entities ->
+                    OcrEntitySheet(
+                        entities = entities,
+                        onDismiss = { ocrExtractedEntities = null },
+                        onAskRouting = { draft ->
+                            ocrExtractedEntities = null
+                            input = draft
+                            activeTab = WorkspaceTab.CHAT
+                        },
+                        onAskSchedule = { draft ->
+                            ocrExtractedEntities = null
+                            input = draft
+                            activeTab = WorkspaceTab.CHAT
+                        },
+                        onLookupAlias = { code ->
+                            ocrExtractedEntities = null
+                            lookupInitialQuery = code
+                            pageNavigation = pageNavigation.navigateTo(MainPage.RAIL_CODE_LOOKUP)
+                        },
+                        onLogTrip = { entry ->
+                            ocrExtractedEntities = null
+                            io.execute {
+                                runCatching { railLogRepo.addEntry(entry) }
+                                    .onSuccess { runOnUiThread { Toast.makeText(this@MainComposeActivity, "已记入运转本：${entry.trainCode}", Toast.LENGTH_SHORT).show() } }
+                                    .onFailure { err -> runOnUiThread { Toast.makeText(this@MainComposeActivity, err.message ?: "记录失败", Toast.LENGTH_SHORT).show() } }
+                            }
+                        },
+                        onSendToAi = { draft ->
+                            ocrExtractedEntities = null
                             input = draft
                             activeTab = WorkspaceTab.CHAT
                         },
@@ -886,6 +922,8 @@ class MainComposeActivity : ComponentActivity(), BackendService.Listener {
         super.onActivityResult(requestCode, resultCode, data)
         if (requestCode == REQUEST_AGENT_IMPORT || requestCode == REQUEST_AGENT_CAMERA) {
             val cameraFile = if (requestCode == REQUEST_AGENT_CAMERA) pendingCameraPath?.let { java.io.File(it) } else null
+            val ocrMode = requestCode == REQUEST_AGENT_CAMERA && pendingCameraOcrMode
+            pendingCameraOcrMode = false
             pendingCameraPath = null
             val targetConversation = pendingImportConversationId
             pendingImportConversationId = null
@@ -896,6 +934,7 @@ class MainComposeActivity : ComponentActivity(), BackendService.Listener {
                 return
             }
             io.execute {
+                var ocrExtracted: OcrExtractedEntities? = null
                 val result = runCatching {
                     val name = contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use {
                         if (it.moveToFirst()) it.getString(0) else null
@@ -913,6 +952,10 @@ class MainComposeActivity : ComponentActivity(), BackendService.Listener {
                         }
                         output.toByteArray()
                     } ?: error("无法读取文件")
+                    if (ocrMode) {
+                        val recognized = runCatching { ImageTextRecognizer.text(applicationContext, bytes) }.getOrDefault("")
+                        ocrExtracted = OcrEntityExtractor.extract(recognized)
+                    }
                     attachmentStore.saveAttachment(targetConversation, name, mime, bytes)
                 }
                 cameraFile?.let {
@@ -928,8 +971,12 @@ class MainComposeActivity : ComponentActivity(), BackendService.Listener {
                             if (AppAgent.importCommand(input.trim())) input = ""
                             saveCurrentDraft()
                         }
-                        status = "已导入 ${it.optString("name")}；发送问题后处理，输入“移除附件”可清除。"
-                        Toast.makeText(this, "附件已就绪，发送问题后处理。", Toast.LENGTH_SHORT).show()
+                        if (ocrMode && ocrExtracted != null) {
+                            ocrExtractedEntities = ocrExtracted
+                        } else {
+                            status = "已导入 ${it.optString("name")}；发送问题后处理，输入“移除附件”可清除。"
+                            Toast.makeText(this, "附件已就绪，发送问题后处理。", Toast.LENGTH_SHORT).show()
+                        }
                     }.onFailure {
                         status = "导入失败：请使用 8 MiB 内的 TXT/MD/TEX/CSV/JSON/DOC/DOCX/RTF 或 PNG/JPEG/WebP/GIF。"
                         Toast.makeText(this, status, Toast.LENGTH_LONG).show()
