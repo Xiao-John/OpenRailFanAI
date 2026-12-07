@@ -12,3 +12,6 @@ SCHEMA += '\n' + RAIL_CODE_SCHEMA
 
 from app.data.rail_graph import SCHEMA as RAIL_GRAPH_SCHEMA
 SCHEMA += '\n' + RAIL_GRAPH_SCHEMA
+
+from app.data.emu_archive import SCHEMA as EMU_ARCHIVE_SCHEMA
+SCHEMA += '\n' + EMU_ARCHIVE_SCHEMA

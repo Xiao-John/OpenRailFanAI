@@ -28,6 +28,7 @@ from datetime import date, datetime
 import httpx
 
 from app.config import get_settings
+from app.data import emu_archive as _emu_archive
 from app.dates import normalize_date, railway_today, resolve_date
 from app.tools._http import BROWSER_HEADERS, format_error, get_client
 from app.tools import _rt12306 as rt
@@ -146,6 +147,65 @@ class EmuRoutingTool(Tool):
             kind = "emu"
             kind_label = "车组"
 
+        def _offline_emu_fallback(reason: str, src_url: str) -> ToolResult | None:
+            if kind != "emu":
+                return None
+            exact_info = _emu_archive.lookup_emu(emu_key)
+            if exact_info:
+                alloc = _emu_archive.format_allocation(exact_info)
+                head = f"车组 {exact_info['display_name']}（离线动车组档案）：" + (
+                    f"配属 {alloc}。" if alloc else f"车型 {exact_info.get('model') or emu_key}。"
+                )
+                return ToolResult(
+                    ok=True,
+                    data={
+                        "kind": "emu",
+                        "query": emu_key,
+                        "match_mode": "exact",
+                        "focus_date": focus_day_hint,
+                        "records": [],
+                        "archive": exact_info,
+                        "source": "local_emu_archive",
+                    },
+                    text=head + f"\n（实时交路暂未查到：{reason}）",
+                    sources=["local://dict.db/emu_archive", src_url],
+                    note="配属信息来自本地离线动车组档案（EMU-Archive）；未取到 rail.re 实时交路",
+                )
+            total_m, matches = _emu_archive.lookup_prefix(emu_key, limit=20)
+            if total_m > 0:
+                bureaus: dict[str, int] = {}
+                for m in matches:
+                    b = m.get("bureau") or "未知"
+                    bureaus[b] = bureaus.get(b, 0) + 1
+                sample = "、".join(m["display_name"] for m in matches[:8])
+                lines = [
+                    f"{m['display_name']} · {_emu_archive.format_allocation(m) or (m.get('model') or '')}"
+                    for m in matches[:15]
+                ]
+                return ToolResult(
+                    ok=True,
+                    data={
+                        "kind": "emu",
+                        "query": emu_key,
+                        "match_mode": "series",
+                        "focus_date": focus_day_hint,
+                        "records": [],
+                        "archive_total": total_m,
+                        "archive_matches": matches,
+                        "source": "local_emu_archive",
+                    },
+                    text=(
+                        f"{emu_key} 离线动车组档案共收录 {total_m} 组（{sample}{' 等' if total_m > 8 else ''}）：\n"
+                        + "\n".join(lines)
+                        + f"\n（实时交路暂未查到：{reason}）"
+                    ),
+                    sources=["local://dict.db/emu_archive", src_url],
+                    note="配属信息来自本地离线动车组档案（EMU-Archive）；未取到 rail.re 实时交路",
+                    total=total_m,
+                    shown=len(matches),
+                )
+            return None
+
         try:
             client = await get_client()
             resp = await client.get(
@@ -156,6 +216,9 @@ class EmuRoutingTool(Tool):
         except httpx.HTTPStatusError as e:
             status = getattr(getattr(e, "response", None), "status_code", None)
             if status == 404:
+                fallback = _offline_emu_fallback("rail.re 返回 404", url)
+                if fallback is not None:
+                    return fallback
                 # 明确的"不存在"结论（R1 K01：直连 rail.re 对 G99999 返回 404）
                 return ToolResult(
                     ok=False, status="empty",
@@ -167,18 +230,27 @@ class EmuRoutingTool(Tool):
                         "或不属动车组交路库收录范围（普速另见 train.schedule）"
                     ),
                 )
+            fallback = _offline_emu_fallback(format_error(e), url)
+            if fallback is not None:
+                return fallback
             return ToolResult(
                 ok=False,
                 error=f"rail.re 交路查询失败：{format_error(e)}",
                 note="站点可能不可达；rail.re 需浏览器级请求头与境内网络",
             )
         except json.JSONDecodeError as e:
+            fallback = _offline_emu_fallback(format_error(e), url)
+            if fallback is not None:
+                return fallback
             return ToolResult(
                 ok=False,
                 error=f"rail.re 返回非 JSON（可能被反爬拦截）: {format_error(e)}",
                 note="请确认网络可达 api.rail.re；必要时在浏览器验证",
             )
         except Exception as e:
+            fallback = _offline_emu_fallback(format_error(e), url)
+            if fallback is not None:
+                return fallback
             return ToolResult(
                 ok=False,
                 error=f"rail.re 交路查询失败: {format_error(e)}",
@@ -188,6 +260,9 @@ class EmuRoutingTool(Tool):
         if not isinstance(payload, list):
             return ToolResult(ok=False, status="error", error="rail.re 交路响应格式无效")
         if not payload:
+            fallback = _offline_emu_fallback("rail.re 未返回交路记录", url)
+            if fallback is not None:
+                return fallback
             return ToolResult(
                 ok=False, status="empty",
                 data={"kind": kind, "query": train or emu_key, "focus_date": target_date or railway_today().isoformat(), "records": []},
@@ -202,22 +277,32 @@ class EmuRoutingTool(Tool):
         if kind == "train" and not recent:
             official = await rt.get_car_detail(train, focus_day_hint)
 
-        # 归一化为统一记录结构
+        # 归一化为统一记录结构，并从本地 emu_archive 自动补齐配属路局/动车所
         records: list[dict] = []
+        archive_cache: dict[str, dict | None] = {}
         for item in payload:
             if not isinstance(item, dict):
                 continue
             raw_dt = str(item.get("date") or "")
             d, t = _split_date_time(raw_dt)
             emu_item = str(item.get("emu_no") or "").strip().upper()
-            records.append({
+            if emu_item not in archive_cache:
+                archive_cache[emu_item] = _emu_archive.lookup_emu(emu_item) if emu_item else None
+            arch = archive_cache[emu_item]
+            op = (item.get("bureau") or item.get("operator") or "").strip()
+            if not op and arch:
+                op = _emu_archive.format_allocation(arch)
+            rec = {
                 "date": d,
                 "time": t,
                 "emu_no": emu_item,
-                "emu_no_display": _fmt_emu_no(emu_item),
+                "emu_no_display": (arch["display_name"] if arch else _fmt_emu_no(emu_item)),
                 "train_code": str(item.get("train_no") or "").strip().upper(),
-                "operator": (item.get("bureau") or item.get("operator") or ""),
-            })
+                "operator": op,
+            }
+            if arch:
+                rec["archive"] = arch
+            records.append(rec)
 
         # 去重（同一天同一车组同一车次只保留一条），并按日期倒序
         seen: set[tuple[str, str, str, str]] = set()
