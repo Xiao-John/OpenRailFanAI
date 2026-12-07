@@ -35,8 +35,8 @@ class RailCode(unittest.IsolatedAsyncioTestCase):
                 parse('G1', invalid_date)
 
     async def test_snapshot_all_rows_reverse_lookup(self):
-        self.assertEqual(len(INDEX.rows), 1636)
-        self.assertEqual(status()['alias_count'], 1518)
+        self.assertEqual(len(INDEX.rows), 1640)
+        self.assertEqual(status()['alias_count'], 1522)
         self.assertEqual(status()['unchanged_count'], 118)
         for row in INDEX.rows:
             for code in (row['old_code'], row['new_code']):
@@ -101,6 +101,35 @@ class RailCode(unittest.IsolatedAsyncioTestCase):
         for rows in [[['K1']], [['K1','A','B','V1']]*2, [['K1','A','B','G1 G2']]]:
             with self.assertRaises(ValueError):
                 AliasIndex(json.dumps({'effective_origin_date':'2026-11-25','rows':rows}).encode())
+
+    def test_live_12306_bundle_discovery_and_extraction(self):
+        from app.rail_code.live_12306 import discover_bundle_url, extract_rows_from_bundle
+
+        html = '<html><head><script src="js/common.111.js"></script><script src="js/trainPrefix.a3e390a.js"></script></head></html>'
+        url, asset = discover_bundle_url(html)
+        self.assertEqual(asset, 'trainPrefix.a3e390a.js')
+        self.assertTrue(url.endswith('/trainPrefix/js/trainPrefix.a3e390a.js'))
+
+        sample_rows = [[f'K{i}', '北京', '上海', f'V{i}'] for i in range(1, 105)]
+        js_bundle = f'function(e){{e.exports={json.dumps(sample_rows, ensure_ascii=False)}}}'.encode('utf-8')
+        extracted = extract_rows_from_bundle(js_bundle)
+        self.assertEqual(len(extracted), 104)
+        self.assertIn(['K1', '北京', '上海', 'V1'], extracted)
+
+    async def test_live_mode_uses_provider_and_bypasses_local(self):
+        class LiveStub:
+            async def lookup(self, q, day):
+                return [{
+                    'old_code': 'K246', 'new_code': 'V246',
+                    'origin': '成都龙泉驿', 'destination': '扬州',
+                    'effective_date': '2026-11-25', 'phase': 'phase1',
+                    'source': 'live_stub', 'direction': 'old_to_new',
+                    'effective': True, 'reused_warning': False,
+                    'old_tier': 'conventional_k', 'new_tier': 'conventional_v', 'new_tier_label': '普通旅客列车',
+                }]
+        res = await lookup('K246', '2026-12-06', provider=LiveStub(), live=True)
+        self.assertTrue(res['live'])
+        self.assertEqual(res['exact_matches'][0]['origin'], '成都龙泉驿')
 
 
 if __name__ == '__main__':

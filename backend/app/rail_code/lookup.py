@@ -134,7 +134,13 @@ class HttpLookupProvider:
         return result
 
 
-async def lookup(q: str, service_date=None, *, provider: ExternalLookupProvider | None = None) -> dict:
+async def lookup(
+    q: str,
+    service_date=None,
+    *,
+    provider: ExternalLookupProvider | None = None,
+    live: bool = False,
+) -> dict:
     day = service_day(service_date)
     q = q.strip().upper()
     if not q or len(q) > 100:
@@ -142,28 +148,41 @@ async def lookup(q: str, service_date=None, *, provider: ExternalLookupProvider 
     parsed = parse(q, day)
     normalized = parsed[0]['code'] if len(parsed) == 1 else q
     index = get_index()
-    matches = index.lookup(normalized, day)
+    matches = [] if live else index.lookup(normalized, day)
     related = []
-    if not matches:
+    if not matches and not live:
         related = [{**row, 'effective': day >= row['effective_date']} for row in index.rows
                    if q in row['origin'].upper() or q in row['destination'].upper()][:100]
     url = get_settings().rail_code_lookup_url.strip()
-    external = provider or (HttpLookupProvider(url) if url else None)
+    if live:
+        from app.rail_code.live_12306 import LIVE_PROVIDER
+        external = provider or LIVE_PROVIDER
+    elif provider is not None:
+        external = provider
+    elif url.lower() == '12306' or url.startswith('https://mobile.12306.cn/'):
+        from app.rail_code.live_12306 import LIVE_PROVIDER
+        external = LIVE_PROVIDER
+    elif url:
+        external = HttpLookupProvider(url)
+    else:
+        external = None
     if not matches and external is not None:
         async def fetch():
             try:
-                return await asyncio.wait_for(external.lookup(normalized, day), timeout=3)
+                return await asyncio.wait_for(external.lookup(normalized, day), timeout=15 if live else 3)
             except Exception:
                 return []
         # Only configured network providers are cached across calls.
-        matches = await CACHE.get((url, normalized, day, index.revision), fetch, ttl=300,
+        cache_tag = 'live:12306' if live else url
+        matches = await CACHE.get((cache_tag, normalized, day, index.revision), fetch, ttl=300,
                                   reusable=bool) if provider is None else await fetch()
     ambiguous = normalized in index.reused_codes or len(matches) > 1 or any(r.get('reused_warning') for r in matches)
     note = '存在多个车次身份，请结合日期和始发终到站确认。' if ambiguous else (
         '对照项尚未到生效日，请按历史车次查询。' if matches and not matches[0]['effective'] else
-        '对照表只确认新旧编号关系，实际开行和时刻须另行查询。' if matches else '本地对照未命中；不代表该车次不存在。')
+        '对照表只确认新旧编号关系，实际开行和时刻须另行查询。' if matches else
+        ('在线对照未命中；不代表该车次不存在。' if live else '本地对照未命中；不代表该车次不存在。'))
     return dict(query=q, normalized=normalized, service_date=day, parsed=parsed[0] if len(parsed) == 1 else None,
-                exact_matches=matches, related_matches=related, ambiguous=ambiguous, note=note)
+                exact_matches=matches, related_matches=related, ambiguous=ambiguous, note=note, live=live)
 
 
 def status() -> dict:
