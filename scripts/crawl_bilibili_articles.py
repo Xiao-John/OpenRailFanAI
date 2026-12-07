@@ -33,9 +33,16 @@ import re
 import sys
 import time
 
-from bilibili_api import Credential, article, search, select_client
+from bilibili_api import Credential, search, select_client
+import httpx
 
 select_client("httpx")
+
+_BROWSER_UA = (
+    "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "
+    "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+)
+_INITIAL_STATE_RE = re.compile(r"window\.__INITIAL_STATE__\s*=\s*(\{.*?\});\s*(?:\(function|</script>)", re.S)
 
 DEFAULT_CITIES = [
     "北京", "上海", "广州", "深圳", "杭州", "南京", "成都", "重庆",
@@ -71,9 +78,25 @@ def strip_to_plain_text(raw: str) -> str:
     return _MULTI_NL_RE.sub("\n\n", s).strip()
 
 
-def extract_opus_text(opus_info: dict) -> str:
-    """Extract plain text from Bilibili's newer `opus` article payload."""
+def _extract_nodes_text(text_obj: dict) -> str:
+    if not isinstance(text_obj, dict):
+        return ""
+    buf: list[str] = []
+    for node in text_obj.get("nodes") or []:
+        if not isinstance(node, dict):
+            continue
+        word = node.get("word")
+        if isinstance(word, dict) and word.get("words"):
+            buf.append(str(word["words"]))
+        elif node.get("orig_text"):
+            buf.append(str(node["orig_text"]))
+    return "".join(buf).strip()
+
+
+def extract_opus_text(opus_info: dict) -> tuple[str, dict]:
+    """Extract plain text and author/pub metadata from Bilibili `opus` `detail` payload."""
     parts: list[str] = []
+    meta: dict = {}
     item = opus_info.get("item") if isinstance(opus_info, dict) else None
     if not isinstance(item, dict):
         item = opus_info if isinstance(opus_info, dict) else {}
@@ -81,6 +104,12 @@ def extract_opus_text(opus_info: dict) -> str:
     for mod in modules:
         if not isinstance(mod, dict):
             continue
+        mod_author = mod.get("module_author")
+        if isinstance(mod_author, dict):
+            if mod_author.get("name"):
+                meta["author"] = str(mod_author["name"])
+            if mod_author.get("pub_ts"):
+                meta["pub_ts"] = int(mod_author["pub_ts"])
         mod_title = mod.get("module_title")
         if isinstance(mod_title, dict) and mod_title.get("text"):
             parts.append(str(mod_title["text"]).strip())
@@ -90,22 +119,19 @@ def extract_opus_text(opus_info: dict) -> str:
         for para in mod_content.get("paragraphs") or []:
             if not isinstance(para, dict):
                 continue
-            text_obj = para.get("text")
-            if not isinstance(text_obj, dict):
-                continue
-            buf: list[str] = []
-            for node in text_obj.get("nodes") or []:
-                if not isinstance(node, dict):
-                    continue
-                word = node.get("word")
-                if isinstance(word, dict) and word.get("words"):
-                    buf.append(str(word["words"]))
-                elif node.get("orig_text"):
-                    buf.append(str(node["orig_text"]))
-            line = "".join(buf).strip()
-            if line:
-                parts.append(line)
-    return strip_to_plain_text("\n".join(parts))
+            for key in ("text", "heading", "blockquote"):
+                if isinstance(para.get(key), dict):
+                    ln = _extract_nodes_text(para[key])
+                    if ln:
+                        parts.append(ln)
+            lst = para.get("list")
+            if isinstance(lst, dict):
+                for li in lst.get("items") or []:
+                    if isinstance(li, dict):
+                        ln = _extract_nodes_text(li)
+                        if ln:
+                            parts.append(f"- {ln}")
+    return strip_to_plain_text("\n".join(parts)), meta
 
 
 def load_credential(cookie_file: Path | None) -> Credential | None:
@@ -154,36 +180,40 @@ def load_existing_cv_ids(output_path: Path) -> set[int]:
     return done
 
 
-async def fetch_article_text(cv_id: int, cred: Credential | None) -> tuple[str, dict]:
-    """Fetch plain text + metadata for a single Bilibili article (`cv_id`)."""
-    art = article.Article(cv_id, credential=cred)
-    info = {}
-    try:
-        info = await art.get_info()
-    except Exception:
-        info = {}
-
-    text = ""
-    # Strategy 1: classic article markdown -> plain text
-    try:
-        await art.fetch_content()
-        md = art.markdown()
-        text = strip_to_plain_text(md)
-    except Exception:
-        text = ""
-
-    # Strategy 2: newer opus图文 fallback
-    if len(text) < 40:
+async def fetch_article_text(
+    cv_id: int,
+    http_client: httpx.AsyncClient,
+) -> tuple[str, dict]:
+    """Fetch full plain text + metadata for a Bilibili article via `/read/cv{id}/` -> `/opus/...`."""
+    url = f"https://www.bilibili.com/read/cv{cv_id}/"
+    for attempt in range(3):
         try:
-            op = await art.turn_to_opus()
-            oinfo = await op.get_info()
-            opus_txt = extract_opus_text(oinfo)
-            if len(opus_txt) > len(text):
-                text = opus_txt
+            resp = await http_client.get(url, timeout=20.0)
+            if resp.status_code in (412, 429):
+                await asyncio.sleep(5 * (attempt + 1))
+                continue
+            if resp.status_code != 200:
+                return "", {}
+            html = resp.text
+            m = _INITIAL_STATE_RE.search(html)
+            if m:
+                state = json.loads(m.group(1))
+                if isinstance(state.get("detail"), dict):
+                    txt, meta = extract_opus_text(state["detail"])
+                    if txt:
+                        return txt, meta
+                read_info = state.get("readInfo")
+                if isinstance(read_info, dict) and read_info.get("content"):
+                    txt = strip_to_plain_text(str(read_info["content"]))
+                    meta = {
+                        "title": str(read_info.get("title") or ""),
+                        "author": str((read_info.get("author") or {}).get("name") or ""),
+                    }
+                    return txt, meta
+            return "", {}
         except Exception:
-            pass
-
-    return text, info
+            await asyncio.sleep(2 * (attempt + 1))
+    return "", {}
 
 
 async def crawl(args: argparse.Namespace) -> None:
@@ -273,39 +303,85 @@ async def crawl(args: argparse.Namespace) -> None:
     # Phase 2: Fetch plain text per article (resumable append)
     ok_count = 0
     empty_count = 0
+    consecutive_empty = 0
     items = list(candidates.values())
     if args.max_articles > 0:
         items = items[: args.max_articles]
 
-    with output_path.open("a", encoding="utf-8") as out_f:
-        for idx, item in enumerate(items, start=1):
-            cv_id = item["cv_id"]
-            text, info = await fetch_article_text(cv_id, cred)
-            if info:
-                item["title"] = strip_to_plain_text(str(info.get("title") or item["title"]))
-                if not item["author"] and info.get("author_name"):
-                    item["author"] = str(info["author_name"])
-            if not text and item.get("desc"):
-                text = item["desc"]
+    cookies: dict[str, str] = {}
+    if cred is not None:
+        if cred.sessdata:
+            cookies["SESSDATA"] = cred.sessdata
+        if cred.bili_jct:
+            cookies["bili_jct"] = cred.bili_jct
+        if cred.buvid3:
+            cookies["buvid3"] = cred.buvid3
 
-            item["text"] = text
-            item["char_count"] = len(text)
-            item["fetch_ok"] = len(text) >= args.min_chars
-            item["fetched_at"] = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    headers = {
+        "User-Agent": _BROWSER_UA,
+        "Referer": "https://www.bilibili.com/",
+        "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+        "Accept-Language": "zh-CN,zh;q=0.9",
+    }
 
-            if item["fetch_ok"]:
-                ok_count += 1
-            else:
-                empty_count += 1
+    async with httpx.AsyncClient(follow_redirects=True, headers=headers) as http_client:
+        if "buvid3" not in cookies:
+            try:
+                spi = await http_client.get("https://api.bilibili.com/x/frontend/finger/spi", timeout=10.0)
+                b3 = (spi.json().get("data") or {}).get("b_3")
+                if b3:
+                    cookies["buvid3"] = b3
+            except Exception:
+                pass
+        http_client.cookies.update(cookies)
 
-            out_f.write(json.dumps(item, ensure_ascii=False) + "\n")
-            out_f.flush()
+        with output_path.open("a", encoding="utf-8") as out_f:
+            for idx, item in enumerate(items, start=1):
+                cv_id = item["cv_id"]
+                text, info = await fetch_article_text(cv_id, http_client)
+                if info:
+                    if info.get("title"):
+                        item["title"] = strip_to_plain_text(str(info["title"]))
+                    if not item["author"] and info.get("author"):
+                        item["author"] = str(info["author"])
+                    if not item["pub_time"] and info.get("pub_ts"):
+                        item["pub_time"] = datetime.fromtimestamp(
+                            int(info["pub_ts"]), tz=timezone.utc
+                        ).strftime("%Y-%m-%d")
+                if not text:
+                    consecutive_empty += 1
+                    empty_count += 1
+                    if consecutive_empty >= args.max_consecutive_errors:
+                        print(
+                            f"[STOP] 连续 {consecutive_empty} 篇未取到正文（疑似触发 B站限速），安全中止以便稍后断点续传。",
+                            file=sys.stderr,
+                            flush=True,
+                        )
+                        break
+                    await asyncio.sleep(args.delay * 3)
+                    continue
 
-            if idx % 10 == 0 or idx == len(items):
-                print(
-                    f"  [FETCH] {idx}/{len(items)} | ok={ok_count}, short/blocked={empty_count} | last=cv{cv_id} ({len(text)} chars)"
-                )
-            await asyncio.sleep(args.delay + random.uniform(0.2, 0.7))
+                consecutive_empty = 0
+                item["text"] = text
+                item["char_count"] = len(text)
+                item["body_fetched"] = True
+                item["fetch_ok"] = len(text) >= args.min_chars
+                item["fetched_at"] = datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+                if item["fetch_ok"]:
+                    ok_count += 1
+                else:
+                    empty_count += 1
+
+                out_f.write(json.dumps(item, ensure_ascii=False) + "\n")
+                out_f.flush()
+
+                if idx % 20 == 0 or idx == len(items):
+                    print(
+                        f"  [FETCH] {idx}/{len(items)} | ok={ok_count}, short/skipped={empty_count} | last=cv{cv_id} ({len(text)} chars)",
+                        flush=True,
+                    )
+                await asyncio.sleep(args.delay + random.uniform(0.3, 0.8))
 
     print(f"[DONE] Fetched {len(items)} articles -> {output_path} (ok={ok_count}, short/blocked={empty_count})")
 
@@ -319,7 +395,8 @@ def main() -> None:
     parser.add_argument("--min-year", type=int, default=2021, help="Skip articles older than year (default: 2021)")
     parser.add_argument("--min-chars", type=int, default=80, help="Min plain-text chars to mark fetch_ok=true")
     parser.add_argument("--max-articles", type=int, default=0, help="Limit fetched articles (0 = unlimited)")
-    parser.add_argument("--delay", type=float, default=1.5, help="Base delay seconds between requests")
+    parser.add_argument("--delay", type=float, default=2.5, help="Base delay seconds between requests (default: 2.5)")
+    parser.add_argument("--max-consecutive-errors", type=int, default=5, help="Abort safely after N consecutive empty bodies")
     parser.add_argument("--cookie-file", default="", help="Optional cookie file (JSON or raw Cookie header string)")
     parser.add_argument("--search-only", action="store_true", help="Only run search discovery, skip body fetch")
     args = parser.parse_args()
