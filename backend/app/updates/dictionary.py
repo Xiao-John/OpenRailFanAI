@@ -15,6 +15,7 @@ import zipfile
 
 from app.updates import github
 from app.data import photo_spots as photos
+from app.data import rail_graph
 from app.data import photo_annotations
 from app.updates.dictionary_schema import SCHEMA
 from app.rail_code import dictionary as rail_aliases
@@ -62,7 +63,7 @@ async def check(path: Path) -> dict:
     return {'component':'dictionary','status':'ok','current':current,'latest_version':tag,
             'update_available':not old or key>old,'asset':asset,
             'release_url':f'https://github.com/{github.DICT_REPO}/releases/tag/{tag}',
-            'scope':'gtfs','preserved':['line_master','line_station','station_profile','published_fare',*photos.TABLES]}
+            'scope':'gtfs','preserved':['line_master','line_station','station_profile','published_fare',*photos.TABLES,*rail_graph.TABLES]}
 
 
 def _replace_tables(conn,source,tables):

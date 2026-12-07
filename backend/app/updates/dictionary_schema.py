@@ -9,3 +9,6 @@ SCHEMA += "\n" + PHOTO_SCHEMA
 
 from app.rail_code.dictionary import SCHEMA as RAIL_CODE_SCHEMA
 SCHEMA += '\n' + RAIL_CODE_SCHEMA
+
+from app.data.rail_graph import SCHEMA as RAIL_GRAPH_SCHEMA
+SCHEMA += '\n' + RAIL_GRAPH_SCHEMA

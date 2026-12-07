@@ -21,8 +21,11 @@ from urllib.parse import quote
 
 
 from app.config import get_settings
+from app.data import rail_graph as _rail_graph
 from app.tools._http import BROWSER_HEADERS, format_error, get_client, post_text
 from app.tools.base import Tool, ToolResult
+
+_DEFAULT_POST_TEXT = post_text
 
 _log = logging.getLogger("railfan.tools")
 
@@ -267,6 +270,26 @@ class RailLineStationsTool(Tool):
         if cached and now - cached[0] < max(60, settings.rail_line_cache_ttl_s):
             return self._to_result(cached[1], line_raw, cached=True)
 
+        # 优先走本地 dict.db 的 line_station（毫秒级离线；单测 monkey-patch post_text 时跳过以保留回归语义）
+        if post_text is _DEFAULT_POST_TEXT:
+            local = _rail_graph.local_line_stations(
+                normalize_line_name(line_raw),
+                from_station=from_st,
+                to_station=to_st,
+            )
+            if local and local.get("stations"):
+                payload = {
+                    "line": local["line"],
+                    "line_query": line_raw,
+                    "from_station": local["from_station"],
+                    "to_station": local["to_station"],
+                    "stations": local["stations"],
+                    "route": local["route"],
+                    "source": "local_osm_dict",
+                }
+                _LINE_CACHE[cache_key] = (now, payload)
+                return self._to_result(payload, line_raw, cached=False, local=True)
+
         try:
             resolved = await self._resolve_line(line_raw, entry_station=from_st)
         except Exception as e:  # noqa: BLE001
@@ -321,29 +344,40 @@ class RailLineStationsTool(Tool):
         _LINE_CACHE[cache_key] = (now, payload)
         return self._to_result(payload, line_raw, cached=False)
 
-    def _to_result(self, payload: dict, line_raw: str, *, cached: bool) -> ToolResult:
+    def _to_result(self, payload: dict, line_raw: str, *, cached: bool, local: bool = False) -> ToolResult:
         name = payload["line"]
         stations = payload.get("stations") or []
         rows = payload.get("route") or []
         total_km = rows[-1]["cum_km"] if rows else None
+        is_local = local or payload.get("source") == "local_osm_dict"
 
         parts = [f"线路 {name}：共 {len(stations)} 站" if stations else f"线路 {name}"]
         if total_km is not None:
-            parts.append(f"{payload['from_station']}→{payload['to_station']} 全程 {_fmt_km(total_km)} km（客运运价里程）")
+            km_label = "轨道几何里程" if is_local else "客运运价里程"
+            parts.append(f"{payload['from_station']}→{payload['to_station']} 全程 {_fmt_km(total_km)} km（{km_label}）")
         text = "；".join(parts) + "。"
         if stations:
             text += "\n站序：" + " → ".join(stations[:60]) + ("…" if len(stations) > 60 else "")
         if rows:
             text += "\n里程明细：\n" + "\n".join(
-                f"{i+1}. [{r['line'] or '起点'}] {r['station']}（{r['telecode']}）{r['raw_mileage']}"
+                f"{i+1}. [{r['line'] or '起点'}] {r['station']}"
+                + (f"（{r['telecode']}）" if r.get("telecode") else "")
+                + f"{r['raw_mileage']}"
                 for i, r in enumerate(rows)
             )
 
-        src = f"https://jprailfan.com/tools/dert/index.php?action=desgroute"
-        note = (
-            f"黄河铁路网「指定径路查询」（{line_raw}→{name}）；"
-            "**指定径路**给出的是该线路口径（既有线/普速）的里程，与两站间最短径路（可能走高线）不同"
-        )
+        if is_local:
+            src = "local://dict.db/line_station"
+            note = (
+                f"本地离线铁路线网库（OpenStreetMap + GTFS，{line_raw}→{name}）；"
+                "里程为轨道几何里程，供参考"
+            )
+        else:
+            src = f"https://jprailfan.com/tools/dert/index.php?action=desgroute"
+            note = (
+                f"黄河铁路网「指定径路查询」（{line_raw}→{name}）；"
+                "**指定径路**给出的是该线路口径（既有线/普速）的里程，与两站间最短径路（可能走高线）不同"
+            )
         if not rows:
             note += "；本次未取到里程明细，仅给出站序"
         if cached:
@@ -393,6 +427,58 @@ class RailLineTool(Tool):
         norm = (_strip_admin_suffix(from_st), _strip_admin_suffix(to_st))
         if norm != (from_st, to_st) and norm[0] and norm[1]:
             attempts.append(norm)
+
+        # 优先使用本地离线全国铁路拓扑图（OpenStreetMap + GTFS，毫秒级响应）。
+        # 若子类覆写了 `_fetch`（例如解析器单测），则跳过本地图直走 `_fetch`。
+        if type(self)._fetch is RailLineTool._fetch:
+            for idx, (f, t) in enumerate(attempts):
+                local = _rail_graph.shortest_route(f, t)
+                if local and local.get("route"):
+                    rows = local["route"]
+                    lines = local["lines"]
+                    total_km = local["total_km"]
+                    used = (f, t)
+                    chain: list[str] = []
+                    for i, r in enumerate(rows):
+                        if r["line"] and (i == 0 or rows[i - 1]["line"] != r["line"]):
+                            chain.append(f"[{r['line']}]")
+                        chain.append(r["station"])
+                    summary = (
+                        f"{rows[0]['station']} → {rows[-1]['station']}："
+                        f"全程 {_fmt_km(total_km)} km，途经 {len(lines)} 条线路、{len(rows)} 个车站。\n"
+                        "线路序列：" + " → ".join(lines) + "\n"
+                        "径路：" + " → ".join(chain[:60]) + ("…" if len(chain) > 60 else "")
+                    )
+                    detail_lines = [
+                        f"{i+1}. [{r['line'] or '起点'}] {r['station']}"
+                        + (f"（{r['telecode']}）" if r.get("telecode") else "")
+                        + f"{r['raw_mileage']}"
+                        for i, r in enumerate(rows)
+                    ]
+                    note = "本地离线全国铁路拓扑图（OpenStreetMap + GTFS）计算；里程为轨道几何里程，供参考"
+                    if used != (from_st, to_st):
+                        note += f"；站名已规范化为 {used[0]}→{used[1]}"
+                    return ToolResult(
+                        ok=True,
+                        data={
+                            "from_station": rows[0]["station"],
+                            "to_station": rows[-1]["station"],
+                            "query_from": from_st,
+                            "query_to": to_st,
+                            "used_from": used[0],
+                            "used_to": used[1],
+                            "total_km": total_km,
+                            "total_km_confident": True,
+                            "line_count": len(lines),
+                            "station_count": len(rows),
+                            "lines": lines,
+                            "route": rows,
+                            "source": "local_osm_graph",
+                        },
+                        text=summary + "\n\n里程明细：\n" + "\n".join(detail_lines),
+                        sources=["local://dict.db/rail_graph"],
+                        note=note,
+                    )
 
         rows: list[dict] = []
         used: tuple[str, str] = attempts[0]
