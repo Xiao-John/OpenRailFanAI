@@ -154,21 +154,25 @@ def cmd_submit(args: argparse.Namespace) -> None:
             pub = str(art.get("pub_time") or "").strip()
             body = str(art.get("text") or "").strip()[: args.max_chars]
             user_msg = f"标题：{title}\n城市线索：{scope}\n发布日期：{pub}\n正文：\n{body}"
+            body_obj = {
+                "model": args.model,
+                "temperature": 0.0,
+                "max_tokens": args.max_tokens,
+                "response_format": SPOT_RESPONSE_FORMAT,
+                "messages": [
+                    {"role": "system", "content": cleaner.SYSTEM_PROMPT},
+                    {"role": "user", "content": user_msg},
+                ],
+            }
+            if args.thinking == "disabled":
+                body_obj["thinking"] = {"type": "disabled"}
+            elif args.thinking == "enabled":
+                body_obj["thinking"] = {"type": "enabled"}
             line_obj = {
                 "custom_id": f"cv_{art['cv_id']}",
                 "method": "POST",
                 "url": "/v1/chat/completions",
-                "body": {
-                    "model": args.model,
-                    "temperature": 0.0,
-                    "max_tokens": 2500,
-                    "thinking": {"type": "disabled"},
-                    "response_format": SPOT_RESPONSE_FORMAT,
-                    "messages": [
-                        {"role": "system", "content": cleaner.SYSTEM_PROMPT},
-                        {"role": "user", "content": user_msg},
-                    ],
-                },
+                "body": body_obj,
             }
             f.write(json.dumps(line_obj, ensure_ascii=False) + "\n")
 
@@ -364,6 +368,8 @@ def main() -> None:
     p_sub.add_argument("--name", default="", help="Batch job name (required by MiMo API)")
     p_sub.add_argument("--input-file-id", default="", help="Reuse an already uploaded file_id")
     p_sub.add_argument("--window", default="24h")
+    p_sub.add_argument("--thinking", choices=("enabled", "disabled"), default="enabled")
+    p_sub.add_argument("--max-tokens", type=int, default=4096)
     p_sub.add_argument("--max-chars", type=int, default=5000)
     p_sub.add_argument("--limit", type=int, default=0)
 
