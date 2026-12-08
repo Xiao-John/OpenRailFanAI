@@ -421,40 +421,46 @@ def _wait_healthy(port: int, proc: subprocess.Popen, log) -> bool:
     return False
 
 
+# 禁止通过 extra_args 覆盖监听地址、端口、模型路径、静态托管目录或鉴权参数
+_FORBIDDEN_EXTRA_FLAGS = frozenset({
+    "--host", "--port", "-m", "--model", "--model-url", "--hf-repo", "--hf-file",
+    "--api-key", "--api-key-file", "--ssl-key-file", "--ssl-cert-file",
+    "--path", "--public", "--lora", "--lora-scaled", "--mmproj",
+})
+
+
+def _validate_extra_tokens(tokens: list[str]) -> list[str]:
+    for tok in tokens:
+        flag = tok.split("=", 1)[0].strip().lower()
+        if flag in _FORBIDDEN_EXTRA_FLAGS:
+            raise ValueError(f"出于安全限制，不允许在原始参数中覆盖 {flag}")
+    return tokens
+
+
 def _clean_extra_args(raw: str) -> str:
-    """清洗用户填的**原始 llama-server 参数**。
+    """清洗用户填的**原始 llama-server 参数**。"""
+    import shlex
 
-    这是内部调试轨要的"自由"：不必等我们为每个 llama.cpp 开关加一个下拉，
-    直接写 `-fa on -ctk q8_0 -ctv q8_0 --device HTP0` 就能试。
-
-    为什么还要"清洗"而不是原样透传：
-      · **只做分词，不做执行** —— 走 `shlex.split` 后交给 `subprocess` 的参数列表，
-        **绝不经过 shell**，所以 `;`、`&&`、反引号这些没有执行语义（不是靠过滤挡住的）；
-      · 拒绝含换行的输入：多行只会让日志里那条"启动参数"变得没法读，
-        而且真实用途也不需要它；
-      · 长度设上限：这是给排障用的输入框，不是配置文件。
-    其余一律放行 —— **加了白名单就等于把"自由"又收回去了**，与这个功能的初衷相悖。
-    """
-    text = (raw or "").replace("\n", " ").strip()
-    if "\n" in text or "\r" in text:
-        text = text.replace("\r", " ")
+    text = (raw or "").replace("\n", " ").replace("\r", " ").strip()
     if len(text) > 2000:
         raise ValueError("原始参数过长（上限 2000 字符）")
+    if text:
+        tokens = shlex.split(text)
+        _validate_extra_tokens(tokens)
     return text
 
 
 def extra_args_list() -> list[str]:
-    """把 `extra_args` 分词成参数列表（**不经过 shell**）。"""
+    """把 `extra_args` 分词成参数列表（**不经过 shell**，且拦截安全敏感参数）。"""
     import shlex
 
     raw = str(current_tune().get("extra_args") or "").strip()
     if not raw:
         return []
     try:
-        return shlex.split(raw)
+        return _validate_extra_tokens(shlex.split(raw))
     except ValueError as e:
-        # 引号没配对之类：**不能静默丢弃** —— 那会让用户以为参数生效了。
-        _logger().warning("原始参数解析失败，本次忽略：%s（%s）", raw, e)
+        _logger().warning("原始参数校验或解析失败，本次忽略：%s（%s）", raw, e)
         return []
 
 
@@ -719,7 +725,10 @@ def _download_from(url: str, part: str, choice: dict) -> None:
                 pass
         length = int(r.headers.get("Content-Length") or 0)
         expected = choice["size_mb"] * 1024 * 1024
+        max_bytes = int(expected * 1.15)
         total = (length + have) if length else expected
+        if total > max_bytes:
+            raise RuntimeError(f"模型文件超过声明上限：{total / 1048576:.0f} MB > {max_bytes / 1048576:.0f} MB")
         _emit(total=total, received=have, detail=f"来自 {url.split('/')[2]}")
         got = have
         with open(part, "ab" if have else "wb") as f:
@@ -729,24 +738,22 @@ def _download_from(url: str, part: str, choice: dict) -> None:
                 chunk = r.read(262144)
                 if not chunk:
                     break
-                f.write(chunk)
                 got += len(chunk)
+                if got > max_bytes:
+                    raise RuntimeError(f"下载体积超出安全上限（>{max_bytes / 1048576:.0f} MB），已中止")
+                f.write(chunk)
                 _emit(received=got)
     _validate_downloaded(part, choice["size_mb"])
 
 
 def _validate_downloaded(part: str, expected_mb: int) -> None:
-    """落盘后校验大小与 GGUF 魔数。
-
-    为什么两道都要：
-      · **大小**：提前关闭/被截断的连接不报错、只少给字节；
-      · **魔数**：大小对不代表内容对 —— 续传拼接错位、中间被代理插了错误页，
-        都会让开头不是 `GGUF`。这种文件 llama-server 只会说"加载失败"，
-        指不到"是下载坏了"，用户会去怀疑模型、量化、内存，全错方向。
-    """
+    """落盘后校验大小上下界与 GGUF 魔数。"""
     size = os.path.getsize(part) if os.path.exists(part) else 0
-    if size < expected_mb * 1024 * 1024 * 0.98:
+    expected = expected_mb * 1024 * 1024
+    if size < expected * 0.98:
         raise RuntimeError(f"下载不完整：{size / 1048576:.0f} MB < 预期 {expected_mb} MB")
+    if size > expected * 1.15:
+        raise RuntimeError(f"下载文件异常偏大：{size / 1048576:.0f} MB > 上限 {expected_mb * 1.15:.0f} MB")
     with open(part, "rb") as f:
         magic = f.read(4)
     if magic != b"GGUF":

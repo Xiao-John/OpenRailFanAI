@@ -508,7 +508,7 @@ public class MainActivity extends Activity implements BackendService.Listener {
                 keystoreKey();
                 return true;
             } catch (Exception e) {
-                Log.w(TAG, "系统密钥库不可用，Key 将退回明文存储", e);
+                Log.w(TAG, "系统密钥库不可用，Key 将仅保留在本次会话内存（不落盘明文）", e);
                 return false;
             }
         }

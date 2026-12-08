@@ -12,10 +12,11 @@ from __future__ import annotations
 
 import logging
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, Field
 
 from app import local_inference
+from app.api.local import local_mutation
 
 _log = logging.getLogger("railfan.api.local_model")
 
@@ -33,8 +34,9 @@ async def get_status() -> dict:
 
 
 @router.post("/local-model/download")
-async def start_download(req: DownloadRequest) -> dict:
+async def start_download(req: DownloadRequest, request: Request) -> dict:
     """一键下载（后台进行）。进度用 GET /api/local-model 轮询。"""
+    local_mutation(request)
     try:
         local_inference.start_download(req.choice)
     except ValueError as e:
@@ -43,24 +45,27 @@ async def start_download(req: DownloadRequest) -> dict:
 
 
 @router.get("/local-model/diagnostics")
-async def diagnostics() -> dict:
+async def diagnostics(request: Request) -> dict:
     """打包好的排障信息（状态 + llama-server 日志 + 应用日志 + 环境）。
 
     给界面上那个「导出诊断」按钮用。真机上没有 adb，应用私有目录读不到，
     **没有这个就没有远程排障的可能**。
     """
+    local_mutation(request)
     return {"text": local_inference.diagnostics()}
 
 
 @router.post("/local-model/log/clear")
-async def clear_logs() -> dict:
+async def clear_logs(request: Request) -> dict:
     """清空历史日志（跨次追加的日志混着几十次启动记录，清掉后复现一次才有可读性）。"""
+    local_mutation(request)
     return local_inference.clear_logs()
 
 
 @router.post("/local-model/export")
-async def export_diagnostics() -> dict:
+async def export_diagnostics(request: Request) -> dict:
     """把诊断**写成文件**并返回路径 —— 比分享长文本可靠得多。"""
+    local_mutation(request)
     try:
         return local_inference.export_diagnostics()
     except OSError as e:
@@ -68,13 +73,14 @@ async def export_diagnostics() -> dict:
 
 
 @router.get("/local-model/npu-probe")
-async def npu_probe() -> dict:
+async def npu_probe(request: Request) -> dict:
     """跑一次 NPU 可行性探针（能不能在 DSP 上开会话）。
 
     为什么做成端点而不是只在诊断导出里：这是**一次决定性的判定**，
     用户点一下就该看到结论，而不是"导出文件 → 找地方打开 → 翻到某一段"。
     输出**原样返回**，不做二次解释 —— 探针的原始返回值本身就是证据。
     """
+    local_mutation(request)
     return {
         "binary": local_inference.probe_binary(),
         # 两半一起返回（原生 + Java 缓存那份），末尾带 EOF。
@@ -84,13 +90,14 @@ async def npu_probe() -> dict:
 
 
 @router.get("/local-model/log")
-async def server_log(lines: int = 120) -> dict:
+async def server_log(request: Request, lines: int = 120) -> dict:
     """llama-server 的日志尾部。
 
     为什么要有这个端点：设备上那份日志在**应用私有目录**里，非调试包用 adb 读不到，
     而"本地模型起没起来、到底跑在什么后端"恰恰只看得到这一处。
     实测为此瞎猜过一轮（以为在用 GPU，其实在跑 CPU）。**能远程看到日志比什么都省事。**
     """
+    local_mutation(request)
     return {
         "path": local_inference.log_path(),
         "tail": local_inference.log_tail(max(10, min(lines, 1000))),
@@ -98,7 +105,8 @@ async def server_log(lines: int = 120) -> dict:
 
 
 @router.post("/local-model/cancel")
-async def cancel_download() -> dict:
+async def cancel_download(request: Request) -> dict:
+    local_mutation(request)
     local_inference.cancel_download()
     return local_inference.status()
 
@@ -117,20 +125,25 @@ class StartRequest(BaseModel):
 
 
 @router.post("/local-model/start")
-async def start_server(req: StartRequest | None = None) -> dict:
+async def start_server(request: Request, req: StartRequest | None = None) -> dict:
     """手动启用；带参数时改配置并重启（**用来隔离变量、找性能上限**）。"""
+    local_mutation(request)
     if req is not None:
         vals = {k: v for k, v in (("ngl", req.ngl), ("threads", req.threads),
                                   ("ctx", req.ctx), ("extra_args", req.extra_args))
                 if v is not None}
         if vals:
-            return local_inference.set_tune(**vals)
+            try:
+                return local_inference.set_tune(**vals)
+            except ValueError as e:
+                raise HTTPException(status_code=422, detail=str(e)) from e
     local_inference.start(wait=True)
     return local_inference.status()
 
 
 @router.post("/local-model/stop")
-async def stop_server() -> dict:
+async def stop_server(request: Request) -> dict:
+    local_mutation(request)
     local_inference.stop()
     return local_inference.status()
 
@@ -145,7 +158,7 @@ class SelectRequest(BaseModel):
 
 
 @router.post("/local-model/select")
-async def select_model(req: SelectRequest) -> dict:
+async def select_model(req: SelectRequest, request: Request) -> dict:
     """切换到另一个**已下载**的模型（多档共存）。
 
     为什么要这个端点：对比 2B / 4B 此前只能"删掉再下载"（0.5–2.6 GB），
@@ -153,6 +166,7 @@ async def select_model(req: SelectRequest) -> dict:
     校验在 `local_inference.select_model` 里：名字必须出现在 `list_models()` 中，
     **不接受任意路径**（否则就是一条任意文件删除/读取通道）。
     """
+    local_mutation(request)
     try:
         return local_inference.select_model(req.name)
     except ValueError as e:
@@ -160,12 +174,13 @@ async def select_model(req: SelectRequest) -> dict:
 
 
 @router.post("/local-model/delete")
-async def delete_model(req: DeleteRequest | None = None) -> dict:
+async def delete_model(request: Request, req: DeleteRequest | None = None) -> dict:
     """删除模型。**必须显式**：要么给 `name` 删一个，要么 `all=true` 全删。
 
     旧版没有参数、一删就删光 —— 多档共存之后那等于"删一个模型顺手清掉另外几个 GB"，
     所以这里改成必须显式，且名字要经 `_safe_model_name` 收成纯文件名。
     """
+    local_mutation(request)
     r = req or DeleteRequest()
     try:
         return local_inference.delete_model(r.name, all_models=r.all)

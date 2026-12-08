@@ -471,10 +471,9 @@ export const store = {
     }
 
     const persisted = { ...next };
-    if (!next.rememberKey || secure) {
-      // 不记住 → 绝不落盘；走密钥库 → 明文里也不该有 Key。
-      persisted.entries = entries.map((e) => ({ ...e, key: "" }));
-    }
+    // 安全边界：绝不将 API Key 以明文落盘到 localStorage 或明文 JSON。
+    // 有原生 Keystore 时已加密落盘；无 Keystore（普通浏览器或 Keystore 故障）时仅保留在当前会话内存中。
+    persisted.entries = entries.map((e) => ({ ...e, key: "" }));
     try {
       db.setItem(LS_LLM, JSON.stringify(persisted));
     } catch {

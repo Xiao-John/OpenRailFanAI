@@ -43,7 +43,7 @@ _db = Path(os.environ.get("DICT_DB_PATH", "data/dict.db"))
 DB_PATH = _db if _db.is_absolute() else REPO / "backend" / _db
 
 GTFS_REPO = "wensimehrp/chinese-railway-gtfs"
-GH_MIRROR = "https://ghfast.top/"                     # 实测可用；ghproxy.net/gh.llkk.cc 均 000
+MAX_GTFS_ZIP_BYTES = 128 * 1024 * 1024
 JPRAILFAN = "https://www.jprailfan.com/tools/stat/index.php"
 # 可识别 UA：便于对方站点在日志里认出我们、必要时联系我们（而不是当成匿名爬虫）
 UA = "RailFanAI/0.1 (self-hosted railfan assistant; +https://github.com/railfanai)"
@@ -184,6 +184,8 @@ def fetch_gtfs(force: bool = False, max_age_days: int = 5) -> bool:
             print(f"[gtfs] 本地快照 {age} 天前抓取（< {max_age_days} 天），跳过。用 --force 强制刷新。")
             return True
 
+    import hashlib
+
     with httpx.Client(headers=HEADERS, timeout=60, follow_redirects=True) as c:
         rel = c.get(f"https://api.github.com/repos/{GTFS_REPO}/releases/latest")
         rel.raise_for_status()
@@ -193,16 +195,29 @@ def fetch_gtfs(force: bool = False, max_age_days: int = 5) -> bool:
         if not asset:
             print("[gtfs] release 里没有 zip 资产，放弃")
             return False
-        url = GH_MIRROR + asset["browser_download_url"]
-        print(f"[gtfs] 抓取 {tag}（{asset['size']} B，经镜像）…")
+        expected_size = int(asset.get("size") or 0)
+        if not (0 < expected_size <= MAX_GTFS_ZIP_BYTES):
+            raise RuntimeError(f"[gtfs] 资产大小异常（{expected_size} B），拒绝导入")
+        expected_digest = str(asset.get("digest") or "").strip().lower()
+        url = asset["browser_download_url"]
+        print(f"[gtfs] 从官方 GitHub 抓取 {tag}（{expected_size} B）…")
         t0 = time.time()
-        resp = c.get(url)
-        resp.raise_for_status()
-        blob = resp.content
+        chunks = bytearray()
+        with c.stream("GET", url) as resp:
+            resp.raise_for_status()
+            for chunk in resp.iter_bytes():
+                if len(chunks) + len(chunk) > MAX_GTFS_ZIP_BYTES:
+                    raise RuntimeError("[gtfs] 下载体积超出安全上限，已中止")
+                chunks.extend(chunk)
+        blob = bytes(chunks)
     print(f"[gtfs] 下载完成 {len(blob)} B · {time.time()-t0:.1f}s")
 
-    if len(blob) != asset["size"]:
-        print(f"[gtfs] ⚠️ 字节数不符（期望 {asset['size']}，实得 {len(blob)}），仍继续解析")
+    if len(blob) != expected_size:
+        raise RuntimeError(f"[gtfs] 字节数不符（期望 {expected_size}，实得 {len(blob)}），拒绝导入")
+    if expected_digest.startswith("sha256:"):
+        actual_sha = hashlib.sha256(blob).hexdigest().lower()
+        if actual_sha != expected_digest[7:]:
+            raise RuntimeError(f"[gtfs] SHA-256 校验失败（期望 {expected_digest[7:]}，实得 {actual_sha}）")
 
     with zipfile.ZipFile(io.BytesIO(blob)) as z:
         names = set(z.namelist())

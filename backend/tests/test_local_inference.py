@@ -103,7 +103,7 @@ def test_choices_are_fixed_and_have_real_sizes():
 def test_download_rejects_unknown_choice_and_arbitrary_url():
     """端点只接受目录里的 id —— 不接受请求体里的 URL。"""
     with tempfile.TemporaryDirectory() as tmp, _env(LOCAL_MODEL_DIR=tmp):
-        client = TestClient(_app())
+        client = TestClient(_app(), client=("127.0.0.1", 50000))
         r = client.post("/api/local-model/download", json={"choice": "not-a-model"})
         assert r.status_code == 400, f"未知模型应 400，实际 {r.status_code}"
         assert "未知的模型" in r.json()["detail"]
