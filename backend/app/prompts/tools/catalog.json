@@ -7,6 +7,7 @@
   "station_lookup": "查车站名、拼音、电报码及相近或同音候选；候选须核对后使用。",
   "rail_route_mileage": "shortest 查两站最短径路；designated 查指定线路line_name的站序和区间里程。兼容high_speed_shortest/designated_line，分别保留里程口径。",
   "photo_spot_search": "检索本地拍车机位攻略，只返回真实库内记录；无记录返回 empty，不能编造地点。",
+  "rail_knowledge_lookup": "检索离线铁路知识与车迷黑话词典，仅用于深入科普或核对冷门车型外号、信号机/列控/编组/车次术语；日常热梗无需调用。",
   "web_search": "query 检索公开资料或 url 抓取网页正文，二选一；只能用于公开知识，实时票务和交路应使用专用工具。",
   "build_spotting_window": "由真实车站大屏和机位库构建拍车时段参考。站内计划到发时间不等于机位过车时间；机位无确认站点映射时须澄清，未来日期不查交路。",
   "plan_rail_transfer": "按真实票务结果组合直达或用户指定换乘站的两段方案。未指定via仅查询直达，非全国换乘搜索；跨午夜依来源历时计算，未知里程和票价为null。",

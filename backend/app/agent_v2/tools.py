@@ -23,7 +23,7 @@ LABELS = {
     'ticket_query': '12306 余票与票价', 'emu_routing': '动车组交路查询',
     'station_screen': '12306 车站大屏', 'station_lookup': '车站与电报码查询',
     'rail_route_mileage': '铁路径路与里程', 'photo_spot_search': '拍车机位检索',
-    'web_search': '公开资料检索',
+    'rail_knowledge_lookup': '铁路知识与黑话词典', 'web_search': '公开资料检索',
 }
 
 _DESCRIPTIONS = {name: describe(name) for name in LABELS}
@@ -53,6 +53,7 @@ _SPECS = {
     'rail_route_mileage': ({'mode': text(enum=['shortest', 'designated', 'high_speed_shortest', 'designated_line']), **_OD,
         'line': text('指定线路名称，兼容字段'), 'line_name': text('指定线路名称')}, []),
     'photo_spot_search': ({'location': text('车站或地点范围'), 'line': text('可选线路或拍摄目标'), 'limit': _LIMIT}, ['location']),
+    'rail_knowledge_lookup': ({'query': text('关键词、外号或铁路术语'), 'category': text(enum=['emu_nickname', 'loco_nickname', 'bureau_depot', 'railfan_slang', 'rail_basics', 'rail_meme']), 'limit': {'type': 'integer', 'minimum': 1, 'maximum': 15}}, ['query']),
     'web_search': ({'query': text('公开资料搜索词'), 'url': text('抓取完整公开网页URL', maxLength=2000),
         'freshness': text(enum=['day', 'week', 'month']), 'limit': {'type': 'integer', 'minimum': 1, 'maximum': 10}}, []),
 }
@@ -204,6 +205,8 @@ def validate(name: str, arguments: dict) -> dict:
         args.setdefault('limit', 5)
     if name == 'photo_spot_search':
         args.setdefault('limit', 3)
+    if name == 'rail_knowledge_lookup':
+        args.setdefault('limit', 6)
     if name in {'station_screen', 'station_lookup'}:
         from app.config import get_settings
         field = 'station_screen_limit' if name == 'station_screen' else 'station_list_limit'
@@ -349,7 +352,7 @@ async def _execute(name: str, args: dict, user_context) -> list[dict]:
                         if not task.done(): task.cancel()
                     await asyncio.gather(*tasks, return_exceptions=True)
     target = {'emu_routing': 'emu.routing', 'station_screen': 'station.screen', 'station_lookup': 'station.lookup',
-              'photo_spot_search': 'photo.spot'}.get(name)
+              'photo_spot_search': 'photo.spot', 'rail_knowledge_lookup': 'rail.lore'}.get(name)
     if name == 'station_screen' and args['direction'] == 'all':
         return await asyncio.gather(*(_receipt('station.screen', {**args, 'direction': direction, '_requested_direction': 'all'})
                                       for direction in ('departure', 'arrival')))

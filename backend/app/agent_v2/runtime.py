@@ -202,7 +202,15 @@ async def _produce(queue, message, history, llm, display_action, client_capabili
             selected = await memory.prepare(include_records=not direct)
             set_memory_enabled(bool(selected and selected['enabled']))
             if not direct:
-                messages[0]['content'] = prompt.build(assistant, personality)
+                sys_prompt = prompt.build(assistant, personality)
+                from app.data import rail_lore as _rail_lore
+                recent_user_text = "\n".join(
+                    [m["content"] for m in history[-4:] if m["role"] == "user"] + [message]
+                )
+                lore_hits = _rail_lore.match_context(recent_user_text, max_items=5, skip_core=True)
+                if lore_hits:
+                    sys_prompt += "\n\n" + _rail_lore.format_auto_rag_hint(lore_hits)
+                messages[0]['content'] = sys_prompt
             if selected is not None:
                 await queue.put({'type':'memory_context', **memory.receipt()})
             for round_index in range(MAX_STEPS):
