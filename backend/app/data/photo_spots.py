@@ -1,7 +1,7 @@
 """Shared photo dictionary schema and independent UTC data revisions."""
 from datetime import datetime, timezone, timedelta
 
-TABLES = ('photo_spot_doc', 'photo_spot_seed')
+TABLES = ('photo_spot_doc', 'photo_spot_seed', 'photo_spot_clean')
 VERSION_KEY = 'photo_spots_version'
 SCHEMA_KEY = 'photo_spots_schema_version'
 SCHEMA = """
@@ -38,6 +38,31 @@ CREATE TABLE IF NOT EXISTS photo_spot_seed (
 );
 """
 SCHEMA += "CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY,value TEXT NOT NULL);"
+SCHEMA += """
+-- 双模型交叉校验的结构化机位库（由 B站专栏纯文本 + MiMo/GLM 质检修复生成）
+CREATE TABLE IF NOT EXISTS photo_spot_clean (
+    spot_id           TEXT PRIMARY KEY,
+    url               TEXT NOT NULL,
+    cv_id             INTEGER,
+    article_title     TEXT,
+    pub_time          TEXT,
+    name              TEXT NOT NULL,
+    city              TEXT NOT NULL,
+    location_hint     TEXT,
+    stations_json     TEXT NOT NULL,
+    lines_json        TEXT NOT NULL,
+    subjects_json     TEXT NOT NULL,
+    lighting          TEXT,
+    focal_length      TEXT,
+    access_and_safety TEXT,
+    status            TEXT NOT NULL,
+    confidence        TEXT NOT NULL,
+    evidence_json     TEXT NOT NULL,
+    cleaned_at        TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS ix_photo_spot_clean_city ON photo_spot_clean(city);
+CREATE INDEX IF NOT EXISTS ix_photo_spot_clean_conf ON photo_spot_clean(confidence);
+"""
 from app.data.photo_annotations import SCHEMA as ANNOTATION_SCHEMA
 SCHEMA += '\n' + ANNOTATION_SCHEMA
 
@@ -95,3 +120,104 @@ def adopt(conn):
     if value and VERSION_KEY not in meta:
         conn.executemany('INSERT OR REPLACE INTO meta VALUES(?,?)',
                          [(VERSION_KEY,value.isoformat()),(SCHEMA_KEY,'1')])
+
+
+def clean_table_exists(conn) -> bool:
+    return bool(
+        conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='photo_spot_clean'"
+        ).fetchone()
+    )
+
+
+def _norm_key(raw: str) -> str:
+    s = (raw or '').strip()
+    for suf in ('火车站', '高铁站', '市', '站'):
+        if len(s) > len(suf) and s.endswith(suf):
+            return s[:-len(suf)]
+    return s
+
+
+def query_clean_spots(conn, keys: list[str], limit: int = 8) -> list[dict]:
+    """Query structured dual-model-verified photo spots by city, station, line, or landmark."""
+    import json as _json
+
+    if not keys or not clean_table_exists(conn):
+        return []
+
+    norm_keys = []
+    for k in keys:
+        k = (k or '').strip()
+        if not k:
+            continue
+        if k not in norm_keys:
+            norm_keys.append(k)
+        nk = _norm_key(k)
+        if nk and nk not in norm_keys:
+            norm_keys.append(nk)
+    if not norm_keys:
+        return []
+
+    conds, args = [], []
+    for k in norm_keys:
+        conds.append(
+            "(city = ? OR name LIKE ? OR location_hint LIKE ? "
+            "OR stations_json LIKE ? OR lines_json LIKE ? OR subjects_json LIKE ?)"
+        )
+        args.extend([k, f'%{k}%', f'%{k}%', f'%{k}%', f'%{k}%', f'%{k}%'])
+
+    primary = norm_keys[-1] if len(norm_keys) > 1 and len(norm_keys[-1]) < len(norm_keys[0]) else norm_keys[0]
+    sql = (
+        f"SELECT * FROM photo_spot_clean WHERE {' OR '.join(conds)} "
+        "ORDER BY "
+        "  CASE WHEN name = ? THEN 0 "
+        "       WHEN name LIKE ? THEN 1 "
+        "       WHEN city = ? THEN 2 "
+        "       WHEN stations_json LIKE ? OR lines_json LIKE ? THEN 3 "
+        "       ELSE 4 END, "
+        "  CASE WHEN confidence = 'L2_verified' THEN 0 ELSE 1 END, "
+        "  CASE WHEN status = 'active' THEN 0 WHEN status = 'uncertain' THEN 1 ELSE 2 END, "
+        "  pub_time DESC "
+        "LIMIT ?"
+    )
+    rows = conn.execute(
+        sql,
+        (*args, primary, f'%{primary}%', primary, f'%{primary}%', f'%{primary}%', max(1, limit) * 3),
+    ).fetchall()
+
+    out = []
+    seen_name: set[tuple[str, str]] = set()
+    for r in rows:
+        dedup_key = (str(r['city'] or '').strip(), str(r['name'] or '').strip())
+        if dedup_key in seen_name:
+            continue
+        seen_name.add(dedup_key)
+
+        def _jlist(val):
+            try:
+                v = _json.loads(val or '[]')
+                return v if isinstance(v, list) else []
+            except (ValueError, TypeError):
+                return []
+
+        out.append({
+            'spot_id': r['spot_id'],
+            'name': r['name'],
+            'city': r['city'],
+            'location_hint': r['location_hint'] or '',
+            'stations': _jlist(r['stations_json']),
+            'lines': _jlist(r['lines_json']),
+            'subjects': _jlist(r['subjects_json']),
+            'lighting': r['lighting'] or '',
+            'focal_length': r['focal_length'] or '',
+            'access_and_safety': r['access_and_safety'] or '',
+            'status': r['status'] or 'uncertain',
+            'confidence': r['confidence'] or 'L3_needs_review',
+            'evidence': _jlist(r['evidence_json']),
+            'url': r['url'] or '',
+            'article_title': r['article_title'] or '',
+            'pub_time': r['pub_time'] or '',
+        })
+        if len(out) >= limit:
+            break
+    return out
