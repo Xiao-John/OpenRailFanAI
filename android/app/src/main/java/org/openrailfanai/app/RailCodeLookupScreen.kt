@@ -24,8 +24,10 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -37,6 +39,7 @@ import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 private val SAMPLE_RAIL_CODES = listOf("K285", "V25", "T109", "1461", "Z61", "Y701")
@@ -57,13 +60,18 @@ fun RailCodeLookupScreen(
         cleanBaseUrl?.let(::RailCodeRepository)
     }
 
+    val scope = rememberCoroutineScope()
     var query by remember(initialQuery) { mutableStateOf(initialQuery) }
     var loading by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     var response by remember { mutableStateOf<RailCodeLookupResponse?>(null) }
     var status by remember { mutableStateOf<RailCodeStatusResponse?>(null) }
+    var syncing by remember { mutableStateOf(false) }
+    var syncNotice by remember { mutableStateOf<String?>(null) }
+    var syncError by remember { mutableStateOf<String?>(null) }
+    var refreshNonce by remember { mutableIntStateOf(0) }
 
-    LaunchedEffect(repository) {
+    LaunchedEffect(repository, refreshNonce) {
         if (repository == null) {
             status = null
             return@LaunchedEffect
@@ -71,7 +79,7 @@ fun RailCodeLookupScreen(
         status = withContext(Dispatchers.IO) { repository.status() }
     }
 
-    LaunchedEffect(query, repository) {
+    LaunchedEffect(query, repository, refreshNonce) {
         val trimmed = query.trim()
         if (trimmed.isEmpty()) {
             loading = false
@@ -113,7 +121,66 @@ fun RailCodeLookupScreen(
             subtitle = "CR 2026 改号对照",
             onBack = onBack,
             modifier = Modifier.padding(horizontal = 8.dp),
+            actions = {
+                RailButton(
+                    label = if (syncing) "同步中…" else "同步12306",
+                    onClick = {
+                        val repo = repository ?: return@RailButton
+                        if (syncing) return@RailButton
+                        scope.launch {
+                            syncing = true
+                            syncNotice = null
+                            syncError = null
+                            try {
+                                val res = withContext(Dispatchers.IO) { repo.syncLive() }
+                                syncNotice = "已同步 12306 官方表（${res.recordCount} 条，${res.aliasCount} 条改号）"
+                                refreshNonce += 1
+                            } catch (e: CancellationException) {
+                                throw e
+                            } catch (e: Exception) {
+                                syncError = e.message?.takeIf(String::isNotBlank) ?: "同步 12306 失败，请检查网络"
+                            } finally {
+                                syncing = false
+                            }
+                        }
+                    },
+                    style = RailButtonStyle.TONAL,
+                    icon = if (syncing) "loader" else "refresh",
+                    compact = true,
+                    enabled = repository != null && !syncing,
+                    tag = "rail-code-sync-12306-button",
+                )
+            },
         )
+
+        syncNotice?.let { msg ->
+            RailCard(
+                modifier = Modifier.padding(horizontal = RailTheme.gutter, vertical = 4.dp),
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    RailIcon("check", Modifier.size(16.dp), RailTheme.positive)
+                    BasicText(msg, style = RailTheme.captionStyle(RailTheme.positive), modifier = Modifier.weight(1f))
+                }
+            }
+        }
+        syncError?.let { msg ->
+            RailCard(
+                modifier = Modifier.padding(horizontal = RailTheme.gutter, vertical = 4.dp),
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    RailIcon("alert", Modifier.size(16.dp), RailTheme.danger)
+                    BasicText(msg, style = RailTheme.captionStyle(RailTheme.danger), modifier = Modifier.weight(1f))
+                }
+            }
+        }
 
         // Prominent search field
         RailTextField(

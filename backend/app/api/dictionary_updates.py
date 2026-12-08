@@ -7,7 +7,7 @@ from urllib.parse import urlparse
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, constr, StrictBool
 from app.data import dict as data
-from app.updates import dictionary, github
+from app.updates import data_pack, dictionary, github
 
 router=APIRouter(prefix='/updates/dictionary',tags=['dictionary-updates'])
 
@@ -93,3 +93,42 @@ async def apply_rail_code(body: RailCodeApply, request: Request):
         return await dictionary.run_io(install,body.snapshot,body.published_at)
     except (ValueError,TypeError,KeyError):
         raise HTTPException(422,'新旧号快照格式、版本或内容无效') from None
+
+
+class DataPackApplyRequest(BaseModel):
+    latest_version: constr(regex=r'^data-\d{8}(?:-\d{1,6})?$')
+
+
+@router.get('/pack/local')
+def data_pack_local():
+    try:
+        return {'component': 'data_pack', 'status': 'ok', 'current': data_pack.local(data.db_path())}
+    except github.UpdateError as error:
+        raise failure(error)
+
+
+@router.get('/pack')
+async def data_pack_check():
+    try:
+        return await data_pack.check(data.db_path())
+    except github.UpdateError as error:
+        raise failure(error)
+
+
+@router.post('/pack/apply')
+async def data_pack_apply(body: DataPackApplyRequest, request: Request):
+    local_mutation(request)
+    try:
+        info = await data_pack.check(data.db_path())
+        if info.get('latest_version') != body.latest_version or not info.get('asset'):
+            raise HTTPException(409, detail={'code': 'release_changed', 'message': '数据包版本已变化，请重新检查'})
+        if not info.get('update_available'):
+            return {'component': 'data_pack', 'status': 'unchanged', 'current': info['current']}
+        with tempfile.TemporaryDirectory(prefix='railfan-datapack-') as folder:
+            archive = await asyncio.wait_for(github.download(info['asset'], Path(folder)), timeout=240)
+            result = await dictionary.run_io(data_pack.install_pack, archive, data.db_path(), body.latest_version)
+        return {'component': 'data_pack', **result}
+    except asyncio.TimeoutError:
+        raise HTTPException(504, detail={'code': 'timeout', 'message': '数据包下载超时'})
+    except github.UpdateError as error:
+        raise failure(error)

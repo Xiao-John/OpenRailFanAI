@@ -37,6 +37,16 @@ data class RailCodeStatusResponse(
     val sourceUrl: String?,
 )
 
+data class RailCodeSyncResponse(
+    val status: String,
+    val revision: String,
+    val asset: String,
+    val recordCount: Int,
+    val aliasCount: Int,
+    val unchangedCount: Int,
+    val fetchedAt: String?,
+)
+
 /** HTTP client for zero-LLM CR 2026 old/new train code cross-lookup. */
 class RailCodeRepository(private val baseUrl: String) {
 
@@ -86,6 +96,38 @@ class RailCodeRepository(private val baseUrl: String) {
             )
         } catch (_: Exception) {
             null
+        } finally {
+            connection.disconnect()
+        }
+    }
+
+    fun syncLive(): RailCodeSyncResponse {
+        val connection = (URL("$baseUrl/api/rail-code/sync").openConnection() as HttpURLConnection).apply {
+            requestMethod = "POST"
+            connectTimeout = 8_000
+            readTimeout = 25_000
+            setRequestProperty("Accept", "application/json")
+            doOutput = true
+        }
+        try {
+            connection.outputStream.use { /* empty body */ }
+            val code = connection.responseCode
+            val stream = if (code in 200..299) connection.inputStream else connection.errorStream
+            val text = stream?.bufferedReader(StandardCharsets.UTF_8)?.use { it.readText() }.orEmpty()
+            if (code !in 200..299) {
+                val detail = runCatching { JSONObject(text).optString("detail") }.getOrNull().orEmpty()
+                throw IllegalStateException(detail.ifBlank { "同步 12306 失败（HTTP $code）" })
+            }
+            val json = JSONObject(text)
+            return RailCodeSyncResponse(
+                status = json.optString("status", "updated"),
+                revision = json.optString("revision", ""),
+                asset = json.optString("asset", ""),
+                recordCount = json.optInt("record_count", 0),
+                aliasCount = json.optInt("alias_count", 0),
+                unchangedCount = json.optInt("unchanged_count", 0),
+                fetchedAt = json.str("fetched_at"),
+            )
         } finally {
             connection.disconnect()
         }

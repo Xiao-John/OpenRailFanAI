@@ -160,7 +160,7 @@ internal fun UpdateSettingsSection(settingsClient: SettingsClient, onOpenUrl: (S
                         title = "词典更新",
                         icon = "book",
                         tone = RailTone.INFO,
-                        subtitle = "在线更新时刻词典；机位攻略库随软件更新接收。",
+                        subtitle = "独立在线更新时刻词典与全量离线数据包，无需重装软件。",
                     )
                     val value = local
                     Column(
@@ -234,6 +234,175 @@ internal fun UpdateSettingsSection(settingsClient: SettingsClient, onOpenUrl: (S
                         RailButton("取消", { tasks.cancel("dictionary") }, Modifier.fillMaxWidth(), style = RailButtonStyle.GHOST, compact = true)
                     }
                 }
+            }
+
+            // ---- 全量离线数据包（独立于软件版本）----
+            DataPackUpdateCard(baseUrl = base, onOpenUrl = onOpenUrl)
+        }
+    }
+}
+
+@Composable
+private fun DataPackUpdateCard(baseUrl: String, onOpenUrl: (String) -> Unit) {
+    val scope = rememberCoroutineScope()
+    var localInfo by remember { mutableStateOf<JSONObject?>(null) }
+    var checkInfo by remember { mutableStateOf<JSONObject?>(null) }
+    var busy by remember { mutableStateOf(false) }
+    var message by remember { mutableStateOf("") }
+
+    fun fetchJson(path: String, method: String = "GET", body: String? = null, readTimeoutMs: Int = 20_000): JSONObject {
+        val conn = (java.net.URL("$baseUrl$path").openConnection() as java.net.HttpURLConnection).apply {
+            requestMethod = method
+            connectTimeout = 8_000
+            readTimeout = readTimeoutMs
+            setRequestProperty("Accept", "application/json")
+            if (body != null) {
+                setRequestProperty("Content-Type", "application/json; charset=utf-8")
+                doOutput = true
+            }
+        }
+        try {
+            if (body != null) {
+                conn.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
+            }
+            val code = conn.responseCode
+            val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+            val text = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
+            val json = runCatching { JSONObject(text) }.getOrElse { JSONObject() }
+            if (code !in 200..299) {
+                val detail = json.optJSONObject("detail")?.optString("message")
+                    ?: json.optString("detail").takeIf(String::isNotBlank)
+                    ?: "请求失败（HTTP $code）"
+                throw IllegalStateException(detail)
+            }
+            return json
+        } finally {
+            conn.disconnect()
+        }
+    }
+
+    LaunchedEffect(baseUrl) {
+        if (baseUrl.isBlank()) return@LaunchedEffect
+        runCatching { withContext(Dispatchers.IO) { fetchJson("/api/updates/dictionary/pack/local") } }
+            .onSuccess { localInfo = it.optJSONObject("current") }
+    }
+
+    RailCard(contentPadding = PaddingValues(16.dp), tag = "data-pack-update-card") {
+        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            val ver = localInfo?.optString("version")?.takeUnless { it.isBlank() || it == "null" } ?: "内置快照"
+            RailCardHeader(
+                title = "全量离线数据包",
+                icon = "database",
+                tone = RailTone.ACCENT,
+                subtitle = "当前版本 $ver · 与软件版本独立发布",
+            )
+            val counts = localInfo?.optJSONObject("counts")
+            if (counts != null) {
+                Column(
+                    Modifier.fillMaxWidth()
+                        .clip(RoundedCornerShape(RailTheme.controlRadius))
+                        .background(RailTheme.surfaceVariant)
+                        .padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    val graphNodes = counts.optInt("rail_graph_node", 0)
+                    val emus = counts.optInt("emu_archive", 0)
+                    val stations = counts.optInt("station_profile", 0)
+                    val spots = counts.optInt("photo_spot_clean", 0)
+                    val sizeMb = (localInfo?.optLong("size_bytes", 0L) ?: 0L) / 1_000_000.0
+                    BasicText(
+                        "轨网节点 $graphNodes · 动车组档案 $emus 组 · 车站档案 $stations 站 · 精选机位 $spots 个",
+                        style = RailTheme.tabularStyle(RailTheme.inkSecondary, sizeSp = 12.5f, weight = FontWeight.Normal),
+                    )
+                    if (sizeMb > 0.1) {
+                        BasicText(
+                            "本地库体积：${String.format(java.util.Locale.US, "%.1f", sizeMb)} MB",
+                            style = RailTheme.captionStyle(),
+                        )
+                    }
+                }
+            }
+            if (message.isNotBlank()) {
+                BasicText(message, style = RailTheme.cardBodyStyle(RailTheme.inkSecondary))
+            }
+            RailButton(
+                label = if (busy) "正在处理…" else "检查全量数据包更新",
+                onClick = {
+                    if (busy || baseUrl.isBlank()) return@RailButton
+                    scope.launch {
+                        busy = true
+                        message = "正在检查独立数据包发布…"
+                        try {
+                            val res = withContext(Dispatchers.IO) { fetchJson("/api/updates/dictionary/pack") }
+                            checkInfo = res
+                            localInfo = res.optJSONObject("current") ?: localInfo
+                            val latest = res.optString("latest_version").takeUnless { it.isBlank() || it == "null" }
+                            message = when {
+                                res.optBoolean("update_available") && latest != null -> {
+                                    val mb = (res.optJSONObject("asset")?.optLong("size", 0L) ?: 0L) / 1_000_000.0
+                                    "发现新数据包 $latest（压缩包约 ${String.format(java.util.Locale.US, "%.1f", mb)} MB），更新无需重装 App。"
+                                }
+                                latest != null -> "本地数据包已是最新（$latest）。"
+                                else -> res.optString("note").ifBlank { "暂未发现可用的独立数据包版本。" }
+                            }
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            message = "检查数据包失败：${e.message ?: "请检查网络"}"
+                        } finally {
+                            busy = false
+                        }
+                    }
+                },
+                modifier = Modifier.fillMaxWidth(),
+                style = RailButtonStyle.TONAL,
+                icon = if (busy) "loader" else "search",
+                enabled = !busy && baseUrl.isNotBlank(),
+                tag = "data-pack-check-button",
+            )
+            val latest = checkInfo?.optString("latest_version")?.takeUnless { it.isBlank() || it == "null" }
+            if (checkInfo?.optBoolean("update_available") == true && latest != null) {
+                RailButton(
+                    label = if (busy) "正在下载并校验…" else "下载并更新数据包 $latest",
+                    onClick = {
+                        if (busy || baseUrl.isBlank()) return@RailButton
+                        scope.launch {
+                            busy = true
+                            message = "正在下载并校验 $latest（SHA-256 + SQLite 完整性校验）…"
+                            try {
+                                val body = JSONObject().put("latest_version", latest).toString()
+                                val res = withContext(Dispatchers.IO) {
+                                    fetchJson("/api/updates/dictionary/pack/apply", method = "POST", body = body, readTimeoutMs = 240_000)
+                                }
+                                localInfo = res.optJSONObject("current") ?: localInfo
+                                checkInfo = null
+                                message = "数据包 $latest 已更新生效，无需重启 App。"
+                            } catch (e: CancellationException) {
+                                throw e
+                            } catch (e: Exception) {
+                                message = "更新数据包失败：${e.message ?: "请稍后重试"}"
+                            } finally {
+                                busy = false
+                            }
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                    style = RailButtonStyle.PRIMARY,
+                    icon = if (busy) "loader" else "down",
+                    enabled = !busy,
+                    tag = "data-pack-apply-button",
+                )
+            }
+            val releaseUrl = checkInfo?.optString("release_url").orEmpty()
+            if (releaseUrl.startsWith("https://github.com/Xiao-John/OpenRailFanAI/releases/")) {
+                RailButton(
+                    label = "查看数据包说明",
+                    onClick = { onOpenUrl(releaseUrl) },
+                    modifier = Modifier.fillMaxWidth(),
+                    style = RailButtonStyle.GHOST,
+                    icon = "external-link",
+                    compact = true,
+                )
             }
         }
     }

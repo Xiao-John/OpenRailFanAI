@@ -4,6 +4,7 @@ from contextlib import closing
 from fastapi import APIRouter, HTTPException, Query
 from app.data.dict import db_path
 from app.data import photo_annotations as annotations
+from app.data import photo_spots as photo_data
 
 router=APIRouter(prefix='/photo-spots',tags=['photo-spots'])
 
@@ -44,4 +45,6 @@ def search(scope: str = Query(default='',max_length=100), city: str | None=None,
         # Normal retrieval never exposes long explanations/evidence.
         for item in result['items']:
             for c in item['claims']: c.pop('evidence',None)
+        clean_keys = [k for k in (scope, city) if k]
+        result['clean_spots'] = photo_data.query_clean_spots(conn, clean_keys, limit=max(limit, 6))
         return result

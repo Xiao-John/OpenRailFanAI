@@ -54,10 +54,30 @@ internal fun PhotoSpotResults(
     },
 ) {
     var selected by remember { mutableStateOf<PhotoIssueTarget?>(null) }
+    var showAllClean by remember { mutableStateOf(false) }
     val search = snapshot.optJSONObject("search")
+    val cleanSpots = photoObjects(search?.optJSONArray("clean_spots"))
     val items = photoObjects(search?.optJSONArray("items"))
     val documents = photoObjects(snapshot.optJSONArray("documents"))
     Column(modifier, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        if (cleanSpots.isNotEmpty()) {
+            val visibleClean = if (showAllClean || cleanSpots.size <= 5) cleanSpots else cleanSpots.take(5)
+            visibleClean.forEach { sp ->
+                key(sp.optString("spot_id").ifBlank { sp.optString("name") }) {
+                    CleanPhotoSpotCard(sp)
+                }
+            }
+            if (cleanSpots.size > 5) {
+                RailButton(
+                    label = if (showAllClean) "收起机位" else "展开全部 ${cleanSpots.size} 个精选机位",
+                    onClick = { showAllClean = !showAllClean },
+                    modifier = Modifier.fillMaxWidth(),
+                    style = RailButtonStyle.TONAL,
+                    icon = if (showAllClean) "chevron-up" else "chevron-down",
+                    compact = true,
+                )
+            }
+        }
         items.forEach { item ->
             key(item.optString("occurrence_id")) {
                 PhotoSpotCard(item) { selected = PhotoIssueTarget(item.optString("url"), item.optString("occurrence_id")) }
@@ -76,7 +96,7 @@ internal fun PhotoSpotResults(
         }.forEach { doc ->
             PhotoSourceCard(doc) { selected = PhotoIssueTarget(doc.optString("url"), null) }
         }
-        if (search?.optBoolean("available", true) == false) {
+        if (search?.optBoolean("available", true) == false && cleanSpots.isEmpty()) {
             PhotoNotice("旧词典未提供标注，继续阅读原攻略。", tone = RailTone.WARNING)
         }
         snapshot.optString("search_error").takeIf(String::isNotBlank)?.let {
@@ -84,6 +104,124 @@ internal fun PhotoSpotResults(
         }
     }
     selected?.let { target -> PhotoIssueDialog(target, loadDetails) { selected = null } }
+}
+
+@Composable
+internal fun CleanPhotoSpotCard(spot: JSONObject) {
+    val uriHandler = LocalUriHandler.current
+    val name = spot.optString("name").ifBlank { "机位" }
+    val city = spot.optString("city")
+    val status = spot.optString("status", "uncertain")
+    val (statusLabel, statusTone, statusIcon) = when (status) {
+        "active" -> Triple("近期可用", RailTone.POSITIVE, "check")
+        "fenced_or_closed" -> Triple("疑似封网/停用", RailTone.DANGER, "alert")
+        else -> Triple("待现场核实", RailTone.WARNING, "info")
+    }
+    val stations = (0 until (spot.optJSONArray("stations")?.length() ?: 0))
+        .mapNotNull { spot.optJSONArray("stations")?.optString(it)?.takeIf(String::isNotBlank) }
+    val lines = (0 until (spot.optJSONArray("lines")?.length() ?: 0))
+        .mapNotNull { spot.optJSONArray("lines")?.optString(it)?.takeIf(String::isNotBlank) }
+    val subjects = (0 until (spot.optJSONArray("subjects")?.length() ?: 0))
+        .mapNotNull { spot.optJSONArray("subjects")?.optString(it)?.takeIf(String::isNotBlank) }
+    val locationHint = spot.optString("location_hint")
+    val lighting = spot.optString("lighting")
+    val focalLength = spot.optString("focal_length")
+    val safety = spot.optString("access_and_safety")
+    val url = spot.optString("url")
+    val articleTitle = spot.optString("article_title")
+    val pubTime = spot.optString("pub_time")
+
+    RailCard(
+        modifier = Modifier.fillMaxWidth(),
+        contentPadding = PaddingValues(14.dp),
+        tag = "clean-photo-spot-card",
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(
+                Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                RailIconTile(
+                    icon = "aperture",
+                    tone = if (status == "fenced_or_closed") RailTone.DANGER else RailTone.INFO,
+                    size = 36.dp,
+                    iconSize = 18.dp,
+                )
+                BasicText(
+                    text = name,
+                    modifier = Modifier.weight(1f),
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    style = RailTheme.headlineStyle(RailTheme.inkPrimary),
+                )
+                RailStatusPill(text = statusLabel, tone = statusTone, icon = statusIcon)
+            }
+
+            if (city.isNotBlank() || stations.isNotEmpty() || lines.isNotEmpty()) {
+                Row(
+                    Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    if (city.isNotBlank()) {
+                        RailStatusPill(text = city, tone = RailTone.ACCENT, icon = "map-pin")
+                    }
+                    stations.take(3).forEach { st ->
+                        RailStatusPill(text = st, tone = RailTone.NEUTRAL, icon = "train")
+                    }
+                    lines.take(3).forEach { ln ->
+                        RailStatusPill(text = ln, tone = RailTone.INFO, icon = "route")
+                    }
+                }
+            }
+
+            val detailRows = buildList {
+                if (locationHint.isNotBlank()) add("位置" to locationHint)
+                if (subjects.isNotEmpty()) add("可拍" to subjects.take(5).joinToString("、"))
+                if (lighting.isNotBlank()) add("光线" to lighting)
+                if (focalLength.isNotBlank()) add("焦段" to focalLength)
+                if (safety.isNotBlank()) add("交通/安全" to safety)
+            }
+            if (detailRows.isNotEmpty()) {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    detailRows.forEach { (k, v) ->
+                        BasicText(
+                            text = "$k：$v",
+                            style = RailTheme.cardBodyStyle(
+                                if (k == "交通/安全" && status == "fenced_or_closed") RailTheme.danger else RailTheme.inkPrimary
+                            ),
+                        )
+                    }
+                }
+            }
+
+            if (url.startsWith("https://") || url.startsWith("http://")) {
+                Row(
+                    Modifier.fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .clickable(role = Role.Button) { runCatching { uriHandler.openUri(url) } }
+                        .heightIn(min = 44.dp)
+                        .padding(horizontal = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    RailIcon("external-link", Modifier.size(14.dp), RailTheme.inkSecondary)
+                    BasicText(
+                        text = buildString {
+                            append("来源：")
+                            append(articleTitle.ifBlank { url })
+                            if (pubTime.isNotBlank()) append("（$pubTime）")
+                        },
+                        modifier = Modifier.weight(1f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        style = RailTheme.captionStyle(RailTheme.inkSecondary),
+                    )
+                }
+            }
+        }
+    }
 }
 
 @Composable
