@@ -46,7 +46,10 @@ from app.models import ChatRequest
 from app.agent_v2.tools import execute
 from app.agent_v2.prompt import build
 from app.prompts import manifest
-assert len(manifest()["resources"]) == 15
+resources = manifest()["resources"]
+paths = {item["path"] for item in resources}
+assert {"main/memory.md", "auxiliary/auto_memory.md", "tools/catalog.json"}.issubset(paths)
+assert len(paths) == len(resources)
 assert "叶芃" in build()
 async def check():
     lookup = await execute("train_code_lookup", {"q": "K285"})

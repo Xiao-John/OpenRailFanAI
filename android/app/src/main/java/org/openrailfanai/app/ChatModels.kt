@@ -30,6 +30,7 @@ data class ChatStreamRequest(
     val memoryExcludeIds: List<String> = emptyList(),
     val thinkingEnabled: Boolean = false,
     val uiContext: UiContextPayload? = null,
+    val memorySourceId: String? = null,
 ) {
     fun toJson(): JSONObject = JSONObject()
         .put("message", message)
@@ -39,6 +40,7 @@ data class ChatStreamRequest(
         .put("thinking_enabled", thinkingEnabled)
         .put("client_capabilities", JSONArray().also { array -> clientCapabilities.distinct().forEach { array.put(it) } })
         .also { body ->
+            memorySourceId?.let { body.put("memory_source_id", it) }
             if (memoryExcludeIds.isNotEmpty()) {
                 body.put("memory_exclude_ids", JSONArray(memoryExcludeIds.distinct().take(64)))
             }
@@ -73,12 +75,14 @@ data class MemoryContextInfo(
     val refs: List<MemoryContextRef> = emptyList(),
     val stale: Boolean = false,
     val meaning: String? = null,
+    val sessionRefs: List<String> = emptyList(),
 ) {
     fun toJson(): JSONObject = JSONObject()
         .put("mode", mode)
         .put("enabled", enabled)
         .put("stale", stale)
         .put("refs", JSONArray().also { arr -> refs.forEach { arr.put(it.toJson()) } })
+        .put("session_refs", JSONArray(sessionRefs))
         .also { obj ->
             revision?.let { obj.put("revision", it) }
             meaning?.let { obj.put("meaning", it) }
@@ -113,6 +117,10 @@ object MemoryContextParser {
             refs = refs,
             stale = stale,
             meaning = obj.optString("meaning").takeIf(String::isNotBlank),
+            sessionRefs = if (stale) emptyList() else buildList {
+                val sessions = obj.optJSONArray("session_refs") ?: JSONArray()
+                for (index in 0 until sessions.length()) sessions.optString(index).takeIf(String::isNotBlank)?.let(::add)
+            },
         )
     }
 }

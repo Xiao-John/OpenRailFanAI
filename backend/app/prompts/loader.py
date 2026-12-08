@@ -5,14 +5,14 @@ from importlib import resources
 from string import Template
 
 VERSION = '2.0.0'
-REVISION = 8
+REVISION = 9
 MAIN_ORDER = tuple('main/' + name + '.md' for name in (
     'identity', 'conversation', 'tools', 'railway_facts', 'rail_lore', 'memory', 'boundaries', 'examples'))
 # Resource paths and template variables are developer-owned. Never enumerate a
 # filesystem directory or allow a profile to choose a prompt resource.
 ALLOWED_RESOURCES = {name: frozenset() for name in MAIN_ORDER}
 ALLOWED_RESOURCES.update({name: frozenset() for name in (
-    'auxiliary/documents.md', 'auxiliary/memory_summary.md', 'auxiliary/conversation_title.md',
+    'auxiliary/documents.md', 'auxiliary/memory_summary.md', 'auxiliary/conversation_title.md', 'auxiliary/auto_memory.md',
     'context/memory.md', 'context/ui.md', 'protocol/json_tools.md', 'tools/catalog.json', 'personality.md')})
 
 

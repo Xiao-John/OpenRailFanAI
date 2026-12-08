@@ -305,7 +305,7 @@ internal fun MemoryContextStrip(
     onToggleExclude: ((String) -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
-    if (info.stale || info.refs.isEmpty()) return
+    if (info.stale || (info.refs.isEmpty() && info.sessionRefs.isEmpty())) return
     var expanded by remember(info) { mutableStateOf(false) }
     val shape = RoundedCornerShape(12.dp)
     Column(
@@ -328,7 +328,7 @@ internal fun MemoryContextStrip(
         ) {
             RailIcon("bookmark", Modifier.size(15.dp), RailTheme.accent)
             BasicText(
-                text = "本轮已提供 ${info.refs.size} 条本机记忆${info.revision?.let { " · rev $it" }.orEmpty()}",
+                text = "本轮已提供 ${info.refs.size} 条记忆 · ${info.sessionRefs.size} 个历史会话",
                 modifier = Modifier.weight(1f),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -345,6 +345,9 @@ internal fun MemoryContextStrip(
                     "以下记录已提供给模型作为上下文参考，不代表模型一定采纳；可选择在下轮对话中排除。",
                     style = RailTheme.captionStyle(RailTheme.inkTertiary),
                 )
+                if (info.sessionRefs.isNotEmpty()) {
+                    BasicText("已检索或读取 ${info.sessionRefs.size} 个原始会话。可在高级记忆中关闭跨对话访问。", style = RailTheme.captionStyle())
+                }
                 info.refs.forEach { ref ->
                     val excluded = ref.id in excludedIds
                     Row(

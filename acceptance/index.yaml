@@ -72216,3 +72216,39 @@
     scope: 定向原生交互、离线图片处理、密钥隔离及默认布局协调性通过；不代表云端准确率或完整真机验收
   run_manifest: acceptance/runs/inputs-20261019T193432/manifest.yaml
   visual_review: acceptance/runs/inputs-20261019T193432/visual-review.yaml
+- acc_id: ACC-MEMORY-01
+  module: 高级记忆收起
+  status: passed
+  impl_ref: acceptance/runs/advanced-memory-20261208-200950/captures/advanced-memory-collapsed.png
+  viewport:
+    width: 390
+    height: 844
+  generated_at: '2026-12-08T20:09:50.328752+09:00'
+  run_manifest: acceptance/runs/advanced-memory-20261208-200950/manifest.yaml
+  verification:
+    scope: 原生折叠栏目、独立开关、总开关禁用和真实记忆页设置；截图来自固定390×844组件夹具
+  visual_review: acceptance/runs/advanced-memory-20261208-200950/visual-review.yaml
+- acc_id: ACC-MEMORY-02
+  module: 高级记忆展开
+  status: passed
+  impl_ref: acceptance/runs/advanced-memory-20261208-200950/captures/advanced-memory-expanded.png
+  viewport:
+    width: 390
+    height: 844
+  generated_at: '2026-12-08T20:09:50.328752+09:00'
+  run_manifest: acceptance/runs/advanced-memory-20261208-200950/manifest.yaml
+  verification:
+    scope: 原生折叠栏目、独立开关、总开关禁用和真实记忆页设置；截图来自固定390×844组件夹具
+  visual_review: acceptance/runs/advanced-memory-20261208-200950/visual-review.yaml
+- acc_id: ACC-MEMORY-03
+  module: 总开关关闭后置灰
+  status: passed
+  impl_ref: acceptance/runs/advanced-memory-20261208-200950/captures/advanced-memory-disabled.png
+  viewport:
+    width: 390
+    height: 844
+  generated_at: '2026-12-08T20:09:50.328752+09:00'
+  run_manifest: acceptance/runs/advanced-memory-20261208-200950/manifest.yaml
+  verification:
+    scope: 原生折叠栏目、独立开关、总开关禁用和真实记忆页设置；截图来自固定390×844组件夹具
+  visual_review: acceptance/runs/advanced-memory-20261208-200950/visual-review.yaml

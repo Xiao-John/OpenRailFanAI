@@ -20,6 +20,7 @@ import logging
 import sqlite3
 import httpx
 import time
+from contextlib import closing
 from pathlib import Path
 
 _log = logging.getLogger("railfan.dict")
@@ -67,11 +68,27 @@ def _read(sql: str, params: tuple = ()) -> list[sqlite3.Row]:
     return conn.execute(sql, params).fetchall()
 
 
+def generation() -> str:
+    """Cross-process cache generation; read committed metadata including SQLite WAL."""
+    path=db_path()
+    if not path.exists():
+        return ''
+    try:
+        with closing(sqlite3.connect(path.resolve().as_uri()+'?mode=ro',uri=True)) as conn:
+            row=conn.execute("SELECT value FROM meta WHERE key='data_generation'").fetchone()
+            return row[0] if row else ''
+    except sqlite3.Error:
+        return ''
+
+
 def _write(sql: str, params: tuple = ()) -> None:
     """按需抓取的回填（只写缓存表；用可写连接）。"""
     global _conn
     with sqlite3.connect(db_path()) as c:
         c.execute(sql, params)
+        if sql.startswith('INSERT OR REPLACE INTO station_profile'):
+            c.execute('CREATE TABLE IF NOT EXISTS data_row_source(table_name TEXT NOT NULL,row_key TEXT NOT NULL,source TEXT NOT NULL,PRIMARY KEY(table_name,row_key))')
+            c.execute("INSERT OR REPLACE INTO data_row_source VALUES('station_profile',?,'jprailfan')", (params[0],))
         c.commit()
 
 

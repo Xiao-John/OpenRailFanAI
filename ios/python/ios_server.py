@@ -86,8 +86,8 @@ def _run_server(webapp_dir: str, data_dir: str, dict_src: str, cert_file: str) -
             os.environ["REQUESTS_CA_BUNDLE"] = cert_file
 
         dict_dst = os.path.join(data_dir, "dict.db")
-        if dict_src and os.path.isfile(dict_src) and not os.path.isfile(dict_dst):
-            shutil.copy2(dict_src, dict_dst)
+        if dict_src and os.path.isfile(dict_src):
+            os.environ['DICT_BUNDLED_DB_PATH'] = dict_src
 
         os.environ["RAILFAN_DATA_DIR"] = data_dir
         os.environ["RAILFAN_FRONTEND_DIR"] = webapp_dir

@@ -41,6 +41,8 @@ def query_scope() -> str:
     settings = get_settings()
     if cache is None or cache.get("settings") is not settings:
         config = settings.dict() if hasattr(settings, "dict") else vars(settings)
+        from app.data.dict import generation
+        config = {**config, '_data_generation': generation()}
         config_digest = hashlib.sha256(json.dumps(config, sort_keys=True, default=str).encode()).hexdigest()
         if cache is not None:
             cache.clear()

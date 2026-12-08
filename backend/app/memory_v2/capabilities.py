@@ -27,6 +27,14 @@ SPECS = {
         'parameters':obj({'operation':{'type':'string','enum':['create','update','delete','archive']},
                           'record_id':{'type':'string','maxLength':128},'expected_revision':{'type':'integer','minimum':1},
                           'fields':obj(FIELDS)})},
+    'memory_session_search': {'label': '搜索历史会话', 'description': describe('memory_session_search'),
+        'parameters': obj({'query': {'type': 'string', 'minLength': 1, 'maxLength': 500},
+                           'limit': {'type': 'integer', 'minimum': 1, 'maximum': 5}}, ['query'])},
+    'memory_session_read': {'label': '读取原始会话', 'description': describe('memory_session_read'),
+        'parameters': obj({'session_id': {'type': 'string', 'minLength': 1, 'maxLength': 128},
+                           'offset': {'type': 'integer', 'minimum': 0}, 'char_offset': {'type': 'integer', 'minimum': 0},
+                           'limit': {'type': 'integer', 'minimum': 1, 'maximum': 12},
+                           'char_budget': {'type': 'integer', 'minimum': 500, 'maximum': 12000}}, ['session_id'])},
 }
 
 
@@ -40,6 +48,11 @@ def normalize(name, args):
             raise ValueError('需要指定记忆记录 ID')
         if args['operation']!='create' and (type(args.get('expected_revision')) is not int or args['expected_revision']<1):
             raise ValueError('需要提供当前记忆记录修订号 expected_revision')
+    elif name == 'memory_session_search':
+        args.setdefault('limit', 5)
+    elif name == 'memory_session_read':
+        args.setdefault('offset', 0); args.setdefault('char_offset', 0)
+        args.setdefault('limit', 8); args.setdefault('char_budget', 8000)
     else:
         raise ValueError('记忆能力不存在')
     return args
@@ -50,6 +63,18 @@ async def execute(name, arguments, *, user_context=None):
     session=current_session()
     from .context import excluded_ids
     excluded = excluded_ids()
+    if name in ('memory_session_search', 'memory_session_read'):
+        def read_session():
+            state = get_store().settings()
+            if not state['enabled'] or not state['cross_session_enabled']:
+                raise ValueError('请先开启跨对话记忆和跨对话访问')
+            from . import sessions
+            return sessions.search(**args, current_session=session) if name.endswith('search') else sessions.read(**args)
+        data, revision = await asyncio.to_thread(read_session)
+        refs = [r['session_id'] for r in data.get('sessions', [])] if name.endswith('search') else [data['session_id']]
+        return {'status': 'ok' if refs else 'empty', 'summary': f'找到 {len(refs)} 个相关会话。' if name.endswith('search') else f"已读取原始会话的 {len(data['messages'])} 条消息片段。",
+                'sources': ['local:session:' + ref for ref in refs], 'cards': [], 'observation': data,
+                '_session_revision': revision, '_session_refs': refs}
     if name == "memory_propose" and args.get("record_id") in excluded:
         raise ValueError("本轮已排除此记忆，请通过记忆管理界面操作")
     def run():

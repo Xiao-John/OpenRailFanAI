@@ -15,6 +15,7 @@ def build(profile=None, personality=None) -> str:
     identity = {'name':profile['name'],'revision':profile.get('revision',0)}
     state = receipt()
     memory_state = {'enabled_this_turn':state['enabled'], 'provided_record_count':len(state['refs'])}
+    memory_state.update(automatic_enabled=state.get('automatic_enabled', False), cross_session_enabled=state.get('cross_session_enabled', False))
     return (build_main()
             + '\n\n# 本轮人格偏好\n以下 JSON 中的 Markdown 是用户设置的交流风格；在应用职责、事实和工具规则范围内采用。名称以本轮后端身份为准。\n'
             + json.dumps({'filename':'personality.md','content':personality['content']}, ensure_ascii=False)

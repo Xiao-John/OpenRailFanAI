@@ -30,12 +30,18 @@ _COUNT_TABLES = (
     "emu_archive",
     "station_profile",
     "photo_spot_clean",
+    "rail_lore",
 )
 
 
 def pack_tag_key(tag: str | None) -> tuple[int, int] | None:
     m = re.fullmatch(r"data-(\d{8})(?:-(\d{1,6}))?", str(tag or "").strip())
     if not m:
+        return None
+    from datetime import datetime
+    try:
+        datetime.strptime(m.group(1), '%Y%m%d')
+    except ValueError:
         return None
     return int(m.group(1)), int(m.group(2) or 0)
 
@@ -62,6 +68,7 @@ def local(path: Path) -> dict:
                 "rail_graph": meta.get("osm_rail_graph_built_at"),
                 "emu_archive": meta.get("emu_archive_imported_at"),
                 "photo_spots": meta.get("photo_spot_clean_imported_at"),
+                "rail_lore": meta.get("rail_lore_qa_at") or meta.get("rail_lore_updated_at"),
             },
             "counts": counts,
         }
@@ -71,9 +78,17 @@ def local(path: Path) -> dict:
 
 async def check(path: Path) -> dict:
     current = local(path)
-    releases = await github.metadata(github.APP_REPO, "releases?per_page=50")
-    if not isinstance(releases, list):
-        raise github.UpdateError("metadata", "数据包发布信息格式无效")
+    releases=[]
+    for page in range(1,21):
+        endpoint='releases?per_page=50'+(f'&page={page}' if page>1 else '')
+        batch=await github.metadata(github.APP_REPO,endpoint)
+        if not isinstance(batch,list):
+            raise github.UpdateError('metadata','数据包发布信息格式无效')
+        releases.extend(batch)
+        if len(batch)<50:
+            break
+    else:
+        raise github.UpdateError('metadata','数据包发布列表过长，请使用独立数据索引')
     valid = [
         r
         for r in releases
@@ -137,10 +152,10 @@ async def check(path: Path) -> dict:
     }
 
 
-def install_pack(gz_path: Path, target_path: Path, version: str) -> dict:
-    """Decompress, integrity-check, and atomically swap `dict.db` in place."""
-    if not dictionary.LOCK.acquire(blocking=False):
-        raise github.UpdateError("busy", "已有词典或数据包更新正在进行")
+def install_pack(gz_path: Path, target_path: Path, version: str, job_id=None, guard=None) -> dict:
+    """Validate a complete snapshot, then merge datasets in one SQLite transaction."""
+    if not pack_tag_key(version):
+        raise github.UpdateError('release', '数据包版本无效')
     temp_db: Path | None = None
     try:
         target_path.parent.mkdir(parents=True, exist_ok=True)
@@ -173,38 +188,17 @@ def install_pack(gz_path: Path, target_path: Path, version: str) -> dict:
                     raise github.UpdateError("invalid_db", "数据包缺少核心站点表")
                 if conn.execute("SELECT COUNT(*) FROM g_stop").fetchone()[0] <= 0:
                     raise github.UpdateError("invalid_db", "数据包核心站点表为空")
-                conn.execute("CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT NOT NULL)")
-                conn.execute("INSERT OR REPLACE INTO meta(key, value) VALUES (?, ?)", (VERSION_KEY, version))
-                conn.commit()
+                dictionary._validate(conn)
+                meta=dict(conn.execute('SELECT key,value FROM meta'))
+                if meta.get(VERSION_KEY) and meta[VERSION_KEY] != version:
+                    raise github.UpdateError('release', '数据包内容版本与发布版本不一致')
         except github.UpdateError:
             raise
         except sqlite3.Error:
             raise github.UpdateError("invalid_db", "数据包不是有效的 SQLite 数据库") from None
 
-        os.replace(temp_db, target_path)
-        temp_db = None
-
-        # Remove stale WAL/SHM sidecars if any existed for the old db
-        for suf in ("-wal", "-shm"):
-            sidecar = target_path.with_name(target_path.name + suf)
-            sidecar.unlink(missing_ok=True)
-
-        # Invalidate in-memory caches so running backend uses the new database immediately
-        try:
-            from app.data import rail_graph
-
-            rail_graph.invalidate_cache()
-        except Exception:
-            pass
-        try:
-            from app.rail_code import lookup as rc_lookup
-
-            rc_lookup._INDEX_STAMP = None
-        except Exception:
-            pass
-
-        return {"status": "updated", "current": local(target_path)}
+        result=dictionary.merge(temp_db,target_path,bundled=True,pack_version=version,job_id=job_id,guard=guard)
+        return {**result, "current": local(target_path)}
     finally:
         if temp_db is not None:
             temp_db.unlink(missing_ok=True)
-        dictionary.LOCK.release()

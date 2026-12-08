@@ -9,6 +9,7 @@ from pathlib import Path
 from unittest.mock import AsyncMock, patch
 
 from app.updates import data_pack, software
+from app.updates.dictionary_schema import SCHEMA
 
 
 def test_pack_tag_key_and_software_isolation():
@@ -25,13 +26,16 @@ def test_install_pack_decompresses_validates_and_swaps():
         root = Path(td)
         src_db = root / "src.db"
         conn = sqlite3.connect(src_db)
+        conn.executescript(SCHEMA)
         conn.executescript(
             """
-            CREATE TABLE meta(key TEXT PRIMARY KEY, value TEXT NOT NULL);
-            CREATE TABLE g_stop(stop_id TEXT PRIMARY KEY, name TEXT NOT NULL, lat REAL, lon REAL);
-            CREATE TABLE photo_spot_clean(spot_id TEXT PRIMARY KEY, name TEXT NOT NULL);
+            INSERT INTO meta VALUES ('gtfs_tag','gtfs-20261207-000000');
+            INSERT INTO meta VALUES ('photo_spot_clean_imported_at','2026-12-08T00:00:00Z');
             INSERT INTO g_stop VALUES ('STN_BJ', '北京南', 39.865, 116.378);
-            INSERT INTO photo_spot_clean VALUES ('psc_1', '万芳桥');
+            INSERT INTO g_trip VALUES ('G1','R','G1',0);
+            INSERT INTO g_stop_time VALUES ('G1',1,'STN_BJ','06:00','06:00',0);
+            INSERT INTO photo_spot_clean(spot_id,url,name,city,stations_json,lines_json,subjects_json,status,confidence,evidence_json,cleaned_at)
+            VALUES ('psc_1','https://example.org','万芳桥','北京','[]','[]','[]','uncertain','L3_needs_review','[]','2026-12-08T00:00:00Z');
             """
         )
         conn.commit()

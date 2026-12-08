@@ -34,6 +34,7 @@ class ChatRequest(BaseModel):
         description="此前已完成的多轮对话（不含本次 message），用于上下文理解",
     )
     memory_mode: Literal["off", "local"] = "off"
+    memory_source_id: Optional[constr(strict=True, min_length=1, max_length=128)] = None
     memory_exclude_ids: list[constr(strict=True, min_length=1, max_length=128)] = Field(default_factory=list, max_items=64)
 
     @root_validator(pre=True)

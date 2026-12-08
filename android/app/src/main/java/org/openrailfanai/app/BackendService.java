@@ -128,6 +128,7 @@ public final class BackendService extends Service {
             if (!lmBuild) {
                 PyObject environment = Python.getInstance().getModule("os").get("environ");
                 environment.callAttr("__setitem__", "DICT_DB_PATH", new File(dataDir, "dict.db").getAbsolutePath());
+                environment.callAttr("__setitem__", "SESSION_STATE_PATH", new File(dataDir, "state.json").getAbsolutePath());
                 if (bundledDictionary != null) environment.callAttr("__setitem__", "DICT_BUNDLED_DB_PATH", bundledDictionary.getAbsolutePath());
                 else environment.callAttr("pop", "DICT_BUNDLED_DB_PATH", "");
             }

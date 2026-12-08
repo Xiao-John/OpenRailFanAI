@@ -25,6 +25,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 
@@ -54,6 +55,9 @@ internal fun PersonalMemorySection(
     var personalityError by remember { mutableStateOf(false) }
 
     var enabled by remember { mutableStateOf(false) }
+    var advancedEnabled by remember { mutableStateOf(false) }
+    var crossSessionEnabled by remember { mutableStateOf(false) }
+    var automaticStatus by remember { mutableStateOf<JSONObject?>(null) }
     var revision by remember { mutableStateOf(0L) }
     var records by remember { mutableStateOf<List<MemoryRecordItem>?>(null) }
     var includeArchived by remember { mutableStateOf(false) }
@@ -91,13 +95,16 @@ internal fun PersonalMemorySection(
                 withContext(Dispatchers.IO) {
                     val s = repo.getSettings()
                     val list = repo.listRecords(sessionId = sessionId, includeArchived = archived)
-                    s to list
+                    Triple(s, list, if (s.enabled && s.advancedEnabled) repo.automaticStatus() else null)
                 }
             }
             busy = false
-            res.onSuccess { (s, list) ->
+            res.onSuccess { (s, list, automatic) ->
                 val changed = s.revision != revision || s.enabled != enabled
                 enabled = s.enabled
+                advancedEnabled = s.advancedEnabled
+                crossSessionEnabled = s.crossSessionEnabled
+                automaticStatus = automatic
                 revision = list.revision
                 records = list.records
                 if (changed) {
@@ -117,6 +124,13 @@ internal fun PersonalMemorySection(
         refreshAll(includeArchived)
     }
 
+    LaunchedEffect(baseUrl, enabled, advancedEnabled) {
+        while (enabled && advancedEnabled) {
+            delay(5000)
+            if (!busy && !loadingSummary && editingRecord == null) refreshAll(includeArchived)
+        }
+    }
+
     DisposableEffect(repo) {
         onDispose {
             repo.cancelSummary()
@@ -133,6 +147,8 @@ internal fun PersonalMemorySection(
             busy = false
             res.onSuccess { s ->
                 enabled = s.enabled
+                advancedEnabled = s.advancedEnabled
+                crossSessionEnabled = s.crossSessionEnabled
                 revision = s.revision
                 invalidateSummary()
                 onSettingsChanged?.invoke(s.enabled)
@@ -143,6 +159,32 @@ internal fun PersonalMemorySection(
                 }
             }.onFailure { err ->
                 message = err.message ?: "无法保存记忆开关，请重试。"
+            }
+        }
+    }
+
+    fun applyAdvancedEnabled(value: Boolean, crossSession: Boolean = false) {
+        if (!enabled || busy) return
+        scope.launch {
+            busy = true
+            val res = runCatching {
+                withContext(Dispatchers.IO) { if (crossSession) repo.setCrossSessionEnabled(value) else repo.setAdvancedEnabled(value) }
+            }
+            busy = false
+            res.onSuccess { s ->
+                enabled = s.enabled
+                advancedEnabled = s.advancedEnabled
+                crossSessionEnabled = s.crossSessionEnabled
+                revision = s.revision
+                invalidateSummary()
+                onSettingsChanged?.invoke(s.enabled)
+                message = if (crossSession) {
+                    if (s.crossSessionEnabled) "已开启跨对话访问，模型可按需搜索和读取原始会话。" else "已关闭跨对话访问。"
+                } else {
+                    if (s.advancedEnabled) "已开启自动记忆，新消息将在回答后整理；可在记录中查看依据并撤销。" else "已关闭自动记忆。"
+                }
+            }.onFailure { err ->
+                message = err.message ?: "无法保存高级记忆选项，请重试。"
             }
         }
     }
@@ -209,7 +251,7 @@ internal fun PersonalMemorySection(
                     title = "个人记忆",
                     icon = "bookmark",
                     tone = RailTone.ACCENT,
-                    subtitle = "默认关闭。开启后，相关记忆会随提问发送给当前模型服务商；只保存你明确确认的内容。",
+                    subtitle = "默认关闭。开启后，相关记忆会随提问发送给当前模型服务商；可手动保存，并在高级记忆中选择自动整理与原始会话访问。",
                     trailing = {
                         RailStatusPill(
                             text = if (enabled) "rev $revision" else "已关闭",
@@ -230,9 +272,45 @@ internal fun PersonalMemorySection(
                     Spacer(Modifier.width(12.dp))
                     SettingsSwitch(enabled, !busy) { applyEnabled(it) }
                 }
+                AdvancedMemoryOptions(
+                    memoryEnabled = enabled,
+                    busy = busy,
+                    automaticEnabled = advancedEnabled,
+                    crossSessionEnabled = crossSessionEnabled,
+                    onAutomaticChange = { applyAdvancedEnabled(it) },
+                    onCrossSessionChange = { applyAdvancedEnabled(it, crossSession = true) },
+                ) {
+                    automaticStatus?.let { automatic ->
+                        val counts = automatic.optJSONObject("counts") ?: JSONObject()
+                        val pending = counts.optInt("pending") + counts.optInt("retry") + counts.optInt("running")
+                        BasicText("已整理 ${counts.optInt("done")} 项 · 待处理 $pending 项 · 失败 ${counts.optInt("failed")} 项", style = RailTheme.captionStyle())
+                        RailButton(
+                            label = "刷新并继续整理",
+                            onClick = {
+                                scope.launch {
+                                    busy = true
+                                    runCatching { withContext(Dispatchers.IO) { repo.resumeAutomatic(settings.requestLlmSpec()) } }
+                                        .onSuccess { automaticStatus = it }
+                                        .onFailure { message = it.message ?: "暂时无法继续整理记忆。" }
+                                    busy = false
+                                    refreshAll(includeArchived)
+                                }
+                            },
+                            style = RailButtonStyle.GHOST, icon = "refresh", compact = true,
+                            enabled = enabled && advancedEnabled && !busy,
+                        )
+                        if (enabled) {
+                            val drafts = automatic.optJSONArray("drafts") ?: org.json.JSONArray()
+                            for (index in 0 until drafts.length()) {
+                                val card = DisplayResultParser.parseSingle(JSONObject().put("schema_version", 2).put("kind", "memory_candidates").put("data", drafts.getJSONObject(index))) as? MemoryCandidatesDisplay
+                                card?.let { MemoryCandidatesCard(it.value, baseUrl, sessionId, onConfirmed = { invalidateSummary(); refreshAll(includeArchived) }) }
+                            }
+                        }
+                    }
+                }
                 val list = records
                 BasicText(
-                    if (list == null) "正在读取本机记忆库…" else "当前可见 ${list.size} 条（库版本 rev $revision）；不会自动收集全部聊天。",
+                    if (list == null) "正在读取本机记忆库…" else "当前可见 ${list.size} 条（库版本 rev $revision）。",
                     style = RailTheme.tabularStyle(RailTheme.inkSecondary, sizeSp = 13f, weight = FontWeight.Normal),
                 )
 
@@ -420,6 +498,23 @@ internal fun PersonalMemorySection(
                                         row.updatedAt?.let { add(it.take(16).replace('T', ' ')) }
                                     }
                                     BasicText(metaParts.joinToString(" · "), style = RailTheme.captionStyle())
+                                    row.evidence.forEach { BasicText("依据：$it", style = RailTheme.captionStyle()) }
+                                    if (row.undoAvailable) {
+                                        RailButton(
+                                            label = "撤销这次自动记忆",
+                                            onClick = {
+                                                scope.launch {
+                                                    busy = true
+                                                    runCatching { withContext(Dispatchers.IO) { repo.undoAutomatic(row, sessionId) } }
+                                                        .onSuccess { revision = it; invalidateSummary(); message = "已撤销自动记忆变更。" }
+                                                        .onFailure { message = it.message ?: "撤销失败，请刷新记录。" }
+                                                    busy = false
+                                                    refreshAll(includeArchived)
+                                                }
+                                            },
+                                            style = RailButtonStyle.GHOST, icon = "history", compact = true, enabled = !busy,
+                                        )
+                                    }
                                     Row(
                                         Modifier.fillMaxWidth(),
                                         horizontalArrangement = Arrangement.spacedBy(8.dp),

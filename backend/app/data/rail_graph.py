@@ -45,7 +45,7 @@ CREATE INDEX IF NOT EXISTS ix_rail_graph_edge_v ON rail_graph_edge(v);
 """
 
 _LOCK = threading.Lock()
-_CACHE_KEY: tuple[str, float, int] | None = None
+_CACHE_KEY: tuple | None = None
 _GRAPH: _LoadedGraph | None = None
 
 
@@ -108,7 +108,12 @@ def _load_graph(db_path: Path | None = None) -> _LoadedGraph | None:
         return None
     try:
         st = os.stat(path)
-        key = (str(path.resolve()), st.st_mtime, st.st_size)
+        wal=path.with_name(path.name+'-wal')
+        try:
+            w=wal.stat();wal_stamp=(w.st_mtime_ns,w.st_size)
+        except FileNotFoundError:
+            wal_stamp=None
+        key = (str(path.resolve()), st.st_ino, st.st_mtime_ns, st.st_size, wal_stamp)
     except OSError:
         return None
 

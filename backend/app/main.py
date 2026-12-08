@@ -56,15 +56,34 @@ async def _lifespan(_app: FastAPI):
             await run_io(sync_bundled, bundled if bundled.is_absolute() else BACKEND / bundled, db_path())
         except Exception as error:
             _log.warning("包内词典合并未完成，保留原词典：%s", type(error).__name__)
+    data_task = None
+    if os.environ.get('APP_VARIANT', 'main').lower() != 'lm':
+        import asyncio
+        from app.data_sync.service import Service, configured_paths
+        from app.data_sync.store import DATASETS
+        target, state = configured_paths()
+        updater = Service(target,state,interval_s=getattr(settings,'data_update_interval_s',86400))
+        _app.state.data_sync = updater
+        automatic = ()
+        if getattr(settings,'data_auto_update_enabled',False):
+            automatic = tuple(n.strip() for n in settings.data_auto_update_datasets.split(',') if n.strip())
+            if any(n not in DATASETS for n in automatic):
+                raise ValueError('DATA_AUTO_UPDATE_DATASETS 包含未知数据集')
+        data_task = asyncio.create_task(updater.serve(automatic))
     try:
         yield
     finally:
+        if data_task is not None:
+            data_task.cancel()
+            await asyncio.gather(data_task,return_exceptions=True)
+            del _app.state.data_sync
         from app.tools.registry import close_queries
         from app.tools._rt12306 import close_query_flights
         from app.llm.client import shutdown_clients
         from app.tools._http import aclose_client
+        from app.memory_v2.automatic import shutdown as close_memory_jobs
 
-        for close in (close_queries, close_query_flights, shutdown_clients, aclose_client):
+        for close in (close_memory_jobs, close_queries, close_query_flights, shutdown_clients, aclose_client):
             try:
                 await close()
             except Exception as error:
@@ -162,6 +181,8 @@ def _include_routes() -> None:
         from app.api.photo_spots import router as photo_spots_router
         app.include_router(software_updates_router, prefix="/api")
         app.include_router(dictionary_updates_router, prefix="/api")
+        from app.api.data_sync import router as data_sync_router
+        app.include_router(data_sync_router, prefix="/api")
         app.include_router(photo_spots_router, prefix="/api")
     if os.environ.get("APP_VARIANT", "main").lower() == "lm":
         from app.api.local_model import router as local_model_router

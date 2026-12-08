@@ -6,6 +6,7 @@ import json
 import re
 import sqlite3
 from uuid import uuid4
+from .advanced_store import AdvancedStore, identity as automatic_identity, install as install_advanced
 
 KINDS = ('preference', 'profile', 'plan', 'note')
 FIELDS = {'kind', 'text', 'tags', 'source', 'scope', 'session_id', 'valid_from', 'expires_at', 'semantic_key', 'archived'}
@@ -101,26 +102,40 @@ def get_store():
     return Store(Path(configured) if configured else db_path().parent / 'memory_v2.db')
 
 
-class Store:
+class Store(AdvancedStore):
     def __init__(self, path):
         self.path = Path(path)
         self.path.parent.mkdir(parents=True, exist_ok=True)
         with self.connection() as db:
             version = db.execute('PRAGMA user_version').fetchone()[0]
-            if version == 1:
+            if version == 3:
                 return
-            if version != 0:
+            if version not in (0, 1, 2):
                 raise ValueError('记忆数据库版本不受支持')
-            db.executescript('''BEGIN IMMEDIATE;
-                CREATE TABLE IF NOT EXISTS settings (id INTEGER PRIMARY KEY CHECK(id=1), enabled INTEGER NOT NULL, revision INTEGER NOT NULL);
-                INSERT OR IGNORE INTO settings VALUES(1,0,0);
-                CREATE TABLE IF NOT EXISTS records (id TEXT PRIMARY KEY, payload TEXT NOT NULL, revision INTEGER NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL, semantic_identity TEXT UNIQUE);
-                CREATE TABLE IF NOT EXISTS terms (term TEXT NOT NULL, record_id TEXT NOT NULL, PRIMARY KEY(term,record_id));
-                CREATE INDEX IF NOT EXISTS term_record ON terms(record_id);
-                CREATE TABLE IF NOT EXISTS drafts (id TEXT PRIMARY KEY, session TEXT NOT NULL, operation TEXT NOT NULL, target_id TEXT, fields TEXT NOT NULL, expected_revision INTEGER, result TEXT);
-                CREATE INDEX IF NOT EXISTS draft_target ON drafts(target_id);
-                PRAGMA user_version=1;
-            ''')
+            # Recheck after taking the writer lock: requests can open the same
+            # older database concurrently during its first use after an upgrade.
+            db.execute('BEGIN IMMEDIATE')
+            version = db.execute('PRAGMA user_version').fetchone()[0]
+            if version == 0:
+                for statement in (
+                    'CREATE TABLE settings (id INTEGER PRIMARY KEY CHECK(id=1), enabled INTEGER NOT NULL, revision INTEGER NOT NULL, advanced_enabled INTEGER NOT NULL DEFAULT 0)',
+                    'INSERT INTO settings(id,enabled,revision) VALUES(1,0,0)',
+                    'CREATE TABLE records (id TEXT PRIMARY KEY, payload TEXT NOT NULL, revision INTEGER NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL, semantic_identity TEXT UNIQUE)',
+                    'CREATE TABLE terms (term TEXT NOT NULL, record_id TEXT NOT NULL, PRIMARY KEY(term,record_id))',
+                    'CREATE INDEX term_record ON terms(record_id)',
+                    'CREATE TABLE drafts (id TEXT PRIMARY KEY, session TEXT NOT NULL, operation TEXT NOT NULL, target_id TEXT, fields TEXT NOT NULL, expected_revision INTEGER, result TEXT)',
+                    'CREATE INDEX draft_target ON drafts(target_id)',
+                ):
+                    db.execute(statement)
+            elif version == 1:
+                db.execute('ALTER TABLE settings ADD COLUMN advanced_enabled INTEGER NOT NULL DEFAULT 0')
+            elif version not in (2, 3):
+                raise ValueError('记忆数据库版本不受支持')
+            if version != 3:
+                db.execute('ALTER TABLE settings ADD COLUMN cross_session_enabled INTEGER NOT NULL DEFAULT 0')
+                db.execute('ALTER TABLE settings ADD COLUMN generation INTEGER NOT NULL DEFAULT 0')
+                install_advanced(db)
+                db.execute('PRAGMA user_version=3')
 
     @contextmanager
     def connection(self):
@@ -135,8 +150,9 @@ class Store:
 
     @staticmethod
     def _settings(db):
-        row = db.execute('SELECT enabled,revision FROM settings WHERE id=1').fetchone()
-        return {'enabled': bool(row['enabled']), 'revision': row['revision'], 'schema_version': 1}
+        row = db.execute('SELECT enabled,advanced_enabled,cross_session_enabled,revision FROM settings WHERE id=1').fetchone()
+        return {'enabled': bool(row['enabled']), 'advanced_enabled': bool(row['advanced_enabled']),
+                'cross_session_enabled': bool(row['cross_session_enabled']), 'revision': row['revision'], 'schema_version': 3}
 
     @staticmethod
     def _bump(db):
@@ -148,19 +164,38 @@ class Store:
             return self._settings(db)
 
     def set_enabled(self, enabled):
-        if type(enabled) is not bool:
+        return self.set_settings(enabled=enabled)
+
+    def set_settings(self, **changes):
+        if not changes or set(changes) - {'enabled', 'advanced_enabled', 'cross_session_enabled'}:
+            raise ValueError('需要指定受支持的记忆开关')
+        if any(type(value) is not bool for value in changes.values()):
             raise ValueError('开关须为布尔值')
         with self.connection() as db:
             db.execute('BEGIN IMMEDIATE')
-            if self._settings(db)['enabled'] != enabled:
-                db.execute('UPDATE settings SET enabled=? WHERE id=1', (int(enabled),))
+            current = self._settings(db)
+            if any(current[key] != value for key, value in changes.items()):
+                for key, value in changes.items():
+                    db.execute(f'UPDATE settings SET {key}=? WHERE id=1', (int(value),))
+                if changes.get('enabled') is False or changes.get('advanced_enabled') is False:
+                    self._cancel_jobs(db)
                 self._bump(db)
             return self._settings(db)
 
     @staticmethod
-    def _record(row):
-        return {**json.loads(row['payload']), 'id': row['id'], 'revision': row['revision'],
-                'created_at': row['created_at'], 'updated_at': row['updated_at']}
+    def _record(row, db=None, *, evidence_limit=4, quote_limit=None):
+        result = {**json.loads(row['payload']), 'id': row['id'], 'revision': row['revision'],
+                  'created_at': row['created_at'], 'updated_at': row['updated_at']}
+        if db is not None:
+            evidence = [dict(r) for r in db.execute('SELECT session_id,source_id,quote,observed_at FROM memory_evidence WHERE record_id=? ORDER BY observed_at DESC LIMIT ?', (row['id'], evidence_limit))]
+            if quote_limit is not None:
+                for item in evidence:
+                    item['quote_truncated'] = len(item['quote']) > quote_limit
+                    item['quote'] = item['quote'][:quote_limit]
+            if evidence:
+                result['evidence'] = evidence
+            result['undo_available'] = bool(db.execute('SELECT 1 FROM memory_changes WHERE record_id=? AND record_revision=?', (row['id'], row['revision'])).fetchone())
+        return result
 
     @staticmethod
     def _visible(record, session_id):
@@ -169,14 +204,14 @@ class Store:
     def get(self, record_id, session_id=None):
         with self.connection() as db:
             row = db.execute('SELECT * FROM records WHERE id=?', (record_id,)).fetchone()
-        if not row or not self._visible(self._record(row), session_id):
-            raise KeyError('记忆不存在或不属于当前会话')
-        return self._record(row)
+            if not row or not self._visible(self._record(row), session_id):
+                raise KeyError('记忆不存在或不属于当前会话')
+            return self._record(row, db)
 
     def list_records(self, session_id=None, include_archived=False):
         with self.connection() as db:
             db.execute('BEGIN')
-            records = [self._record(row) for row in db.execute('SELECT * FROM records ORDER BY updated_at DESC,id')]
+            records = [self._record(row, db) for row in db.execute('SELECT * FROM records ORDER BY updated_at DESC,id')]
             revision = self._settings(db)['revision']
         return {'records': [r for r in records if self._visible(r, session_id) and (include_archived or not r['archived'])], 'revision': revision}
 
@@ -190,7 +225,7 @@ class Store:
         with self.connection() as db:
             db.execute('BEGIN')
             settings = self._settings(db)
-            result = {'enabled': settings['enabled'], 'revision': settings['revision'], 'records': [], 'refs': [], 'matched_reasons': [], 'truncated': False}
+            result = {**settings, 'records': [], 'refs': [], 'matched_reasons': [], 'truncated': False}
             if not settings['enabled'] or not requested:
                 return result
             placeholders = ','.join('?' for _ in requested)
@@ -198,7 +233,7 @@ class Store:
             candidates = []
             instant = now()
             for row in rows:
-                record = self._record(row)
+                record = self._record(row, db, evidence_limit=1, quote_limit=240)
                 if record['id'] in excluded or not self._visible(record, session_id) or record['archived'] or (record['valid_from'] and record['valid_from'] > instant) or (record['expires_at'] and record['expires_at'] <= instant):
                     continue
                 matched = sorted(set(requested) & terms(record['text']+' '+' '.join(record['tags'])))
@@ -280,16 +315,28 @@ class Store:
             if operation != 'create' and (row is None or row['revision'] != draft['expected_revision']):
                 raise Conflict('记忆版本已变化，请重新创建草稿')
             if operation == 'delete':
+                key = automatic_identity(json.loads(row['payload']))
+                if key:
+                    db.execute('INSERT OR IGNORE INTO memory_suppressed VALUES(?)', (key,))
+                self._erase_derived(db, target)
                 db.execute('DELETE FROM records WHERE id=?', (target,))
                 db.execute('DELETE FROM terms WHERE record_id=?', (target,))
                 db.execute('DELETE FROM drafts WHERE target_id=? AND id<>?', (target, draft_id))
                 result = {'status': 'deleted', 'id': target}
             else:
                 fields = validate({**json.loads(draft['fields']), **validate(edits or {}, partial=True)})
+                if fields['source'] == 'auto_memory':
+                    fields['source'] = 'user'
                 if fields['scope'] == 'session' and fields['session_id'] != session_id:
                     raise ValueError('会话记忆须属于当前会话')
+                key = automatic_identity(fields)
+                if key:
+                    if fields['archived']:
+                        db.execute('INSERT OR IGNORE INTO memory_suppressed VALUES(?)', (key,))
+                    else:
+                        db.execute('DELETE FROM memory_suppressed WHERE identity=?', (key,))
                 self._write(db, target, fields, 1 if row is None else row['revision']+1, now() if row is None else row['created_at'])
-                result = {'status': 'saved', 'record': self._record(db.execute('SELECT * FROM records WHERE id=?', (target,)).fetchone())}
+                result = {'status': 'saved', 'record': self._record(db.execute('SELECT * FROM records WHERE id=?', (target,)).fetchone(), db)}
             result['store_revision'] = self._bump(db)
             db.execute('UPDATE drafts SET target_id=?,fields=?,result=? WHERE id=?', (target, '{}', json.dumps(result, ensure_ascii=False), draft_id))
             return result
@@ -301,11 +348,15 @@ class Store:
             db.execute('BEGIN IMMEDIATE')
             for table in ('terms', 'drafts', 'records'):
                 db.execute(f'DELETE FROM {table}')
+            self._cancel_jobs(db)
+            for table in ('memory_evidence', 'memory_changes'):
+                db.execute(f'DELETE FROM {table}')
+            db.execute("UPDATE memory_jobs SET source_text='',result=NULL,state='cancelled',lease=NULL")
             return {'status': 'cleared', 'revision': self._bump(db)}
 
     def export(self):
         with self.connection() as db:
             db.execute('BEGIN')
-            return {'schema_version': 1, 'settings': self._settings(db),
-                    'records': [self._record(row) for row in db.execute('SELECT * FROM records ORDER BY created_at,id')]}
+            return {'schema_version': 3, 'settings': self._settings(db),
+                    'records': [self._record(row, db) for row in db.execute('SELECT * FROM records ORDER BY created_at,id')]}
 

@@ -141,6 +141,7 @@ class Settings(BaseSettings):
     rail_code_lookup_url: str = ''
     raillog_path: str = ''
     memory_db_path: str = ''
+    session_state_path: str = ''
     assistant_profile_path: str = ''
 
     @validator('fuck_cr_mode')
@@ -221,6 +222,11 @@ class Settings(BaseSettings):
     dict_gtfs_max_age_days: int = 5
     # 对黄河铁路网等**个人站点**的请求间隔下限（秒）——礼貌约束，别为了快调小
     dict_site_min_interval_s: float = 2.0
+    # Durable public-data jobs. The embedded scheduler runs while the app is alive.
+    data_state_db_path: str = ""
+    data_auto_update_enabled: bool = True
+    data_auto_update_datasets: str = "gtfs,stations,rail_code"
+    data_update_interval_s: int = 86400
 
     # ---- 接口文档暴露（/docs、/redoc、/openapi.json）----
     # 开发期保留便于联调；生产必须关闭或置于鉴权/内网之后（未鉴权的 /docs 会完整暴露接口面）

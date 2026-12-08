@@ -204,6 +204,9 @@ class Realtime12306Error(RuntimeError):
 async def ensure_loaded() -> None:
     """加载 12306 站点库（mcp-server-12306 需显式加载）。"""
     global _loaded
+    from app.data_sync.stations import load_into_mcp
+    if load_into_mcp():
+        _loaded = True
     if _loaded:
         return
     from mcp_12306.services import ticket_service as ts

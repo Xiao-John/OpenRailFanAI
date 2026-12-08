@@ -28,6 +28,8 @@ SUITES=(
   test_memory_v2_api
   test_memory_v2_chat
   test_memory_v2_summary
+  test_memory_advanced
+  test_memory_sessions
   test_interaction_latency
   test_agent_v2_tool_latency
   test_raillog_performance
@@ -135,6 +137,8 @@ SUITES=(
   test_fuck_cr_parser
   test_fare_contract
   test_github_updates
+  test_data_pack_update
+  test_data_sync
   test_photo_annotations
   test_photo_dictionary_updates
   test_structured_sse_visibility

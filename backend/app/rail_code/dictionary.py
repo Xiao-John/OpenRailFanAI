@@ -54,7 +54,7 @@ def write(conn,snapshot,published_at):
     return True
 
 
-def install(snapshot,published_at,path=None):
+def install(snapshot,published_at,path=None,job_id=None,guard=None):
     from app.updates.dictionary import LOCK
     if not LOCK.acquire(blocking=False): raise ValueError('已有词典更新正在执行')
     try:
@@ -65,7 +65,14 @@ def install(snapshot,published_at,path=None):
         from app.updates.dictionary_schema import SCHEMA as DICTIONARY_SCHEMA
         with closing(sqlite3.connect(target,timeout=10)) as conn,conn:
             conn.executescript("BEGIN IMMEDIATE;\n"+DICTIONARY_SCHEMA)
+            from app.updates.dictionary import backup
+            backup(target)
             changed=write(conn,snapshot,published_at)
+            if job_id:
+                from app.updates.datasets import receipt
+                receipt(conn,job_id,'rail_code',validate(snapshot,published_at)[0],changed=changed)
+            if guard:
+                guard()
         return {'status':'updated' if changed else 'unchanged','revision':validate(snapshot,published_at)[0]}
     finally: LOCK.release()
 

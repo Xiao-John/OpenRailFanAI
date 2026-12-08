@@ -1,0 +1,87 @@
+{
+  "audit_date": "2026-12-08",
+  "timezone": "Asia/Tokyo",
+  "code_revision": "45f636522e75f1b7aca0368b9ce59f70700bac09",
+  "database": {
+    "path": "backend/data/dict.db",
+    "size_bytes": 35131392,
+    "journal_mode": "delete",
+    "counts": {
+      "emu_archive": 4686,
+      "g_stop": 5386,
+      "g_stop_time": 131247,
+      "g_trip": 14674,
+      "line_master": 758,
+      "line_station": 5227,
+      "meta": 11,
+      "photo_annotation_doc": 60,
+      "photo_annotation_issue": 130,
+      "photo_spot_clean": 978,
+      "photo_spot_doc": 1100,
+      "photo_spot_seed": 2562,
+      "rail_graph_edge": 101228,
+      "rail_graph_node": 71845,
+      "station_profile": 9529
+    },
+    "meta": {
+      "gtfs_pulled_at": "2026-09-15T10:22:19.155920+00:00",
+      "gtfs_tag": "gtfs-20260913-040340",
+      "lines_pulled_at": "2026-09-15T10:22:20.237654+00:00",
+      "photo_spots_version": "2026-10-08T12:47:10.067867+00:00",
+      "photo_spots_schema_version": "1",
+      "osm_rail_graph_built_at": "2026-12-07T05:27:27+00:00",
+      "osm_rail_graph_source": "china-latest.osm.pbf",
+      "emu_archive_imported_at": "2026-12-07T11:38:00+00:00",
+      "emu_archive_source": "https://github.com/zengliang141/EMU-Archive",
+      "photo_spot_clean_imported_at": "2026-12-08T02:28:52+00:00",
+      "data_pack_version": "data-20261208"
+    },
+    "line_station_osm_rows": 5193,
+    "published_fare_table_present": false
+  },
+  "baseline_tests": {
+    "commands_from_backend": [
+      "PYTHONPATH=. .venv/bin/python tests/test_data_pack_update.py",
+      "PYTHONPATH=. .venv/bin/python -m unittest tests.test_github_updates -q"
+    ],
+    "data_pack_tests_passed": 3,
+    "github_update_tests_passed": 14
+  },
+  "temporary_fixture_experiments": {
+    "scope": "TemporaryDirectory SQLite fixtures using current SCHEMA; read-only lookup patched to fixture path",
+    "pack_install": {
+      "status": "updated",
+      "reader_before": "旧连接上的站",
+      "reader_after": "旧连接上的站",
+      "disk_after": "新文件上的站",
+      "cached_connection_stale": true,
+      "gtfs_before": "gtfs-20261207-000000",
+      "gtfs_after": "gtfs-20260913-040340",
+      "local_profiles_before": 1,
+      "local_profiles_after": 0,
+      "backup_exists": false
+    },
+    "bundled_merge": {
+      "source_graph_rows": 1,
+      "source_emu_rows": 1,
+      "updated_tables": ["g_stop", "g_trip", "g_stop_time"],
+      "target_graph_rows": 0,
+      "target_emu_rows": 0
+    }
+  },
+  "online_checks": [
+    {
+      "url": "https://api.github.com/repos/wensimehrp/chinese-railway-gtfs/releases/latest",
+      "http_status": 403
+    },
+    {
+      "url": "https://api.github.com/repos/Xiao-John/OpenRailFanAI/releases/tags/data-20261208",
+      "http_status": 403
+    },
+    {
+      "url": "https://api.github.com/repos/zengliang141/EMU-Archive/commits?path=prisma/data/emu.db&per_page=1",
+      "http_status": 403
+    }
+  ],
+  "online_conclusion": "Latest upstream content and published assets unconfirmed; local snapshot is the source for database findings"
+}

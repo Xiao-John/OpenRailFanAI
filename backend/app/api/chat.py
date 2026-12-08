@@ -62,7 +62,7 @@ def _memory_scope(req, request):
         raise HTTPException(422, "此版本未提供本机记忆服务")
     if not _local_access(request):
         raise HTTPException(403, "本机记忆仅允许本机同源请求")
-    return memory_request(req.message, req.session_id, req.memory_exclude_ids)
+    return memory_request(req.message, req.session_id, req.memory_exclude_ids, req.memory_source_id)
 
 
 @router.post("/chat", response_model=None)
@@ -166,6 +166,6 @@ async def chat_stream(req: ChatRequest, request: Request) -> StreamingResponse:
 async def sessions_info() -> dict:
     capabilities = []
     if os.environ.get("APP_VARIANT", "main").lower() != "lm":
-        capabilities = ["ticket_fare_availability_v1", "agent_v2", "rail_code_lookup_v1", "display_schema_v2", "ui_context_v1", "station_screen_v2", "rail_route_v2", "raillog_v1", "ocr_extract_v1", "spotting_window_v1", "transfer_plan_v1", "interaction_timing_v1", "capability_stream_v1", "personal_memory_v2", "assistant_profile_v1", "assistant_personality_v1", "prompt_bundle_v1"]
+        capabilities = ["ticket_fare_availability_v1", "agent_v2", "rail_code_lookup_v1", "display_schema_v2", "ui_context_v1", "station_screen_v2", "rail_route_v2", "raillog_v1", "ocr_extract_v1", "spotting_window_v1", "transfer_plan_v1", "interaction_timing_v1", "capability_stream_v1", "personal_memory_v2", "advanced_memory_v1", "cross_session_memory_v1", "assistant_profile_v1", "assistant_personality_v1", "prompt_bundle_v1"]
     return {**({"supported_client_capabilities": capabilities} if capabilities else {}), "multi_turn": True,
             "cancellable": True, "max_history_turns": 6, "auth_required": False, "billing_enabled": False}

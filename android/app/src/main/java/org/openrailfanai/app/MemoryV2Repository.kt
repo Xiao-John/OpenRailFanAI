@@ -12,6 +12,8 @@ internal data class MemorySettings(
     val enabled: Boolean,
     val revision: Long,
     val schemaVersion: Int,
+    val advancedEnabled: Boolean = false,
+    val crossSessionEnabled: Boolean = false,
 )
 
 internal data class MemoryRecordItem(
@@ -29,6 +31,8 @@ internal data class MemoryRecordItem(
     val revision: Int,
     val createdAt: String?,
     val updatedAt: String?,
+    val evidence: List<String> = emptyList(),
+    val undoAvailable: Boolean = false,
 )
 
 internal data class MemoryRecordsList(
@@ -73,23 +77,41 @@ internal class MemoryV2Repository(private val baseUrl: String) {
     }
 
     fun getSettings(): MemorySettings {
-        val json = requestJson("GET", "/api/memory/v2/settings")
-        return MemorySettings(
-            enabled = json.optBoolean("enabled", false),
-            revision = json.optLong("revision", 0L),
-            schemaVersion = json.optInt("schema_version", 1),
-        )
+        return parseSettings(requestJson("GET", "/api/memory/v2/settings"))
     }
 
     fun setEnabled(enabled: Boolean, confirmed: Boolean = true): MemorySettings {
         val body = JSONObject().put("enabled", enabled).put("confirmed", confirmed)
-        val json = requestJson("PATCH", "/api/memory/v2/settings", body)
-        return MemorySettings(
-            enabled = json.optBoolean("enabled", enabled),
-            revision = json.optLong("revision", 0L),
-            schemaVersion = json.optInt("schema_version", 1),
-        )
+        return parseSettings(requestJson("PATCH", "/api/memory/v2/settings", body))
     }
+
+    fun setAdvancedEnabled(enabled: Boolean): MemorySettings {
+        val body = JSONObject().put("advanced_enabled", enabled).put("confirmed", true)
+        return parseSettings(requestJson("PATCH", "/api/memory/v2/settings", body))
+    }
+
+    fun setCrossSessionEnabled(enabled: Boolean): MemorySettings {
+        val body = JSONObject().put("cross_session_enabled", enabled).put("confirmed", true)
+        return parseSettings(requestJson("PATCH", "/api/memory/v2/settings", body))
+    }
+
+    fun automaticStatus(): JSONObject = requestJson("GET", "/api/memory/v2/automatic")
+
+    fun resumeAutomatic(llmSpec: JSONObject?): JSONObject = requestJson("POST", "/api/memory/v2/automatic/run", llmSpec ?: JSONObject())
+
+    fun undoAutomatic(record: MemoryRecordItem, sessionId: String?): Long {
+        val body = JSONObject().put("expected_revision", record.revision).put("confirmed", true)
+        (record.sessionId ?: sessionId)?.let { body.put("session_id", it) }
+        return requestJson("POST", "/api/memory/v2/records/${URLEncoder.encode(record.id, "UTF-8")}/undo", body).getLong("store_revision")
+    }
+
+    private fun parseSettings(json: JSONObject) = MemorySettings(
+        enabled = json.optBoolean("enabled", false),
+        revision = json.optLong("revision", 0L),
+        schemaVersion = json.optInt("schema_version", 1),
+        advancedEnabled = json.optBoolean("advanced_enabled", false),
+        crossSessionEnabled = json.optBoolean("cross_session_enabled", false),
+    )
 
     fun listRecords(sessionId: String? = null, includeArchived: Boolean = false): MemoryRecordsList {
         val params = mutableListOf<String>()
@@ -365,6 +387,15 @@ internal class MemoryV2Repository(private val baseUrl: String) {
                 revision = json.optInt("revision", 1),
                 createdAt = json.optString("created_at").takeIf(String::isNotBlank),
                 updatedAt = json.optString("updated_at").takeIf(String::isNotBlank),
+                evidence = buildList {
+                    val items = json.optJSONArray("evidence") ?: JSONArray()
+                    for (index in 0 until items.length()) {
+                        val item = items.optJSONObject(index) ?: continue
+                        val quote = item.optString("quote")
+                        if (quote.isNotBlank()) add("“$quote” · 会话 ${item.optString("session_id").take(8)} · ${item.optString("observed_at").take(10)}")
+                    }
+                },
+                undoAvailable = json.optBoolean("undo_available", false),
             )
         }
 
@@ -407,6 +438,7 @@ internal class MemoryV2Repository(private val baseUrl: String) {
             "user" -> "用户"
             "assistant" -> "助手回复"
             "agent_proposal" -> "AI 提议"
+            "auto_memory" -> "自动记忆"
             else -> source.ifBlank { "用户" }
         }
     }

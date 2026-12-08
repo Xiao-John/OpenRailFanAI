@@ -390,7 +390,7 @@ internal fun MainChatScreen(
                         val presentationBody = farePresentationBody(message.content, storedResults)
                         val hasHeaderMeta = message.meta?.optString("thinking").orEmpty().isNotBlank() ||
                             storedToolSteps.isNotEmpty() ||
-                            (storedMemoryContext != null && !storedMemoryContext.stale && storedMemoryContext.refs.isNotEmpty())
+                            (storedMemoryContext != null && !storedMemoryContext.stale && (storedMemoryContext.refs.isNotEmpty() || storedMemoryContext.sessionRefs.isNotEmpty()))
                         if (hasHeaderMeta) Row(Modifier.fillMaxWidth(), verticalAlignment = androidx.compose.ui.Alignment.Top) {
                             Box(Modifier.width(42.dp).heightIn(min = 34.dp), contentAlignment = androidx.compose.ui.Alignment.TopStart) {
                                 AssistantAvatar(tagged = true, profile = messageProfile, baseUrl = photoBackendUrl)
@@ -399,7 +399,7 @@ internal fun MainChatScreen(
                                 if (storedToolSteps.isNotEmpty()) {
                                     AgentTraceStrip(storedToolSteps, busy = false, latencyMs = storedLatencyMs)
                                 }
-                                if (storedMemoryContext != null && !storedMemoryContext.stale && storedMemoryContext.refs.isNotEmpty()) {
+                                if (storedMemoryContext != null && !storedMemoryContext.stale && (storedMemoryContext.refs.isNotEmpty() || storedMemoryContext.sessionRefs.isNotEmpty())) {
                                     MemoryContextStrip(
                                         info = storedMemoryContext,
                                         excludedIds = excludedMemoryIds,
@@ -566,7 +566,7 @@ internal fun MainChatScreen(
                         if (chatState.toolSteps.isNotEmpty()) {
                             AgentTraceStrip(chatState.toolSteps, busy = true)
                         }
-                        chatState.memoryContext?.takeIf { !it.stale && it.refs.isNotEmpty() }?.let { mc ->
+                        chatState.memoryContext?.takeIf { !it.stale && (it.refs.isNotEmpty() || it.sessionRefs.isNotEmpty()) }?.let { mc ->
                             MemoryContextStrip(
                                 info = mc,
                                 excludedIds = excludedMemoryIds,

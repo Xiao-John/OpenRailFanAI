@@ -20,6 +20,74 @@ class MemoryStoreTests(unittest.TestCase):
         draft = self.store.propose('one', fields={'text': text, **fields})
         return self.store.confirm('one', draft['draft_id'], True)['record']
 
+    def test_experimental_setting_persists_independently_and_atomically(self):
+        self.assertFalse(self.store.settings()['advanced_enabled'])
+        changed = self.store.set_settings(advanced_enabled=True)
+        self.assertFalse(changed['enabled'])
+        self.assertEqual(Store(self.path).settings(), changed)
+        self.assertEqual(self.store.set_settings(advanced_enabled=True), changed)
+        self.store.set_enabled(True)
+        self.store.set_enabled(False)
+        self.assertTrue(self.store.settings()['advanced_enabled'])
+        before = self.store.settings()
+        with patch.object(self.store, '_bump', side_effect=sqlite3.OperationalError('failure')):
+            with self.assertRaises(sqlite3.OperationalError):
+                self.store.set_settings(enabled=True, advanced_enabled=False)
+        self.assertEqual(self.store.settings(), before)
+        exported = self.store.export()
+        self.assertEqual(exported['schema_version'], 3)
+        self.assertTrue(exported['settings']['advanced_enabled'])
+        for fields in ({}, {'advanced_enabled': 1}, {'advanced_enabled': None}, {'unknown': True}):
+            with self.subTest(fields=fields), self.assertRaises(ValueError):
+                self.store.set_settings(**fields)
+
+    def test_v1_upgrade_preserves_records_pending_drafts_and_revision(self):
+        old_path = Path(self.tmp.name) / 'v1.db'
+        # Frozen schema from the version shipped before the experimental option.
+        with sqlite3.connect(old_path) as db:
+            db.executescript('''
+                CREATE TABLE settings (id INTEGER PRIMARY KEY CHECK(id=1), enabled INTEGER NOT NULL, revision INTEGER NOT NULL);
+                INSERT INTO settings VALUES(1,1,7);
+                CREATE TABLE records (id TEXT PRIMARY KEY, payload TEXT NOT NULL, revision INTEGER NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL, semantic_identity TEXT UNIQUE);
+                CREATE TABLE terms (term TEXT NOT NULL, record_id TEXT NOT NULL, PRIMARY KEY(term,record_id));
+                CREATE INDEX term_record ON terms(record_id);
+                CREATE TABLE drafts (id TEXT PRIMARY KEY, session TEXT NOT NULL, operation TEXT NOT NULL, target_id TEXT, fields TEXT NOT NULL, expected_revision INTEGER, result TEXT);
+                CREATE INDEX draft_target ON drafts(target_id);
+                PRAGMA user_version=1;
+            ''')
+            payload = {'kind': 'preference', 'text': '喜欢靠窗座位', 'tags': [], 'source': 'user',
+                       'scope': 'global', 'session_id': None, 'valid_from': None, 'expires_at': None,
+                       'semantic_key': None, 'archived': False}
+            db.execute('INSERT INTO records VALUES(?,?,?,?,?,NULL)',
+                       ('old-record', json.dumps(payload), 3, '2026-12-01', '2026-12-07'))
+            db.execute('INSERT INTO terms VALUES(?,?)', ('靠窗', 'old-record'))
+            db.execute('INSERT INTO drafts VALUES(?,?,?,?,?,?,NULL)',
+                       ('old-draft', 'one', 'update', 'old-record', json.dumps({**payload, 'text': '喜欢安静的座位'}), 3))
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            snapshots = list(pool.map(lambda _: Store(old_path).settings(), range(4)))
+        self.assertTrue(all(s == {'enabled': True, 'advanced_enabled': False, 'cross_session_enabled': False, 'revision': 7, 'schema_version': 3} for s in snapshots))
+        upgraded = Store(old_path)
+        self.assertEqual(upgraded.retrieve('靠窗')['refs'], [{'id': 'old-record', 'revision': 3}])
+        result = upgraded.confirm('one', 'old-draft', True)
+        self.assertEqual(result['record']['text'], '喜欢安静的座位')
+        self.assertEqual(result['record']['revision'], 4)
+        self.assertEqual(result['store_revision'], 8)
+
+    def test_v2_upgrade_retains_the_previously_saved_experimental_option(self):
+        path = Path(self.tmp.name) / 'v2.db'
+        with sqlite3.connect(path) as db:
+            db.executescript('''
+                CREATE TABLE settings (id INTEGER PRIMARY KEY CHECK(id=1), enabled INTEGER NOT NULL, revision INTEGER NOT NULL, advanced_enabled INTEGER NOT NULL DEFAULT 0);
+                INSERT INTO settings VALUES(1,0,9,1);
+                PRAGMA user_version=2;
+            ''')
+        settings = Store(path).settings()
+        self.assertFalse(settings['enabled'])
+        self.assertTrue(settings['advanced_enabled'])
+        self.assertFalse(settings['cross_session_enabled'])
+        self.assertEqual(settings['revision'], 9)
+        self.assertEqual(settings['schema_version'], 3)
+
     def test_agent_proposal_revision_guard_and_plan_expiry(self):
         self.store.set_enabled(True)
         revision = self.store.settings()['revision']

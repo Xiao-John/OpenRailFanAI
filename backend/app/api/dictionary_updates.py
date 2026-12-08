@@ -41,6 +41,12 @@ async def apply(body: ApplyRequest,request: Request):
         if info['latest_version']!=body.latest_version:
             raise HTTPException(409,detail={'code':'release_changed','message':'词典版本已变化，请重新检查'})
         if not info['update_available']:return {'component':'dictionary','status':'unchanged','current':info['current']}
+        durable=getattr(request.app.state,'data_sync',None)
+        if durable is not None:
+            from app.data_sync.progress import wait
+            from functools import partial
+            job=await dictionary.run_io(partial(durable.store.enqueue,'gtfs','apply',expected_version=body.latest_version))
+            return await wait(durable,job['id'])
         with tempfile.TemporaryDirectory(prefix='railfan-dictionary-') as folder:
             archive=await asyncio.wait_for(github.download(info['asset'],Path(folder)),timeout=180)
             snapshot=Path(folder)/'snapshot.db'
@@ -55,6 +61,19 @@ async def apply(body: ApplyRequest,request: Request):
 async def apply_stream(body: ApplyRequest,request: Request):
     local_mutation(request)
     from fastapi.responses import StreamingResponse
+    durable=getattr(request.app.state,'data_sync',None)
+    if durable is not None:
+        try:
+            info=await dictionary.check(data.db_path())
+            if info['latest_version']!=body.latest_version:
+                raise HTTPException(409,detail={'code':'release_changed','message':'词典版本已变化，请重新检查'})
+            from app.data_sync.progress import stream
+            from functools import partial
+            job=await dictionary.run_io(partial(durable.store.enqueue,'gtfs','apply',expected_version=body.latest_version))
+        except github.UpdateError as error:
+            raise failure(error)
+        return StreamingResponse(stream(durable,job['id']),media_type='text/event-stream',
+                                 headers={'Cache-Control':'no-cache','X-Accel-Buffering':'no'})
     from app.updates.dictionary_progress import stream
     return StreamingResponse(stream(body.latest_version,data.db_path()),media_type='text/event-stream',
                              headers={'Cache-Control':'no-cache','X-Accel-Buffering':'no'})
@@ -116,6 +135,12 @@ async def data_pack_apply(body: DataPackApplyRequest, request: Request):
             raise HTTPException(409, detail={'code': 'release_changed', 'message': '数据包版本已变化，请重新检查'})
         if not info.get('update_available'):
             return {'component': 'data_pack', 'status': 'unchanged', 'current': info['current']}
+        durable=getattr(request.app.state,'data_sync',None)
+        if durable is not None:
+            from app.data_sync.progress import wait
+            from functools import partial
+            job=await dictionary.run_io(partial(durable.store.enqueue,'pack','apply',expected_version=body.latest_version))
+            return await wait(durable,job['id'])
         with tempfile.TemporaryDirectory(prefix='railfan-datapack-') as folder:
             archive = await asyncio.wait_for(github.download(info['asset'], Path(folder)), timeout=240)
             result = await dictionary.run_io(data_pack.install_pack, archive, data.db_path(), body.latest_version)

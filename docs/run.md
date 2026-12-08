@@ -141,6 +141,8 @@ python3 scripts/mirror_dict.py --stats    # 查看本地库现状
 
 ## 7. 前端交互与上下文治理
 
+公共数据自动更新已接入 Main 后端：默认每天检查 GTFS、12306 站名与当前批次新旧车次；任务状态持久化于 `data_state.db`，中断后在下次后端启动恢复。CLI、状态接口、配置与验证范围见 [数据更新实现说明](data-update-automation-implementation-20261208.md)。
+
 多对话并存（「☰」列表，`#/` 新建，hover「✎」重命名 /「🗑」删除，标题默认取首条用户消息，各对话独立 `messages[]`/`history` 存本机（浏览器用 localStorage；Android 用应用私有文件，见 `docs/android.md` 的原生桥一节））· 多轮追问（前端回传 `history`）· 暂停输出（「■」或 `ESC`，`AbortController`，保留已生成内容并标记"已停止"）· 编辑重发（丢弃该消息之后的内容）/ 重新生成 / 复制 · `Enter` 发送、`Shift+Enter` 换行（中文输入法组合态已处理）· 深/浅色跟随系统并记忆 · 静态页路由 `#/doc/<key>`（`help` / `disclaimer` / `contact` 三页正文均已填写）；「关于」已并入设置页 `#/settings`，旧的 `#/doc/about` 会重定向过去。移动优先三端自适应：默认抽屉式侧栏（`☰` 呼出、遮罩点击关闭）+ 底部输入区带 `env(safe-area-inset-bottom)` 安全区，`≥768px` 加宽留白，`≥1024px` 侧栏常驻。上下文裁剪在服务端 `app/context.py`：**最近 6 条 / 单条 ≤800 字 / 合计 ≤3000 字**；前端 `frontend/src/store.js` 上限 **对话 ≤100 段 / 每段 ≤300 条消息 / 思考内容 ≤4000 字 / 工具日志 ≤60 条**。
 
 ## 8. 常见故障与处置

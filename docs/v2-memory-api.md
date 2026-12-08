@@ -4,7 +4,7 @@
 
 ## 数据与版本
 
-存储协议 `schema_version:1` 与展示卡片的 `schema_version:2` 分别版本化。库默认关闭。`revision` 是库变更版本；每条记录另有自己的 `revision`，用于编辑冲突检测。
+存储协议 `schema_version:3` 与展示卡片的 `schema_version:2` 分别版本化。库默认关闭。`revision` 是库变更版本；每条记录另有自己的 `revision`，用于编辑冲突检测。版本 1/2 的数据库在事务内迁移，保留已有开关、修订、记忆和待确认草稿。
 
 记忆字段如下；新增至少提供 `text`，其余默认值由存储层补齐。
 
@@ -20,14 +20,14 @@
 | `semantic_key` | 最多 100 字符的语义去重键，或 null |
 | `archived` | JSON 布尔值 |
 
-已保存记录增加 `id/revision/created_at/updated_at`。列表响应是 `{"records":[],"revision":0}`。设置响应含 `enabled/revision/schema_version`。
+已保存记录增加 `id/revision/created_at/updated_at`。列表响应是 `{"records":[],"revision":0}`。设置响应含 `enabled/advanced_enabled/cross_session_enabled/revision/schema_version`。记录可含 `evidence`（来源会话、消息 ID、原文依据和时间）及 `undo_available`。
 
 ## 管理接口
 
 | 方法与路径 | 请求 |
 |---|---|
 | `GET /settings` | 读取开关与库版本 |
-| `PATCH /settings` | `{"enabled":true,"confirmed":true}` |
+| `PATCH /settings` | `{"enabled":true,"confirmed":true}`；可独立或同时提交 `advanced_enabled/cross_session_enabled` 布尔值 |
 | `GET /records` | 可选 `session_id`、`include_archived=false` |
 | `GET /records/{id}` | 读取指定记录；会话范围记录需 `session_id` |
 | `POST /retrieve` | `{"query":"靠窗座位","session_id":"chat-1","limit":8,"char_budget":4000}` |
@@ -35,6 +35,30 @@
 | `POST /drafts/{draft_id}/confirm` | `{"session_id":"chat-1","confirmed":true,"edits":{}}` |
 | `POST /clear` | `{"confirmed":true}` |
 | `GET /export` | 导出当前本机记录 |
+
+### 高级记忆实验选项（2026-12-08）
+
+Main Android 的「记忆」页提供默认收起的「高级记忆（实验性）」栏目，包含「自动记忆」和「跨对话访问」两个开关，分别使用 `advanced_enabled/cross_session_enabled`，默认关闭。三个开关独立持久化；总开关 `enabled=false` 时，高级栏目及子控件置灰、禁用，后端停止相应能力，保留子开关的选择。重复提交相同值保持修订不变，一次提交多个变化只增加一次库修订。
+
+自动记忆在成功聊天后登记持久任务，后台从本次用户原文提取偏好、资料及有期限计划；保存原文依据，冲突转为待确认草稿。记录可编辑、删除和撤销自动变更。跨对话访问允许模型自行调用 `memory_session_search/read` 搜索及分页读取本机原始会话。实现和边界见 [高级记忆实现与验证](advanced-memory-architecture-20261208.md)。聊天继续使用 `memory_mode=off/local`，`off` 对本轮自动提取和原始会话工具同样有效。
+
+`PATCH /settings` 至少包含一个开关，明确提交的值必须为 JSON 布尔值，不能为 null。沿用 `confirmed:true` 和本机同源限制。响应示例：
+
+```json
+{"enabled":true,"advanced_enabled":true,"cross_session_enabled":false,"revision":1,"schema_version":3}
+```
+
+导出的顶层 `schema_version` 同步升级为 3，`settings` 包含三个开关。开关变化沿用库修订检查，会使正在生成的旧记忆总结失效。
+
+| 方法与路径 | 高级功能请求 |
+|---|---|
+| `GET /automatic` | 任务状态计数及待确认冲突草稿 |
+| `POST /automatic/run` | 可提供聊天模型配置字段；使用本次配置唤醒队列，要求总开关与自动记忆开启 |
+| `POST /records/{id}/undo` | `{"confirmed":true,"expected_revision":1,"session_id":"chat-1"}`；撤销当前版本的自动变更 |
+| `POST /sessions/search` | `{"query":"北京南","current_session":"chat-1","limit":5}`；要求总开关与跨对话访问开启 |
+| `GET /sessions/{id}` | 可提供 `offset=0/char_offset=0/limit=8/char_budget=8000`；依据 next_offset/next_char_offset 续读 |
+
+聊天可提供 `memory_source_id`（1–128 字符）绑定原始用户消息；重新生成复用该值，编辑正文形成新的来源版本。Android 将其保存到请求快照和会话原始记录。回答 `memory_context.session_refs` 记录本轮实际检索或读取的会话 ID。
 
 新增草稿：
 

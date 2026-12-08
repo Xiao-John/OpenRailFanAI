@@ -45,6 +45,31 @@ class MemoryAPI(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await self.call('POST','/drafts',json={'session_id':'one','fields':{'text':'x','archived':'false'}})).status_code,422)
         self.assertEqual((await self.call('POST','/drafts',json={'session_id':'one','fields':{'text':'x','unexpected':1}})).status_code,422)
 
+    async def test_experimental_settings_partial_patch_and_restart(self):
+        defaults = (await self.call('GET', '/settings')).json()
+        self.assertFalse(defaults['advanced_enabled'])
+        self.assertFalse(defaults['enabled'])
+        response = await self.call('PATCH', '/settings', json={'advanced_enabled': True, 'confirmed': True})
+        self.assertEqual(response.status_code, 200, response.text)
+        experimental = response.json()
+        self.assertTrue(experimental['advanced_enabled'])
+        self.assertFalse(experimental['enabled'])
+        self.assertEqual(Store(self.store.path).settings(), experimental)
+        same = await self.call('PATCH', '/settings', json={'advanced_enabled': True, 'confirmed': True})
+        self.assertEqual(same.json(), experimental)
+        # Existing clients send only enabled; their requests preserve the new setting.
+        enabled = await self.call('PATCH', '/settings', json={'enabled': True, 'confirmed': True})
+        self.assertTrue(enabled.json()['advanced_enabled'])
+        both = await self.call('PATCH', '/settings', json={'enabled': False, 'advanced_enabled': False, 'confirmed': True})
+        self.assertFalse(both.json()['enabled'])
+        self.assertFalse(both.json()['advanced_enabled'])
+        self.assertEqual(both.json()['revision'], enabled.json()['revision'] + 1)
+        for body in ({'confirmed': True}, {'advanced_enabled': None, 'confirmed': True},
+                     {'advanced_enabled': 'true', 'confirmed': True}, {'advanced_enabled': 1, 'confirmed': True},
+                     {'advanced_enabled': True, 'confirmed': False}, {'enabled': None, 'advanced_enabled': True, 'confirmed': True}):
+            with self.subTest(body=body):
+                self.assertEqual((await self.call('PATCH', '/settings', json=body)).status_code, 422)
+
     async def test_confirmation_owner_and_conflict(self):
         d=await self.draft()
         self.assertEqual((await self.call('GET','/records')).json()['records'],[])

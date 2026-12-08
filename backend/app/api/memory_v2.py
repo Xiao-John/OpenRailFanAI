@@ -3,9 +3,10 @@ import asyncio
 from typing import List, Literal, Optional
 
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel, Field, StrictBool, StrictInt, StrictStr, constr
+from pydantic import BaseModel, Field, StrictBool, StrictInt, StrictStr, constr, root_validator
 
 from app.memory_v2.store import Conflict, get_store
+from app.models import ChatRequest
 from .local import local_mutation
 
 router = APIRouter(prefix='/memory/v2', tags=['memory-v2'], dependencies=[Depends(local_mutation)])
@@ -21,7 +22,16 @@ class Consent(StrictModel):
 
 
 class SettingsChange(Consent):
-    enabled: StrictBool
+    enabled: Optional[StrictBool] = None
+    advanced_enabled: Optional[StrictBool] = None
+    cross_session_enabled: Optional[StrictBool] = None
+
+    @root_validator(pre=True)
+    def require_switch(cls, values):
+        changes = {key: values[key] for key in ('enabled', 'advanced_enabled', 'cross_session_enabled') if key in values}
+        if not changes or any(value is None for value in changes.values()):
+            raise ValueError('请提供要修改的记忆布尔开关')
+        return values
 
 
 class Retrieval(StrictModel):
@@ -57,6 +67,24 @@ class Confirmation(Consent):
     edits: MemoryFields = Field(default_factory=MemoryFields)
 
 
+class SessionSearch(StrictModel):
+    query: constr(strict=True, min_length=1, max_length=500)
+    current_session: Optional[StrictStr] = None
+    limit: StrictInt = 5
+
+
+class Undo(Consent):
+    expected_revision: StrictInt
+    session_id: Optional[StrictStr] = None
+
+
+class AutomaticRun(ChatRequest):
+    message: str = '整理待处理记忆'
+
+    class Config:
+        extra = 'forbid'
+
+
 async def invoke(method, *args, **kwargs):
     def run():
         return getattr(get_store(), method)(*args, **kwargs)
@@ -83,7 +111,7 @@ async def settings():
 @router.patch('/settings')
 async def change_settings(body: SettingsChange):
     consent(body.confirmed)
-    return await invoke('set_enabled', body.enabled)
+    return await invoke('set_settings', **body.dict(exclude={'confirmed'}, exclude_unset=True))
 
 
 @router.get('/records')
@@ -119,4 +147,54 @@ async def clear(body: Consent):
 @router.get('/export')
 async def export():
     return await invoke('export')
+
+
+@router.get('/automatic')
+async def automatic_status():
+    return await invoke('auto_status')
+
+
+@router.post('/automatic/run')
+async def automatic_run(body: AutomaticRun):
+    state = await invoke('settings')
+    if not state['enabled'] or not state['advanced_enabled']:
+        raise HTTPException(409, '请先开启跨对话记忆和自动记忆')
+    from app.memory_v2.automatic import wake
+    wake(body.llm_spec())
+    return await invoke('auto_status')
+
+
+@router.post('/records/{record_id}/undo')
+async def undo(record_id: str, body: Undo):
+    consent(body.confirmed)
+    return await invoke('undo_auto', record_id, body.expected_revision, session_id=body.session_id)
+
+
+async def session_invoke(method, *args, **kwargs):
+    state = await invoke('settings')
+    if not state['enabled'] or not state['cross_session_enabled']:
+        raise HTTPException(409, '请先开启跨对话记忆和跨对话访问')
+    from app.memory_v2 import sessions
+    try:
+        data, revision = await asyncio.to_thread(getattr(sessions, method), *args, **kwargs)
+        latest = await invoke('settings')
+        if latest['revision'] != state['revision'] or await asyncio.to_thread(sessions.stamp) != revision:
+            raise HTTPException(409, '记忆设置已变更，请重新读取')
+        return data
+    except KeyError:
+        raise HTTPException(404, '会话不存在或已删除') from None
+    except Conflict:
+        raise HTTPException(409, '会话记录已变更，请重新读取') from None
+    except ValueError as error:
+        raise HTTPException(422, str(error)) from None
+
+
+@router.post('/sessions/search')
+async def search_sessions(body: SessionSearch):
+    return await session_invoke('search', **body.dict())
+
+
+@router.get('/sessions/{session_id}')
+async def read_session(session_id: str, offset: int = 0, char_offset: int = 0, limit: int = 8, char_budget: int = 8000):
+    return await session_invoke('read', session_id, offset=offset, char_offset=char_offset, limit=limit, char_budget=char_budget)
 

@@ -50,3 +50,195 @@
   failed_copy: []
   failed_icons:
   - reading_followup-31-up
+- acc_id: ACC-MEMORY-01-advanced-memory-20261208-200540
+  module: 高级记忆收起
+  status: review_pending
+  impl_ref: acceptance/runs/advanced-memory-20261208-200540/captures/advanced-memory-collapsed.png
+  viewport:
+    width: 390
+    height: 844
+  generated_at: '2026-12-08T20:05:40.458700+09:00'
+  run_manifest: acceptance/runs/advanced-memory-20261208-200540/manifest.yaml
+  verification:
+    scope: 原生折叠栏目、独立开关、总开关禁用和真实记忆页设置；截图来自固定390×844组件夹具
+  source_acc_id: ACC-MEMORY-01
+- acc_id: ACC-MEMORY-02-advanced-memory-20261208-200540
+  module: 高级记忆展开
+  status: review_pending
+  impl_ref: acceptance/runs/advanced-memory-20261208-200540/captures/advanced-memory-expanded.png
+  viewport:
+    width: 390
+    height: 844
+  generated_at: '2026-12-08T20:05:40.458700+09:00'
+  run_manifest: acceptance/runs/advanced-memory-20261208-200540/manifest.yaml
+  verification:
+    scope: 原生折叠栏目、独立开关、总开关禁用和真实记忆页设置；截图来自固定390×844组件夹具
+  source_acc_id: ACC-MEMORY-02
+- acc_id: ACC-MEMORY-03-advanced-memory-20261208-200540
+  module: 总开关关闭后置灰
+  status: review_pending
+  impl_ref: acceptance/runs/advanced-memory-20261208-200540/captures/advanced-memory-disabled.png
+  viewport:
+    width: 390
+    height: 844
+  generated_at: '2026-12-08T20:05:40.458700+09:00'
+  run_manifest: acceptance/runs/advanced-memory-20261208-200540/manifest.yaml
+  verification:
+    scope: 原生折叠栏目、独立开关、总开关禁用和真实记忆页设置；截图来自固定390×844组件夹具
+  source_acc_id: ACC-MEMORY-03
+- acc_id: ACC-MEMORY-01-advanced-memory-20261208-195900
+  module: 高级记忆收起
+  status: failed
+  impl_ref: acceptance/runs/advanced-memory-20261208-195900/captures/advanced-memory-collapsed.png
+  viewport:
+    width: 390
+    height: 844
+  generated_at: '2026-12-08T19:59:00.137554+09:00'
+  run_manifest: acceptance/runs/advanced-memory-20261208-195900/manifest.yaml
+  verification:
+    scope: 原生折叠栏目、独立开关、总开关禁用和真实记忆页设置；截图来自固定390×844组件夹具
+  source_acc_id: ACC-MEMORY-01
+  historical: true
+- acc_id: ACC-MEMORY-02-advanced-memory-20261208-195900
+  module: 高级记忆展开
+  status: failed
+  impl_ref: acceptance/runs/advanced-memory-20261208-195900/captures/advanced-memory-expanded.png
+  viewport:
+    width: 390
+    height: 844
+  generated_at: '2026-12-08T19:59:00.137554+09:00'
+  run_manifest: acceptance/runs/advanced-memory-20261208-195900/manifest.yaml
+  verification:
+    scope: 原生折叠栏目、独立开关、总开关禁用和真实记忆页设置；截图来自固定390×844组件夹具
+  source_acc_id: ACC-MEMORY-02
+  historical: true
+- acc_id: ACC-MEMORY-03-advanced-memory-20261208-195900
+  module: 总开关关闭后置灰
+  status: failed
+  impl_ref: acceptance/runs/advanced-memory-20261208-195900/captures/advanced-memory-disabled.png
+  viewport:
+    width: 390
+    height: 844
+  generated_at: '2026-12-08T19:59:00.137554+09:00'
+  run_manifest: acceptance/runs/advanced-memory-20261208-195900/manifest.yaml
+  verification:
+    scope: 原生折叠栏目、独立开关、总开关禁用和真实记忆页设置；截图来自固定390×844组件夹具
+  source_acc_id: ACC-MEMORY-03
+  historical: true
+- acc_id: ACC-MEMORY-01-advanced-memory-20261208-195950
+  module: 高级记忆收起
+  status: failed
+  impl_ref: acceptance/runs/advanced-memory-20261208-195950/captures/advanced-memory-collapsed.png
+  viewport:
+    width: 390
+    height: 844
+  generated_at: '2026-12-08T19:59:50.060440+09:00'
+  run_manifest: acceptance/runs/advanced-memory-20261208-195950/manifest.yaml
+  verification:
+    scope: 原生折叠栏目、独立开关、总开关禁用和真实记忆页设置；截图来自固定390×844组件夹具
+  source_acc_id: ACC-MEMORY-01
+  historical: true
+- acc_id: ACC-MEMORY-02-advanced-memory-20261208-195950
+  module: 高级记忆展开
+  status: failed
+  impl_ref: acceptance/runs/advanced-memory-20261208-195950/captures/advanced-memory-expanded.png
+  viewport:
+    width: 390
+    height: 844
+  generated_at: '2026-12-08T19:59:50.060440+09:00'
+  run_manifest: acceptance/runs/advanced-memory-20261208-195950/manifest.yaml
+  verification:
+    scope: 原生折叠栏目、独立开关、总开关禁用和真实记忆页设置；截图来自固定390×844组件夹具
+  source_acc_id: ACC-MEMORY-02
+  historical: true
+- acc_id: ACC-MEMORY-03-advanced-memory-20261208-195950
+  module: 总开关关闭后置灰
+  status: failed
+  impl_ref: acceptance/runs/advanced-memory-20261208-195950/captures/advanced-memory-disabled.png
+  viewport:
+    width: 390
+    height: 844
+  generated_at: '2026-12-08T19:59:50.060440+09:00'
+  run_manifest: acceptance/runs/advanced-memory-20261208-195950/manifest.yaml
+  verification:
+    scope: 原生折叠栏目、独立开关、总开关禁用和真实记忆页设置；截图来自固定390×844组件夹具
+  source_acc_id: ACC-MEMORY-03
+  historical: true
+- acc_id: ACC-MEMORY-01-advanced-memory-20261208-200154
+  module: 高级记忆收起
+  status: failed
+  impl_ref: acceptance/runs/advanced-memory-20261208-200154/captures/advanced-memory-collapsed.png
+  viewport:
+    width: 390
+    height: 844
+  generated_at: '2026-12-08T20:01:54.391206+09:00'
+  run_manifest: acceptance/runs/advanced-memory-20261208-200154/manifest.yaml
+  verification:
+    scope: 原生折叠栏目、独立开关、总开关禁用和真实记忆页设置；截图来自固定390×844组件夹具
+  source_acc_id: ACC-MEMORY-01
+  historical: true
+- acc_id: ACC-MEMORY-02-advanced-memory-20261208-200154
+  module: 高级记忆展开
+  status: failed
+  impl_ref: acceptance/runs/advanced-memory-20261208-200154/captures/advanced-memory-expanded.png
+  viewport:
+    width: 390
+    height: 844
+  generated_at: '2026-12-08T20:01:54.391206+09:00'
+  run_manifest: acceptance/runs/advanced-memory-20261208-200154/manifest.yaml
+  verification:
+    scope: 原生折叠栏目、独立开关、总开关禁用和真实记忆页设置；截图来自固定390×844组件夹具
+  source_acc_id: ACC-MEMORY-02
+  historical: true
+- acc_id: ACC-MEMORY-03-advanced-memory-20261208-200154
+  module: 总开关关闭后置灰
+  status: failed
+  impl_ref: acceptance/runs/advanced-memory-20261208-200154/captures/advanced-memory-disabled.png
+  viewport:
+    width: 390
+    height: 844
+  generated_at: '2026-12-08T20:01:54.391206+09:00'
+  run_manifest: acceptance/runs/advanced-memory-20261208-200154/manifest.yaml
+  verification:
+    scope: 原生折叠栏目、独立开关、总开关禁用和真实记忆页设置；截图来自固定390×844组件夹具
+  source_acc_id: ACC-MEMORY-03
+  historical: true
+- acc_id: ACC-MEMORY-01-advanced-memory-20261208-200400
+  module: 高级记忆收起
+  status: failed
+  impl_ref: acceptance/runs/advanced-memory-20261208-200400/captures/advanced-memory-collapsed.png
+  viewport:
+    width: 390
+    height: 844
+  generated_at: '2026-12-08T20:04:00.876335+09:00'
+  run_manifest: acceptance/runs/advanced-memory-20261208-200400/manifest.yaml
+  verification:
+    scope: 原生折叠栏目、独立开关、总开关禁用和真实记忆页设置；截图来自固定390×844组件夹具
+  source_acc_id: ACC-MEMORY-01
+  historical: true
+- acc_id: ACC-MEMORY-02-advanced-memory-20261208-200400
+  module: 高级记忆展开
+  status: failed
+  impl_ref: acceptance/runs/advanced-memory-20261208-200400/captures/advanced-memory-expanded.png
+  viewport:
+    width: 390
+    height: 844
+  generated_at: '2026-12-08T20:04:00.876335+09:00'
+  run_manifest: acceptance/runs/advanced-memory-20261208-200400/manifest.yaml
+  verification:
+    scope: 原生折叠栏目、独立开关、总开关禁用和真实记忆页设置；截图来自固定390×844组件夹具
+  source_acc_id: ACC-MEMORY-02
+  historical: true
+- acc_id: ACC-MEMORY-03-advanced-memory-20261208-200400
+  module: 总开关关闭后置灰
+  status: failed
+  impl_ref: acceptance/runs/advanced-memory-20261208-200400/captures/advanced-memory-disabled.png
+  viewport:
+    width: 390
+    height: 844
+  generated_at: '2026-12-08T20:04:00.876335+09:00'
+  run_manifest: acceptance/runs/advanced-memory-20261208-200400/manifest.yaml
+  verification:
+    scope: 原生折叠栏目、独立开关、总开关禁用和真实记忆页设置；截图来自固定390×844组件夹具
+  source_acc_id: ACC-MEMORY-03
+  historical: true

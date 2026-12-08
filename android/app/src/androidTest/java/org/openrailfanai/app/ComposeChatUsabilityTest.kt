@@ -43,7 +43,7 @@ class ComposeChatUsabilityTest {
             UsabilityCaptureRoot {
                 var draft by remember { mutableStateOf("") }
                 MainChatScreen("", true, ChatUiState(), emptyList(), draft,
-                    { draft = it }, {}, {}, { submits++ }, {}, {}, { _, _, _ -> }, {},
+                    { draft = it }, {}, null, {}, { submits++ }, {}, {}, { _, _, _ -> }, {},
                     { settings++ }, onFollowup = { draft = it }, applySystemInsets = false)
             }
         }
@@ -62,7 +62,7 @@ class ComposeChatUsabilityTest {
             var state by remember { mutableStateOf(ChatUiState(phase = ChatPhase.COMPLETED)) }
             MainChatScreen("", true, state,
                 listOf(StoredMessage("assistant", (1..100).joinToString("\n") { "第${it}行列车查询内容" }, null)),
-                "继续查询", {}, {}, {}, {}, {}, { state = state.copy(reading = it) },
+                "继续查询", {}, {}, null, {}, {}, {}, { state = state.copy(reading = it) },
                 { _, _, _ -> }, {}, {}, applySystemInsets = false)
         }
         compose.waitForIdle()
@@ -90,7 +90,7 @@ class ComposeChatUsabilityTest {
         val date = LocalDate.now(ZoneId.of("Asia/Shanghai")).plusDays(1).toString()
         var draft = ""
         compose.setContent {
-            MainChatScreen("", true, ChatUiState(), listOf(scheduleMessage(date)), "", {}, {}, {}, {}, {}, {},
+            MainChatScreen("", true, ChatUiState(), listOf(scheduleMessage(date)), "", {}, {}, null, {}, {}, {}, {},
                 { _, _, _ -> }, {}, {}, onFollowup = { draft = it }, applySystemInsets = false)
         }
         compose.onNodeWithText("查担当车组").assertDoesNotExist()
@@ -102,7 +102,7 @@ class ComposeChatUsabilityTest {
     @Test fun oldScheduleDoesNotKeepSuggestionsOnUnrelatedAnswer() {
         compose.setContent {
             MainChatScreen("", true, ChatUiState(), listOf(scheduleMessage("2026-09-25"), StoredMessage("assistant", "新的普通回答", null)),
-                "", {}, {}, {}, {}, {}, {}, { _, _, _ -> }, {}, {}, applySystemInsets = false)
+                "", {}, {}, null, {}, {}, {}, {}, { _, _, _ -> }, {}, {}, applySystemInsets = false)
         }
         compose.onNodeWithTag("result-suggestions").assertDoesNotExist()
     }
@@ -114,7 +114,7 @@ class ComposeChatUsabilityTest {
         compose.setContent { UsabilityCaptureRoot {
             MainChatScreen("", true, ChatUiState(phase = ChatPhase.COMPLETED),
                 listOf(StoredMessage("user", "介绍一下高铁", null), StoredMessage("assistant", "**高铁**采用高速列车。", null)),
-                "", {}, {}, {}, {}, {}, {}, { _, _, _ -> }, {}, {},
+                "", {}, {}, null, {}, {}, {}, {}, { _, _, _ -> }, {}, {},
                 onCopy = { copied = it }, onShare = { shared = it }, onRegenerate = { regenerated = it },
                 applySystemInsets = false)
         } }
@@ -130,7 +130,7 @@ class ComposeChatUsabilityTest {
     @Test fun loadingAndStreamingKeepTheSameReplyAvatar() {
         val state = mutableStateOf(ChatUiState(phase = ChatPhase.STREAMING, stage = "正在连接 12306"))
         compose.setContent { UsabilityCaptureRoot {
-            MainChatScreen("", true, state.value, emptyList(), "", {}, {}, {}, {}, {}, {}, { _, _, _ -> }, {}, {}, applySystemInsets = false)
+            MainChatScreen("", true, state.value, emptyList(), "", {}, {}, null, {}, {}, {}, {}, { _, _, _ -> }, {}, {}, applySystemInsets = false)
         } }
         compose.onNodeWithText("正在检索相关资料…").assertIsDisplayed()
         val initial = compose.onNodeWithTag("main-live-assistant-avatar").fetchSemanticsNode().boundsInRoot

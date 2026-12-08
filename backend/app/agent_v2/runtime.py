@@ -130,6 +130,9 @@ async def _batch(raw_calls, seen, steps, cards, sources, user_context, *, defer_
             pending.append(asyncio.create_task(invoke(index, call, duplicate, invalid)))
         for future in asyncio.as_completed(pending):
             index, call, result, duration = await future
+            if '_session_revision' in result:
+                memory.observed_sessions(result['_session_revision'], result['_session_refs'])
+                yield {'type': 'memory_context', **memory.receipt()}
             if call['name'].startswith('memory_') and not await memory.still_current(result.get('observation', {}).get('records', [])):
                 result = _failure('个人记忆已变更或过期，请重新查询。')
             if call['name'] == 'memory_search' and user_context is not None and result.get('status') == 'ok':
@@ -200,7 +203,7 @@ async def _produce(queue, message, history, llm, display_action, client_capabili
             if "assistant_profile_v1" in (client_capabilities or []):
                 await queue.put({"type":"assistant_profile", "profile":assistant})
             selected = await memory.prepare(include_records=not direct)
-            set_memory_enabled(bool(selected and selected['enabled']))
+            set_memory_enabled(bool(selected and selected['enabled']), bool(selected and selected.get('cross_session_enabled')))
             if not direct:
                 sys_prompt = prompt.build(assistant, personality)
                 from app.data import rail_lore as _rail_lore
@@ -333,6 +336,11 @@ async def _produce(queue, message, history, llm, display_action, client_capabili
                    tool_failed=any(step["status"] == "error" for step in steps), truncated=client.was_truncated() or repeated)
     record_stage("pipeline", (time.perf_counter() - started) * 1000)
     metrics = client.get_run_metrics()
+    if error is None and not direct:
+        try:
+            await memory.finish_turn(llm)
+        except Exception:
+            pass  # Optional extraction cannot replace a completed answer.
     await queue.put({"type": "done", "assistant": assistant, "personality": {k:personality[k] for k in ("revision","sha256","is_default")}, "memory_context": memory.receipt(), "answer": answer, "thinking": "".join(thinking), "answer_policy": policy,
                      "tool_steps": steps, "display_results": cards, "sources": sources,
                      "usage": {k: metrics.get(k, 0) for k in ("prompt_tokens", "completion_tokens", "total_tokens")},

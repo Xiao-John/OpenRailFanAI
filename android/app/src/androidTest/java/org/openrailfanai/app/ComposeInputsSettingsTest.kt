@@ -23,7 +23,7 @@ class ComposeInputsSettingsTest {
         val imported = mutableListOf<Boolean>()
         var sent = 0
         compose.setContent { UsabilityCaptureRoot {
-            MainChatScreen("后端已连接", true, ChatUiState(), emptyList(), input, { input = it }, {}, {}, { sent++ }, {}, {}, { _, _, _ -> }, {}, {},
+            MainChatScreen("后端已连接", true, ChatUiState(), emptyList(), input, { input = it }, {}, null, {}, { sent++ }, {}, {}, { _, _, _ -> }, {}, {},
                 applySystemInsets = false, pendingAttachment = attachment, onImportAttachment = { imported += it }, onRemoveAttachment = { attachment = null })
         } }
         compose.onNodeWithTag("pending-attachment").assertIsDisplayed()

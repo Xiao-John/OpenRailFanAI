@@ -22,6 +22,26 @@ class UpdateError(Exception):
         super().__init__(message)
 
 
+def limited(response):
+    """Preserve upstream backoff for metadata and asset requests."""
+    if response.status_code not in (403,429):
+        return
+    import time
+    from email.utils import parsedate_to_datetime
+    error=UpdateError('rate_limited','GitHub访问受限，请稍后重试')
+    raw=response.headers.get('Retry-After','')
+    delay=None
+    if raw.isdigit():
+        delay=int(raw)
+    elif raw:
+        try:delay=parsedate_to_datetime(raw).timestamp()-time.time()
+        except (ValueError,TypeError,OverflowError):pass
+    reset=response.headers.get('X-RateLimit-Reset','')
+    if delay is None and reset.isdigit():delay=int(reset)-time.time()
+    error.retry_after=max(1,min(86400,delay)) if delay is not None else None
+    raise error
+
+
 def validate_url(url: str, *, asset=False) -> None:
     parsed = urlparse(url)
     hosts = {'github.com','release-assets.githubusercontent.com','objects.githubusercontent.com'} if asset else {'api.github.com'}
@@ -37,7 +57,7 @@ async def metadata(repo: str, endpoint='releases/latest'):
         async with httpx.AsyncClient(timeout=20,trust_env=False,follow_redirects=False) as client:
             async with client.stream('GET',url,headers=HEADERS) as response:
                 if response.status_code == 404:raise UpdateError('not_published','尚无可用的正式更新')
-                if response.status_code in (403,429):raise UpdateError('rate_limited','GitHub访问受限，请稍后重试')
+                limited(response)
                 response.raise_for_status()
                 body=bytearray()
                 async for chunk in response.aiter_bytes():
@@ -77,6 +97,7 @@ async def download(asset: dict, directory: Path, *, progress=None) -> Path:
                     if response.status_code in (301,302,303,307,308):
                         from urllib.parse import urljoin
                         url=urljoin(url,response.headers.get('location',''));continue
+                    limited(response)
                     response.raise_for_status()
                     with target.open('wb') as file:
                         async for chunk in response.aiter_bytes():

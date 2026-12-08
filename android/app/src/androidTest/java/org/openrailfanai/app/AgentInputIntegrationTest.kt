@@ -33,7 +33,7 @@ class AgentInputIntegrationTest {
     }
 
     @Test fun bundledChineseOcrRecognizesTextWithoutModelApi() {
-        val result = ImageTextRecognizer.convert(JSONArray().put(image())).getJSONObject(0)
+        val result = ImageTextRecognizer.convert(InstrumentationRegistry.getInstrumentation().targetContext, JSONArray().put(image())).getJSONObject(0)
         assertEquals("sample-ocr.txt", result.getString("name"))
         assertEquals("local_ocr", result.getString("source"))
         val text = String(Base64.decode(result.getString("content_base64"), Base64.DEFAULT), Charsets.UTF_8).replace(Regex("\\s"), "")
@@ -106,7 +106,7 @@ class AgentInputIntegrationTest {
         Canvas(bitmap).drawColor(Color.WHITE)
         val bytes = ByteArrayOutputStream().also { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }.toByteArray()
         bitmap.recycle()
-        try { ImageTextRecognizer.text(bytes); fail("Blank images must not become invented text") }
+        try { ImageTextRecognizer.text(InstrumentationRegistry.getInstrumentation().targetContext, bytes); fail("Blank images must not become invented text") }
         catch (error: IllegalArgumentException) { assertTrue(error.message.orEmpty().contains("未识别出文字")) }
     }
 

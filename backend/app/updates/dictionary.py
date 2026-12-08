@@ -11,6 +11,8 @@ from pathlib import Path
 import re
 import sqlite3
 import threading
+import os
+import tempfile
 import zipfile
 
 from app.updates import github
@@ -25,6 +27,23 @@ LOCK=threading.Lock()
 LIMIT=32*1024*1024
 EXPANDED_LIMIT=256*1024*1024
 GTFS_TABLES=('g_stop','g_trip','g_stop_time')
+
+
+def backup(target):
+    """Called while holding the target's write reservation; retain two committed copies."""
+    current=target.with_name(target.stem+'.update-backup.db')
+    previous=target.with_name(target.stem+'.update-backup-previous.db')
+    fd, raw=tempfile.mkstemp(prefix='.dict-backup-',suffix='.db',dir=target.parent)
+    os.close(fd)
+    temporary=Path(raw)
+    try:
+        with closing(sqlite3.connect(target.resolve().as_uri()+'?mode=ro',uri=True)) as origin, closing(sqlite3.connect(temporary)) as saved:
+            origin.backup(saved)
+        if current.exists():
+            os.replace(current,previous)
+        os.replace(temporary,current)
+    finally:
+        temporary.unlink(missing_ok=True)
 
 
 def tag_key(tag):
@@ -64,7 +83,7 @@ async def check(path: Path) -> dict:
     return {'component':'dictionary','status':'ok','current':current,'latest_version':tag,
             'update_available':not old or key>old,'asset':asset,
             'release_url':f'https://github.com/{github.DICT_REPO}/releases/tag/{tag}',
-            'scope':'gtfs','preserved':['line_master','line_station','station_profile','published_fare',*photos.TABLES,*rail_graph.TABLES,*emu_archive.TABLES]}
+            'scope':'gtfs','preserved':['line_master','line_station','station_profile','published_fare','rail_lore',*photos.TABLES,*rail_graph.TABLES,*emu_archive.TABLES]}
 
 
 def _replace_tables(conn,source,tables):
@@ -138,7 +157,7 @@ def build_feed(archive: Path, output: Path, tag: str, progress=None):
         raise github.UpdateError('feed','词典更新包格式无效，原词典保持不变') from None
 
 
-def merge(snapshot: Path, target: Path, *, bundled=False) -> dict:
+def merge(snapshot: Path, target: Path, *, bundled=False, pack_version=None, job_id=None, guard=None) -> dict:
     """Commit all replacements in one SQLite transaction; preserve local caches."""
     if not LOCK.acquire(blocking=False):raise github.UpdateError('busy','已有词典更新正在执行')
     try:
@@ -196,13 +215,30 @@ def merge(snapshot: Path, target: Path, *, bundled=False) -> dict:
                         raise github.UpdateError('rail_code','同版本对照内容冲突')
                     if not old_aliases or stamp>old_aliases[1]:
                         tables.append(rail_aliases.TABLE)
-                if not tables:return {'status':'unchanged','current':local(target)}
-                backup=target.with_name(target.stem+'.update-backup.db')
-                with closing(sqlite3.connect(f'file:{target}?mode=ro',uri=True)) as prior, closing(sqlite3.connect(backup)) as saved:
-                    prior.backup(saved)
+                from app.updates import datasets
+                if bundled:
+                    extra, extra_meta = datasets.plan(source, conn, new_meta, old_meta)
+                    # Cleaned spots carry a revision independent from raw documents.
+                    if old_meta.get('photo_spot_clean_imported_at') and not datasets.newer(new_meta, old_meta, 'photo_spot_clean_imported_at'):
+                        tables = [t for t in tables if t != 'photo_spot_clean']
+                    tables.extend(extra)
+                    meta.extend(extra_meta)
+                tables = list(dict.fromkeys(tables))
+                if pack_version:
+                    from app.updates.data_pack import pack_tag_key
+                    if (pack_tag_key(pack_version) or (0,0)) > (pack_tag_key(old_meta.get('data_pack_version')) or (0,0)):
+                        meta.append(('data_pack_version',pack_version))
+                if not tables and not meta and not job_id:return {'status':'unchanged','current':local(target)}
+                backup(target)
                 _replace_tables(conn,source,tables)
+                if bundled:
+                    tables.extend(datasets.merge_details(source,conn,new_meta,old_meta))
                 conn.executemany('INSERT OR REPLACE INTO meta VALUES(?,?)',meta)
                 _validate(conn)
+                datasets.receipt(conn,job_id,'pack' if pack_version else 'gtfs',pack_version or new_meta['gtfs_tag'],changed=bool(tables or meta))
+                if guard:
+                    guard()
+        rail_graph.invalidate_cache()
         return {'status':'updated','current':local(target),'updated_tables':tables}
     except github.UpdateError:raise
     except (ValueError,KeyError,TypeError):raise github.UpdateError('rail_code','对照快照格式无效，事务已回滚') from None

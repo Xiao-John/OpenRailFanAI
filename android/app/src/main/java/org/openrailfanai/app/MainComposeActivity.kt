@@ -734,7 +734,10 @@ class MainComposeActivity : ComponentActivity(), BackendService.Listener {
         replay?.optJSONArray("input_types")?.let { spec?.put("input_types", it) }
         // Always respect the user's live thinking toggle within the conversation (including regenerate/edit).
         val requestThinking = thinkingEnabled
+        val memorySourceId = replay?.optString("memory_source_id")?.takeIf(String::isNotBlank)
+            ?: java.util.UUID.randomUUID().toString()
         val snapshot = org.json.JSONObject().put("version", 1).put("message", query)
+            .put("memory_source_id", memorySourceId)
             .put("history", org.json.JSONArray().also { rows -> requestHistory.forEach { rows.put(it.toJson()) } })
             .put("attachments", attachmentRefs).put("thinking_enabled", requestThinking)
             .put("input_types", spec?.optJSONArray("input_types") ?: org.json.JSONArray().put("text"))
@@ -747,6 +750,7 @@ class MainComposeActivity : ComponentActivity(), BackendService.Listener {
             conversationStore.truncateFrom(requestConversationId, truncateFromIndex)
         }
         conversationStore.addUser(requestConversationId, query, org.json.JSONObject().put("request_ref", requestRef)
+            .put("message_id", memorySourceId)
             .put("attachment_input", attachmentRefs.length() > 0).put("attachments", attachmentRefs))
         conversationRevision++
         if (retryQuery == null && replay == null) { input = ""; saveCurrentDraft() }
@@ -767,6 +771,7 @@ class MainComposeActivity : ComponentActivity(), BackendService.Listener {
             memoryExcludeIds = requestExcluded,
             thinkingEnabled = requestThinking,
             uiContext = attachedContext,
+            memorySourceId = memorySourceId,
         )
         io.execute {
             val response = runCatching {

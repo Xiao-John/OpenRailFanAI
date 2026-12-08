@@ -6,6 +6,9 @@
 
 | 文档 | 内容 |
 |---|---|
+| [`data-update-automation-implementation-20261208.md`](data-update-automation-implementation-20261208.md) | **实现**：数据集合并、持久更新队列、后台调度、CLI/API、版本快照打包与恢复验证 |
+| [`advanced-memory-architecture-20261208.md`](advanced-memory-architecture-20261208.md) | **实验实现**：高级记忆折叠栏目、总开关禁用、可撤销自动记忆、持久任务与原始会话搜索/分页读取 |
+| [`data-update-automation-research-20261208.md`](data-update-automation-research-20261208.md) | **研究与候选方案**：数据来源与持久化现状、更新缺口复现、数据集版本、持久任务、集中构建及跨端自动更新 |
 | [`release-0.1.33.md`](release-0.1.33.md) | **发布说明**：原附件重生成、思考折叠及消息跟随修复 |
 | [`attachment-replay-scroll-fixes-20261023.md`](attachment-replay-scroll-fixes-20261023.md) | **实现契约**：附件引用、请求快照、会话恢复、校验与回收规则 |
 | [`release-0.1.32.md`](release-0.1.32.md) | **发布说明**：PaddleOCR、本次查询内续查、思考开关及侧滑/滚动修正 |

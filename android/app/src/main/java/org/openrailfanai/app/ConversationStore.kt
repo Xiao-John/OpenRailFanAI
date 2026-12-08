@@ -111,7 +111,9 @@ class ConversationStore private constructor(private val directory: File) {
         mutate(id) { conversation ->
             conversation.put("totalTokens", conversation.recordedTokenTotal())
             val messages = conversation.optJSONArray("messages") ?: JSONArray()
-            messages.put(JSONObject().put("role", "user").put("content", text).also { if (meta != null) it.put("meta", meta) })
+            messages.put(JSONObject().put("role", "user").put("content", text)
+                .put("id", meta?.optString("message_id")?.takeIf(String::isNotBlank) ?: UUID.randomUUID().toString())
+                .put("createdAt", System.currentTimeMillis()).also { if (meta != null) it.put("meta", meta) })
             conversation.put("messages", trimMessages(messages)).put("updatedAt", System.currentTimeMillis())
             if (conversation.optBoolean("titleAuto", true) && !conversation.optBoolean("titleGenerated", false)) {
                 conversation.put("title", "未命名对话")
@@ -124,7 +126,8 @@ class ConversationStore private constructor(private val directory: File) {
             val messages = conversation.optJSONArray("messages") ?: JSONArray()
             val previousTokens = conversation.recordedTokenTotal()
             conversation.put("totalTokens", previousTokens + (replyTokenUsage(meta) ?: 0L))
-            messages.put(JSONObject().put("role", "assistant").put("content", content).put("meta", meta))
+            messages.put(JSONObject().put("role", "assistant").put("content", content).put("meta", meta)
+                .put("id", UUID.randomUUID().toString()).put("createdAt", System.currentTimeMillis()))
             conversation.put("messages", trimMessages(messages)).put("updatedAt", System.currentTimeMillis())
         }
     }
