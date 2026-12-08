@@ -140,6 +140,28 @@ internal class AssistantProfileRepository(private val baseUrl: String) {
         return parsePersonalityDoc(requestJson("PUT", "/api/assistant/personality", body))
     }
 
+    fun refinePersonality(
+        instruction: String,
+        llmSpec: JSONObject? = null,
+        expectedRevision: Int? = null,
+        confirmed: Boolean = true,
+    ): AssistantPersonalityDoc {
+        val body = JSONObject()
+            .put("instruction", instruction)
+            .put("confirmed", confirmed)
+        if (expectedRevision != null) body.put("expected_revision", expectedRevision)
+        llmSpec?.let { spec ->
+            val keys = spec.keys()
+            while (keys.hasNext()) {
+                val key = keys.next()
+                if (key in setOf("provider", "model", "api", "base_url", "api_key", "max_tokens", "context_tokens")) {
+                    body.put(key, spec.opt(key))
+                }
+            }
+        }
+        return parsePersonalityDoc(requestJson("POST", "/api/assistant/personality/refine", body, readTimeoutMs = 95_000))
+    }
+
     fun resetPersonality(expectedRevision: Int, confirmed: Boolean = true): AssistantPersonalityDoc {
         val body = JSONObject()
             .put("expected_revision", expectedRevision)
@@ -166,11 +188,11 @@ internal class AssistantProfileRepository(private val baseUrl: String) {
         }
     }
 
-    private fun requestJson(method: String, path: String, body: JSONObject? = null): JSONObject {
+    private fun requestJson(method: String, path: String, body: JSONObject? = null, readTimeoutMs: Int = 15_000): JSONObject {
         val conn = URL(base + path).openConnection() as HttpURLConnection
         conn.requestMethod = method
         conn.connectTimeout = 10_000
-        conn.readTimeout = 15_000
+        conn.readTimeout = readTimeoutMs
         conn.setRequestProperty("Accept", "application/json")
         if (body != null) {
             conn.setRequestProperty("Content-Type", "application/json; charset=utf-8")

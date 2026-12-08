@@ -71,6 +71,7 @@ BUILTIN_PROVIDERS: dict[str, dict[str, Any]] = {
         # 注意：官方 base_url **不带 /v1**（见 api-docs.deepseek.com 首次调用 API）
         "base_url": "https://api.deepseek.com",
         "model": "deepseek-flash",
+        "no_think_body": {"thinking": {"type": "disabled"}},
         "note": "官方直连。模型名现已改为 deepseek-flash / deepseek-v4-pro；"
                 "旧的 deepseek-chat、deepseek-reasoner 已下线",
     },
@@ -96,6 +97,7 @@ BUILTIN_PROVIDERS: dict[str, dict[str, Any]] = {
         "label": "智谱 GLM",
         "base_url": "https://open.bigmodel.cn/api/paas/v4",
         "model": "glm-5.3",
+        "no_think_body": {"thinking": {"type": "disabled"}},
         "note": "注意地址是 /api/paas/v4，不是 /v1；当前模型 glm-5.3 / glm-5.2 / glm-5.3-flash",
     },
     "moonshot": {

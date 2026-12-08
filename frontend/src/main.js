@@ -819,11 +819,6 @@ function renderAssistantRow(msg, index) {
 
   const hintBox = el("div");
   bubble.appendChild(hintBox);
-  const policy = meta.answerPolicy || meta.questionType;
-  if (policy === "knowledge" || policy === "mixed") {
-    hintBox.appendChild(el("div", "knowledge-hint",
-      "本题含知识型内容，部分信息可能未经过检索，请以官方资料为准。"));
-  }
   const sourcesBox = el("div");
   bubble.appendChild(sourcesBox);
   renderSources(sourcesBox, meta.sources);

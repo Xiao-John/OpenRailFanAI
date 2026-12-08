@@ -48,6 +48,8 @@ data class ChatStreamRequest(
                 val keys = spec.keys()
                 while (keys.hasNext()) { val key = keys.next(); body.put(key, spec.opt(key)) }
             }
+            // Explicit per-turn thinking toggle always wins over any provider default field.
+            body.put("thinking_enabled", thinkingEnabled)
         }
 }
 

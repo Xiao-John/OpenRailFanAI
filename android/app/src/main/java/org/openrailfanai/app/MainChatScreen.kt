@@ -100,6 +100,7 @@ internal fun MainChatScreen(
     onCopy: (String) -> Unit = {},
     onRegenerate: (String) -> Unit = {},
     onRegenerateMessage: ((StoredMessage) -> Unit)? = null,
+    onEditUserMessage: ((Int, String) -> Unit)? = null,
     onShare: (String) -> Unit = {},
     onRetryQuery: (String) -> Unit = { onRetry() },
     onFollowup: (String) -> Unit = {},
@@ -132,6 +133,7 @@ internal fun MainChatScreen(
     onOpenAssistantProfile: () -> Unit = {},
 ) {
     var saveMemory by remember { mutableStateOf<Pair<String, String>?>(null) }
+    var editingUserMessage by remember { mutableStateOf<Pair<Int, String>?>(null) }
     // 同一个阈值同时控制输入消息和回复的记忆入口。
     val memoryIconOnly = LocalConfiguration.current.screenWidthDp < 460 * LocalDensity.current.fontScale
     var showImport by remember { mutableStateOf(false) }
@@ -365,7 +367,13 @@ internal fun MainChatScreen(
                             }
                         }
                         Row(Modifier.fillMaxWidth().padding(end = 40.dp), horizontalArrangement = Arrangement.End) {
-                            ResultAction("修改", "edit", "user-edit-$index", iconOnly = memoryIconOnly) { onFollowup(message.content); inputFocusRequester.requestFocus() }
+                            ResultAction("修改", "edit", "user-edit-$index", iconOnly = memoryIconOnly) {
+                                if (onEditUserMessage != null && !chatState.busy) {
+                                    editingUserMessage = index to message.content
+                                } else {
+                                    onFollowup(message.content); inputFocusRequester.requestFocus()
+                                }
+                            }
                             Spacer(Modifier.width(4.dp))
                             ResultAction("记忆", "memory", "user-memory-$index", iconOnly = memoryIconOnly) {
                                 saveMemory = message.content to "用户选定的输入消息"
@@ -499,7 +507,7 @@ internal fun MainChatScreen(
                             }
                             hasAboveBlock = true
                         }
-                        val hasAnswerBlock = presentationBody.isNotBlank() || storedAnswerPolicy in setOf("knowledge", "mixed")
+                        val hasAnswerBlock = presentationBody.isNotBlank()
                         if (hasAnswerBlock) {
                             val showAvatarHere = !avatarRendered
                             avatarRendered = true
@@ -510,15 +518,7 @@ internal fun MainChatScreen(
                                     }
                                 }
                                 Column(Modifier.weight(1f).animateContentSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    if (presentationBody.isNotBlank()) MarkdownAnswer(presentationBody, Modifier.testTag("main-answer-$index"), firstTextTag = "main-answer-$index-text")
-                                    if (storedAnswerPolicy in setOf("knowledge", "mixed")) {
-                                        RailStatusPill(
-                                            text = "含模型知识，请核实",
-                                            modifier = Modifier.testTag("answer-policy-badge-$index"),
-                                            tone = RailTone.WARNING,
-                                            icon = "info",
-                                        )
-                                    }
+                                    MarkdownAnswer(presentationBody, Modifier.testTag("main-answer-$index"), firstTextTag = "main-answer-$index-text")
                                 }
                             }
                         }
@@ -832,7 +832,7 @@ internal fun MainChatScreen(
         Row(
             Modifier.fillMaxWidth().heightIn(min = 44.dp).padding(start = 6.dp, top = 2.dp)
                 .clip(RoundedCornerShape(10.dp))
-                .toggleable(value = thinkingEnabled, enabled = !chatState.busy, role = Role.Switch, onValueChange = onThinkingEnabledChange)
+                .toggleable(value = thinkingEnabled, enabled = true, role = Role.Switch, onValueChange = onThinkingEnabledChange)
                 .testTag("thinking-enabled-control"),
             verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -840,7 +840,7 @@ internal fun MainChatScreen(
             RailIcon("sparkles", Modifier.size(15.dp), if (thinkingEnabled) RailTheme.violet else RailTheme.inkTertiary)
             BasicText("思考", style = RailTheme.labelStyle(if (thinkingEnabled) RailTheme.inkPrimary else RailTheme.inkSecondary))
             Spacer(Modifier.width(2.dp))
-            SettingsSwitch(thinkingEnabled, !chatState.busy, onThinkingEnabledChange)
+            SettingsSwitch(thinkingEnabled, true, onThinkingEnabledChange)
         }
         RailReveal(showImport && onImportAttachment != null, modifier = Modifier.fillMaxWidth()) {
             AttachmentImportPanel(
@@ -850,11 +850,25 @@ internal fun MainChatScreen(
                 onFile = { showImport = false; onImportAttachment?.invoke(false) },
             )
         }
-        if (chatState.busy) Box(Modifier.fillMaxWidth().padding(bottom = 4.dp), contentAlignment = androidx.compose.ui.Alignment.Center) {
+        if (chatState.busy) Box(Modifier.fillMaxWidth().padding(bottom = 2.dp), contentAlignment = androidx.compose.ui.Alignment.Center) {
             BasicText(
                 "可停止生成，已返回内容会保留",
                 Modifier.testTag("query-preserve-note"),
                 style = RailTheme.captionStyle(RailTheme.inkTertiary),
+            )
+        }
+        Box(
+            Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 2.dp),
+            contentAlignment = androidx.compose.ui.Alignment.Center,
+        ) {
+            BasicText(
+                "${assistantProfile.name} is AI and can make mistakes. Its memories and knowledge may be inaccurate, incomplete, or outdated. Please double-check before relying on them.",
+                Modifier.testTag("assistant-ai-disclaimer"),
+                style = RailTheme.captionStyle(RailTheme.inkTertiary).copy(
+                    fontSize = androidx.compose.ui.unit.TextUnit(10.5f, androidx.compose.ui.unit.TextUnitType.Sp),
+                    lineHeight = androidx.compose.ui.unit.TextUnit(14f, androidx.compose.ui.unit.TextUnitType.Sp),
+                    textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                ),
             )
         }
       }
@@ -867,6 +881,17 @@ internal fun MainChatScreen(
             baseUrl = photoBackendUrl,
             sessionId = memorySessionId.orEmpty().ifBlank { "chat" },
             onDismiss = { saveMemory = null },
+        )
+    }
+
+    editingUserMessage?.let { (msgIdx, originalText) ->
+        EditUserMessageDialog(
+            initialText = originalText,
+            onDismiss = { editingUserMessage = null },
+            onConfirm = { updated ->
+                editingUserMessage = null
+                onEditUserMessage?.invoke(msgIdx, updated)
+            },
         )
     }
 
@@ -1260,3 +1285,61 @@ private fun replyClipboardText(result: DisplayResult): String = when (result) {
 }
 
 private fun formatTokenCount(value: Long): String = java.text.NumberFormat.getIntegerInstance(java.util.Locale.CHINA).format(value)
+
+@Composable
+private fun EditUserMessageDialog(
+    initialText: String,
+    onDismiss: () -> Unit,
+    onConfirm: (String) -> Unit,
+) {
+    var draft by remember(initialText) { mutableStateOf(initialText) }
+    androidx.compose.ui.window.Dialog(onDismissRequest = onDismiss) {
+        RailCard(
+            modifier = Modifier.fillMaxWidth(),
+            contentPadding = PaddingValues(18.dp),
+            tag = "edit-user-message-dialog",
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                RailCardHeader(
+                    title = "编辑消息并重新发送",
+                    icon = "edit",
+                    tone = RailTone.ACCENT,
+                    subtitle = "确认后将原地覆盖此消息及其后续回复，并重新生成。",
+                )
+                Box(
+                    Modifier.fillMaxWidth()
+                        .heightIn(min = 84.dp, max = 200.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(RailTheme.surfaceVariant)
+                        .border(1.dp, RailTheme.outlineStrong, RoundedCornerShape(12.dp))
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                ) {
+                    BasicTextField(
+                        value = draft,
+                        onValueChange = { draft = it },
+                        modifier = Modifier.fillMaxWidth().testTag("edit-user-message-input"),
+                        textStyle = RailTheme.bodyStyle(RailTheme.inkPrimary),
+                        cursorBrush = SolidColor(RailTheme.accent),
+                        maxLines = 8,
+                    )
+                }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    RailButton(
+                        label = "取消",
+                        onClick = onDismiss,
+                        modifier = Modifier.weight(1f),
+                        style = RailButtonStyle.GHOST,
+                    )
+                    RailButton(
+                        label = "覆盖并重发",
+                        onClick = { if (draft.trim().isNotEmpty()) onConfirm(draft.trim()) },
+                        modifier = Modifier.weight(1f),
+                        style = RailButtonStyle.PRIMARY,
+                        icon = "send",
+                        enabled = draft.trim().isNotEmpty(),
+                    )
+                }
+            }
+        }
+    }
+}

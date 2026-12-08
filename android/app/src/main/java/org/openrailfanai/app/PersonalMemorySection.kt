@@ -40,11 +40,18 @@ internal fun PersonalMemorySection(
     settings: MainSettingsRepository,
     baseUrl: String,
     sessionId: String? = null,
+    assistantName: String = "叶芃",
     onSettingsChanged: ((Boolean) -> Unit)? = null,
 ) {
     val context = LocalContext.current
     val repo = remember(baseUrl) { MemoryV2Repository(baseUrl) }
+    val profileRepo = remember(baseUrl) { AssistantProfileRepository(baseUrl) }
     val scope = rememberCoroutineScope()
+
+    var personalityInput by remember { mutableStateOf("") }
+    var refiningPersonality by remember { mutableStateOf(false) }
+    var personalityStatus by remember { mutableStateOf("") }
+    var personalityError by remember { mutableStateOf(false) }
 
     var enabled by remember { mutableStateOf(false) }
     var revision by remember { mutableStateOf(0L) }
@@ -140,7 +147,61 @@ internal fun PersonalMemorySection(
         }
     }
 
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        RailSectionHeader("风格与特殊指示（personality.md）")
+        RailCard(contentPadding = PaddingValues(16.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                RailCardHeader(
+                    title = "定制 $assistantName 的风格或特殊指示",
+                    icon = "sparkles",
+                    tone = RailTone.ACCENT,
+                    subtitle = "输入希望 $assistantName 具备的说话风格、偏好或特殊规则；确认后由模型读取并智能融入 personality.md，而非简单追加在末尾。",
+                )
+                Field("例如：希望 $assistantName 回答更简短、少用感叹号，或拍车优先推荐京沪线…", personalityInput, multiline = true) {
+                    personalityInput = it
+                }
+                RailButton(
+                    label = if (refiningPersonality) "正在由模型融合改写 personality.md…" else "确认并融合写入 personality.md",
+                    onClick = {
+                        val instruction = personalityInput.trim()
+                        if (instruction.isBlank() || refiningPersonality) return@RailButton
+                        scope.launch {
+                            refiningPersonality = true
+                            personalityError = false
+                            personalityStatus = ""
+                            val res = runCatching {
+                                withContext(Dispatchers.IO) {
+                                    profileRepo.refinePersonality(
+                                        instruction = instruction,
+                                        llmSpec = settings.requestLlmSpec(),
+                                    )
+                                }
+                            }
+                            refiningPersonality = false
+                            res.onSuccess { updated ->
+                                personalityInput = ""
+                                personalityError = false
+                                personalityStatus = "已智能融合写入 personality.md（rev ${updated.revision}），下一轮对话立即生效。"
+                            }.onFailure { err ->
+                                personalityError = true
+                                personalityStatus = err.message ?: "改写 personality.md 失败，原文件已保留。"
+                            }
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                    style = RailButtonStyle.TONAL,
+                    icon = if (refiningPersonality) "loader" else "check",
+                    enabled = personalityInput.isNotBlank() && !refiningPersonality,
+                )
+                if (personalityStatus.isNotBlank()) {
+                    BasicText(
+                        personalityStatus,
+                        style = RailTheme.captionStyle(if (personalityError) RailTheme.danger else RailTheme.positive),
+                    )
+                }
+            }
+        }
+
         RailSectionHeader("个人记忆 v2")
         RailCard(contentPadding = PaddingValues(16.dp)) {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {

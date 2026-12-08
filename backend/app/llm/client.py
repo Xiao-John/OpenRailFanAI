@@ -863,17 +863,32 @@ def _kwargs_for(
     # 供应商级的强制关思考优先于调用方：见 Provider.always_no_think
     # （运行期装上的设备端模型拿不到全局配置，只能靠这条）
     no_think = bool(no_think or provider.always_no_think)
+    base_low = (provider.base_url or "").lower()
+    uses_thinking_obj = (
+        provider.id in {"deepseek", "xiaomimimo", "zhipu"}
+        or "thinking" in (provider.no_think_body or {})
+        or any(host in base_low for host in ("deepseek.com", "xiaomimimo.com", "bigmodel.cn"))
+    )
     if not no_think and _spec_override("thinking_enabled") is True and "enable_thinking" not in dropped:
         if dialect == "responses":
             extra_body["reasoning"] = {"effort": "medium", "summary": "auto"}
             no_think_field = "reasoning"
-        elif provider.id in {"deepseek", "xiaomimimo"}:
+        elif uses_thinking_obj:
             extra_body["thinking"] = {"type": "enabled"}
+            extra_body.pop("enable_thinking", None)
             no_think_field = "thinking"
         else:
             extra_body["enable_thinking"] = True
+            extra_body.pop("thinking", None)
     if no_think and "enable_thinking" not in dropped:
-        no_think_body = provider.no_think_body or {"enable_thinking": False}
+        if provider.no_think_body:
+            no_think_body = provider.no_think_body
+        elif dialect == "responses":
+            no_think_body = {"reasoning": {"effort": "none"}}
+        elif uses_thinking_obj:
+            no_think_body = {"thinking": {"type": "disabled"}}
+        else:
+            no_think_body = {"enable_thinking": False}
         no_think_field = next(iter(no_think_body), "enable_thinking")
         extra_body.update(no_think_body)
     if "enable_thinking" in dropped:

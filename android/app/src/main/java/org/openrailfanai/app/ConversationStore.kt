@@ -129,6 +129,26 @@ class ConversationStore private constructor(private val directory: File) {
         }
     }
 
+    /** Truncate messages from [keepCount] onward (for in-place regenerate / edit overwrite). */
+    @Synchronized fun truncateFrom(id: String, keepCount: Int) {
+        mutate(id) { conversation ->
+            val messages = conversation.optJSONArray("messages") ?: JSONArray()
+            val bound = keepCount.coerceIn(0, messages.length())
+            val kept = JSONArray()
+            var tokenSum = conversation.optLong("titleTokens", 0L).coerceAtLeast(0L)
+            for (i in 0 until bound) {
+                val item = messages.optJSONObject(i) ?: continue
+                kept.put(item)
+                if (item.optString("role") == "assistant") {
+                    tokenSum += replyTokenUsage(item.optJSONObject("meta")) ?: 0L
+                }
+            }
+            conversation.put("messages", kept)
+            conversation.put("totalTokens", tokenSum)
+            conversation.put("updatedAt", System.currentTimeMillis())
+        }
+    }
+
     @Synchronized fun needsGeneratedTitle(id: String): Boolean {
         val rows = readState().optString(CONVERSATIONS_KEY).toJSONArray()
         return (0 until rows.length()).mapNotNull { rows.optJSONObject(it) }.firstOrNull { it.optString("id") == id }

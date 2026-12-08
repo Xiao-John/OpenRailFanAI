@@ -189,6 +189,7 @@ class MainComposeActivity : ComponentActivity(), BackendService.Listener {
                                 settings = settingsRepository,
                                 baseUrl = "http://127.0.0.1:$connectedPort",
                                 sessionId = conversationId,
+                                assistantName = assistantProfile.name,
                                 onSettingsChanged = { memoryEnabled = it },
                             )
                             else BasicText("正在连接设备内服务…", style = RailTheme.bodyStyle(RailTheme.inkSecondary))
@@ -315,6 +316,7 @@ class MainComposeActivity : ComponentActivity(), BackendService.Listener {
                 },
                 onRegenerate = { query -> submitQuery(query) },
                 onRegenerateMessage = { message -> regenerateMessage(message) },
+                onEditUserMessage = { idx, text -> editUserMessage(idx, text) },
                 onRetryQuery = { query -> retryLatestRequest(query) },
                 onFollowup = { draft -> input = draft },
                 onTrainTap = { code -> selectedTrainChip = code },
@@ -592,25 +594,56 @@ class MainComposeActivity : ComponentActivity(), BackendService.Listener {
 
     private fun regenerateMessage(message: StoredMessage) {
         if (busy) return
+        val messages = conversationStore.all().firstOrNull { it.id == conversationId }?.messages.orEmpty()
+        val msgIndex = messages.indexOfLast {
+            it === message || (it.role == "assistant" && it.content == message.content &&
+                it.meta?.optString("request_ref") == message.meta?.optString("request_ref"))
+        }
+        val truncateAt = when {
+            msgIndex > 0 && messages[msgIndex - 1].role == "user" -> msgIndex - 1
+            msgIndex >= 0 -> msgIndex
+            else -> null
+        }
         val ref = message.meta?.optString("request_ref").orEmpty()
         if (ref.isNotBlank()) {
             runCatching { attachmentStore.request(conversationId, ref) }
-                .onSuccess { submitQuery(replay = it) }
+                .onSuccess { submitQuery(replay = it, truncateFromIndex = truncateAt) }
                 .onFailure { status = it.message ?: "原请求无法恢复，请重新导入附件后发送。"; Toast.makeText(this, status, Toast.LENGTH_LONG).show() }
         } else {
             val query = message.meta?.optString("query").orEmpty()
+                .ifBlank { if (msgIndex > 0 && messages[msgIndex - 1].role == "user") messages[msgIndex - 1].content else "" }
             if (query.isBlank()) { status = "旧回复缺少原提问，无法重新生成。"; return }
-            val history = conversationStore.all().firstOrNull { it.id == conversationId }?.messages.orEmpty()
-            if (AppAgent.requiresReimport(history, query)) {
+            if (AppAgent.requiresReimport(messages, query)) {
                 status = "旧版未保存原附件，请重新导入后发送。"; Toast.makeText(this, status, Toast.LENGTH_LONG).show(); return
             }
             // Old plain-text replies must never borrow the current attachment draft.
             val legacy = org.json.JSONObject().put("message", query).put("attachments", org.json.JSONArray())
-            submitQuery(replay = legacy)
+            submitQuery(replay = legacy, truncateFromIndex = truncateAt)
         }
     }
 
-    private fun submitQuery(retryQuery: String? = null, displayAction: org.json.JSONObject? = null, preserveResults: Boolean = false, replay: org.json.JSONObject? = null) {
+    private fun editUserMessage(messageIndex: Int, newContent: String) {
+        if (busy) return
+        val clean = newContent.trim()
+        if (clean.isEmpty()) return
+        val messages = conversationStore.all().firstOrNull { it.id == conversationId }?.messages.orEmpty()
+        if (messageIndex !in messages.indices || messages[messageIndex].role != "user") return
+        val target = messages[messageIndex]
+        val ref = target.meta?.optString("request_ref").orEmpty()
+        val attachments = if (ref.isNotBlank()) {
+            runCatching { attachmentStore.request(conversationId, ref).optJSONArray("attachments") }.getOrNull()
+                ?: target.meta?.optJSONArray("attachments")
+                ?: org.json.JSONArray()
+        } else {
+            target.meta?.optJSONArray("attachments") ?: org.json.JSONArray()
+        }
+        val editReplay = org.json.JSONObject()
+            .put("message", clean)
+            .put("attachments", attachments)
+        submitQuery(replay = editReplay, truncateFromIndex = messageIndex)
+    }
+
+    private fun submitQuery(retryQuery: String? = null, displayAction: org.json.JSONObject? = null, preserveResults: Boolean = false, replay: org.json.JSONObject? = null, truncateFromIndex: Int? = null) {
         val query = (replay?.optString("message") ?: retryQuery ?: input).trim()
         if (query.isEmpty() || busy) return
         if (replay == null && retryQuery != null && displayAction == null && AppAgent.requiresReimport(conversationStore.all().firstOrNull { it.id == conversationId }?.messages.orEmpty(), query)) {
@@ -683,6 +716,7 @@ class MainComposeActivity : ComponentActivity(), BackendService.Listener {
         }
         val fileOperation = effectiveAction == null && (AppAgent.fileCommand(query) || attachmentRefs.length() > 0)
         val priorMessages = conversationStore.all().firstOrNull { it.id == requestConversationId }?.messages.orEmpty()
+            .let { list -> if (truncateFromIndex != null) list.take(truncateFromIndex.coerceIn(0, list.size)) else list }
             .filter { it.role == "user" || (it.role == "assistant" && it.meta?.has("error") != true && it.meta?.optBoolean("stopped") != true) }
             .takeLast(20).map {
                 val content = if (fileOperation && it.role == "assistant") {
@@ -698,7 +732,8 @@ class MainComposeActivity : ComponentActivity(), BackendService.Listener {
         } ?: priorMessages
         val spec = settingsRepository.requestLlmSpec()?.let { org.json.JSONObject(it.toString()) }
         replay?.optJSONArray("input_types")?.let { spec?.put("input_types", it) }
-        val requestThinking = replay?.optBoolean("thinking_enabled", thinkingEnabled) ?: thinkingEnabled
+        // Always respect the user's live thinking toggle within the conversation (including regenerate/edit).
+        val requestThinking = thinkingEnabled
         val snapshot = org.json.JSONObject().put("version", 1).put("message", query)
             .put("history", org.json.JSONArray().also { rows -> requestHistory.forEach { rows.put(it.toJson()) } })
             .put("attachments", attachmentRefs).put("thinking_enabled", requestThinking)
@@ -708,6 +743,9 @@ class MainComposeActivity : ComponentActivity(), BackendService.Listener {
             status = "无法保存请求，请检查本机存储后重试。"; Toast.makeText(this, status, Toast.LENGTH_LONG).show(); return
         }
         activeRequestRef = requestRef
+        if (truncateFromIndex != null) {
+            conversationStore.truncateFrom(requestConversationId, truncateFromIndex)
+        }
         conversationStore.addUser(requestConversationId, query, org.json.JSONObject().put("request_ref", requestRef)
             .put("attachment_input", attachmentRefs.length() > 0).put("attachments", attachmentRefs))
         conversationRevision++
