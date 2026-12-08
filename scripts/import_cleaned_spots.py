@@ -80,7 +80,21 @@ def main() -> None:
     conn = sqlite3.connect(str(db_path))
     conn.executescript(CLEAN_SCHEMA)
 
-    # 1. Optional: import raw Bilibili plain-text articles into photo_spot_doc
+    # Pre-scan cleaned JSONL to know which URLs actually contain photo spots
+    spot_urls: set[str] = set()
+    with cleaned_path.open("r", encoding="utf-8") as f:
+        for ln in f:
+            ln = ln.strip()
+            if not ln:
+                continue
+            try:
+                art = json.loads(ln)
+            except Exception:
+                continue
+            if art.get("is_spot_article") and art.get("url"):
+                spot_urls.add(str(art["url"]))
+
+    # 1. Optional: import ONLY spot-bearing raw Bilibili articles into photo_spot_doc
     doc_inserted = 0
     if args.raw and Path(args.raw).exists():
         raw_rows = []
@@ -94,6 +108,8 @@ def main() -> None:
                 except Exception:
                     continue
                 if not obj.get("fetch_ok") or not obj.get("url") or not obj.get("text"):
+                    continue
+                if str(obj["url"]) not in spot_urls:
                     continue
                 text = str(obj["text"])
                 chash = hashlib.sha1(text.encode("utf-8")).hexdigest()
