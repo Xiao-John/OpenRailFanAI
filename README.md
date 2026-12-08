@@ -68,12 +68,8 @@ bash backend/tests/run_all.sh
 
 ## 文档
 
-- [文档索引](docs/README.md)
-- [2.0 后端设计与验收](docs/v2-backend-design.md)
-- [前后端接口接续](docs/v2-backend-frontend-handoff.md)
-- [架构与实现（历史）](docs/EXPL.md)
-- [数据源说明](docs/datasources.md)
-- [Android 构建](docs/android.md)
+- [运行与发布指南](docs/run.md)
+- [UI 与产品边界](docs/ui-design-boundaries.md)
 
 ## 许可
 
