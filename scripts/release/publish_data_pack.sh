@@ -42,7 +42,7 @@ conn = sqlite3.connect('$DB')
 def n(t):
     try: return conn.execute(f'SELECT COUNT(*) FROM {t}').fetchone()[0]
     except Exception: return 0
-print(f'''独立离线铁路数据包 **{TAG}**（与软件版本解耦，可在 App 设置 → 更新与数据中一键更新，无需重装 App）。
+print(f'''独立离线铁路数据包 **$TAG**（与软件版本解耦，可在 App 设置 → 更新与数据中一键更新，无需重装 App）。
 
 ### 本期数据覆盖
 - **全国离线最短径路图谱**：{n('rail_graph_node'):,} 节点 / {n('rail_graph_edge'):,} 边（覆盖 96.2% 客运站）
@@ -60,6 +60,7 @@ if gh release view "$TAG" >/dev/null 2>&1; then
   gh release edit "$TAG" --notes "$NOTES"
 else
   gh release create "$TAG" "$GZ" "$SHA" \
+    --latest=false \
     --title "离线铁路数据包 $TAG" \
     --notes "$NOTES"
 fi
