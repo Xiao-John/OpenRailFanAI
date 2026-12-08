@@ -88,6 +88,7 @@ SUITES=(
   test_station_quality
   # 按线路名查站序/里程（F06+F05）
   test_rail_line_stations
+  test_rail_graph
   # 车次经停站（2026-09-15：search 权威 train_no + 图定表直查）
   test_train_stops
   # 车站大屏（station.screen：12306 bigScreen 接口 + 空结果三义歧义治理）
