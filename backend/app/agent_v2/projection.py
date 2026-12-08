@@ -137,7 +137,70 @@ def _rail_route(receipts: list[dict]) -> dict:
     return card
 
 
+def _photo_spots(receipts: list[dict]) -> list[dict]:
+    clean_spots: list[dict] = []
+    seen_spots: set[str] = set()
+    documents: list[dict] = []
+    seen_urls: set[str] = set()
+    sources: list[str] = []
+    scopes: list[str] = []
+    requested_limit: int | None = None
+    errors: list[str] = []
+    for receipt in receipts:
+        qctx = receipt.get('query_context') or {}
+        if isinstance(qctx.get('limit'), int) and qctx['limit'] > 0:
+            requested_limit = qctx['limit'] if requested_limit is None else max(requested_limit, qctx['limit'])
+        for src in receipt.get('sources') or []:
+            if src and src not in sources:
+                sources.append(src)
+        if receipt.get('status') == 'error':
+            if receipt.get('error'):
+                errors.append(str(receipt['error']))
+            continue
+        data = receipt.get('data')
+        if not isinstance(data, dict):
+            continue
+        scope = str(data.get('scope') or qctx.get('location') or '').strip()
+        if scope and scope not in scopes:
+            scopes.append(scope)
+        for sp in data.get('clean_spots') or []:
+            if not isinstance(sp, dict):
+                continue
+            sid = str(sp.get('spot_id') or sp.get('name') or '').strip()
+            if sid and sid in seen_spots:
+                continue
+            if sid:
+                seen_spots.add(sid)
+            clean_spots.append(deepcopy(sp))
+        for doc in data.get('spot_docs') or []:
+            if not isinstance(doc, dict):
+                continue
+            url = str(doc.get('url') or '').strip()
+            if url and url in seen_urls:
+                continue
+            if url:
+                seen_urls.add(url)
+            documents.append(deepcopy(doc))
+    if not clean_spots and not documents:
+        if errors:
+            return [{'schema_version': 2, 'kind': 'error', 'status': 'failed', 'tool': 'photo_spot_search',
+                     'message': '；'.join(dict.fromkeys(errors))}]
+        return []
+    return [{
+        'schema_version': 2,
+        'kind': 'photo_spots',
+        'status': 'success',
+        'scope': '、'.join(scopes),
+        'requested_limit': requested_limit,
+        'clean_spots': clean_spots,
+        'documents': documents,
+        'sources': sources,
+    }]
+
+
 def project(name: str, receipts: list[dict]) -> list[dict]:
+    if name == 'photo_spot_search':
+        return _photo_spots(receipts)
     if name == 'station_screen':
         return [_station_screen(receipts)]
     if name == 'rail_route_mileage':

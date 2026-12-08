@@ -135,6 +135,7 @@ fun DisplayResultCard(
         is TransferPlanDisplay -> TransferPlanCard(result.value, onTrainTap = onTrainTap, onAskTicket = onFollowup, onLogLeg = onFollowup, modifier = modifier)
         is MemoryCandidatesDisplay -> MemoryCandidatesCard(result.value, baseUrl = memoryBaseUrl, sessionId = memorySessionId, modifier = modifier)
         is MemoryResultsDisplay -> MemoryResultsCard(result.value, excludedIds = excludedMemoryIds, onToggleExclude = onToggleExcludeMemory, modifier = modifier)
+        is PhotoSpotsDisplay -> PhotoSpotResults(JSONObject(result.snapshotJson), memoryBaseUrl, modifier)
         is EmptyDisplay -> EmptyCard(result.value, onAction, modifier, datePicker)
         is ErrorDisplay -> ConnectionErrorCard(result.value, onRetry, onSettings, modifier)
         is UnsupportedDisplay -> InfoCard("暂不支持此结果格式", "旧版或未知结果保留为普通回答。", modifier)

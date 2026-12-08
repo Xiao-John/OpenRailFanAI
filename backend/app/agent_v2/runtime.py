@@ -11,7 +11,7 @@ from app.query_cache import scope_context
 from app.metrics import record_request, record_stage
 from httpx import TransportError
 
-from app.agent_v2 import actions, output, prompt, tools
+from app.agent_v2 import actions, card_curation, output, prompt, tools
 from app.agent_v2.access import permitted, set_memory_enabled
 from app.memory_v2 import context as memory
 from app.assistant_profile import context as identity
@@ -87,7 +87,7 @@ def _category(exc):
     return "upstream" if isinstance(exc, client.LLMUnavailable) else "internal"
 
 
-async def _batch(raw_calls, seen, steps, cards, sources, user_context):
+async def _batch(raw_calls, seen, steps, cards, sources, user_context, *, defer_cards=False):
     semaphore = asyncio.Semaphore(CONCURRENCY)
     pending = []
 
@@ -143,14 +143,20 @@ async def _batch(raw_calls, seen, steps, cards, sources, user_context):
                 if source not in sources:
                     sources.append(source)
             yield {"type": "tool_result", **deepcopy(step)}
+            step_cards = []
             for card_index, original in enumerate(result.get("cards", [])):
                 card = deepcopy(original)
                 card["card_id"] = f"{step['call_id']}:{card_index}"
                 card["schema_version"] = 2
                 cards.append(card)
-                yield {"type": "display_result", "card": deepcopy(card)}
+                step_cards.append(card)
+                if not defer_cards:
+                    yield {"type": "display_result", "card": deepcopy(card)}
+            obs_payload = result.get("observation", result)
+            if defer_cards and step_cards and isinstance(obs_payload, dict):
+                obs_payload = {**obs_payload, "_available_cards": card_curation.summarize_cards_for_observation(step_cards)}
             yield {"_evidence": result.get("observation", {}), "_observation": {"role": "tool", "tool_call_id": call["id"],
-                                    "content": _compact(result.get("observation", result))}}
+                                    "content": _compact(obs_payload)}}
     finally:
         for task in pending:
             if not task.done():
@@ -172,6 +178,7 @@ async def _produce(queue, message, history, llm, display_action, client_capabili
     error = error_category = None
     usage_available = True
     direct = display_action is not None
+    cards_emitted = direct
     assistant = default_profile()
     personality = default_snapshot()
     history = [{"role": m["role"], "content": m.get("content", "")} for m in (history or [])[-12:]
@@ -239,10 +246,16 @@ async def _produce(queue, message, history, llm, display_action, client_capabili
                     answer = turn.get("answer", "")
                     if not answer:
                         raise ProtocolError("模型没有返回回答或工具调用。")
+                    answer, curated_cards = card_curation.curate(answer, cards)
+                    cards[:] = curated_cards
                     publication = output.publish(answer, cards, observations)
                     answer = publication["answer"]
                     output_degraded = publication["degraded"]
                     repeated = publication["repeated"] or turn.get("repeated", False)
+                    if not cards_emitted:
+                        for card in cards:
+                            await queue.put({"type": "display_result", "card": deepcopy(card)})
+                        cards_emitted = True
                     await queue.put({"type": "answer", "delta": answer})
                     break
                 assistant_message = {"role": "assistant", "content": "", "tool_calls": [
@@ -252,7 +265,7 @@ async def _produce(queue, message, history, llm, display_action, client_capabili
                 if turn.get("_responses_reasoning"):
                     assistant_message["_responses_reasoning"] = turn["_responses_reasoning"]
                 messages.append(assistant_message)
-                batch = _batch(raw_calls, seen, steps, cards, sources, None if direct else user_context)
+                batch = _batch(raw_calls, seen, steps, cards, sources, None if direct else user_context, defer_cards=not direct)
                 try:
                     async for event in batch:
                         if "_observation" in event:
@@ -278,6 +291,10 @@ async def _produce(queue, message, history, llm, display_action, client_capabili
             thinking.clear()
             cards[:] = [c for c in cards if not c.get('kind', '').startswith('memory_')]
             await queue.put({'type':'memory_context', **memory.receipt()})
+        if not cards_emitted and cards:
+            for card in cards:
+                await queue.put({"type": "display_result", "card": deepcopy(card)})
+            cards_emitted = True
         error_category = _category(exc)
         error = str(exc) if isinstance(exc, ProtocolError) else {
             "auth": "模型服务认证失败，请检查服务商设置。", "network": "本次请求超时或连接中断，请重试。",

@@ -380,11 +380,10 @@ internal fun MainChatScreen(
                         val storedMemoryContext = MemoryContextParser.parse(metadata?.optJSONObject("memoryContext"))
                         val messageProfile = metadata?.optJSONObject("assistant")?.let(AssistantProfileRepository::parseProfile) ?: assistantProfile
                         val presentationBody = farePresentationBody(message.content, storedResults)
-                        val hasTopContent = presentationBody.isNotBlank() ||
-                            message.meta?.optString("thinking").orEmpty().isNotBlank() ||
+                        val hasHeaderMeta = message.meta?.optString("thinking").orEmpty().isNotBlank() ||
                             storedToolSteps.isNotEmpty() ||
                             (storedMemoryContext != null && !storedMemoryContext.stale && storedMemoryContext.refs.isNotEmpty())
-                        if (hasTopContent) Row(Modifier.fillMaxWidth(), verticalAlignment = androidx.compose.ui.Alignment.Top) {
+                        if (hasHeaderMeta) Row(Modifier.fillMaxWidth(), verticalAlignment = androidx.compose.ui.Alignment.Top) {
                             Box(Modifier.width(42.dp).heightIn(min = 34.dp), contentAlignment = androidx.compose.ui.Alignment.TopStart) {
                                 AssistantAvatar(tagged = true, profile = messageProfile, baseUrl = photoBackendUrl)
                             }
@@ -401,15 +400,6 @@ internal fun MainChatScreen(
                                 }
                                 ThinkingDisclosure(message.meta?.optString("thinking").orEmpty(), thinkingDefaultCollapsed,
                                     "stored-thinking-$index")
-                                if (presentationBody.isNotBlank()) MarkdownAnswer(presentationBody, Modifier.testTag("main-answer-$index"), firstTextTag = "main-answer-$index-text")
-                                if (storedAnswerPolicy in setOf("knowledge", "mixed")) {
-                                    RailStatusPill(
-                                        text = "含模型知识，请核实",
-                                        modifier = Modifier.testTag("answer-policy-badge-$index"),
-                                        tone = RailTone.WARNING,
-                                        icon = "info",
-                                    )
-                                }
                             }
                         }
                         val storedRequest = ChatUiState(
@@ -429,25 +419,34 @@ internal fun MainChatScreen(
                         val storedFareCards = storedResults.filterIsInstance<TicketFareDisplay>()
                         val useGroupedFares = storedFareCards.size >= 2
                         val renderedResults = if (useGroupedFares) storedResults.filterNot { it is TicketFareDisplay } else storedResults
+                        val legacyPhotoSnapshot = metadata?.optJSONObject("photoSpots")
+                        val fallbackErrorMsg = metadata?.optString("error")?.takeIf { it.isNotBlank() && storedResults.none { result -> result is ErrorDisplay } }
+                        var avatarRendered = hasHeaderMeta
+                        var hasAboveBlock = hasHeaderMeta
                         if (useGroupedFares) {
-                            Row(Modifier.fillMaxWidth().padding(top = if (hasTopContent) 8.dp else 0.dp).captureLayoutConstraints("result-card-host", onLayoutDiagnostics)) {
+                            val showAvatarHere = !avatarRendered
+                            avatarRendered = true
+                            Row(Modifier.fillMaxWidth().padding(top = if (hasAboveBlock) 8.dp else 0.dp).captureLayoutConstraints("result-card-host", onLayoutDiagnostics)) {
                                 Box(Modifier.width(42.dp).heightIn(min = 32.dp), contentAlignment = androidx.compose.ui.Alignment.TopStart) {
-                                    if (!hasTopContent) AssistantAvatar(tagged = true, profile = messageProfile, baseUrl = photoBackendUrl)
+                                    if (showAvatarHere) AssistantAvatar(tagged = true, profile = messageProfile, baseUrl = photoBackendUrl)
                                 }
                                 FareResultList(storedFareCards, Modifier.weight(1f), onTrainTap = onTrainTap)
                             }
+                            hasAboveBlock = true
                         }
-                        renderedResults.forEachIndexed { resultIndex, result ->
-                                Row(Modifier.fillMaxWidth().padding(top = if (hasTopContent || useGroupedFares || resultIndex > 0) 8.dp else 0.dp).captureLayoutConstraints("result-card-host", onLayoutDiagnostics)) {
-                                    Box(
-                                        Modifier.width(42.dp).heightIn(min = 32.dp),
-                                        contentAlignment = androidx.compose.ui.Alignment.TopStart,
-                                    ) {
-                                        if (!hasTopContent && !useGroupedFares && resultIndex == 0) {
-                                            AssistantAvatar(tagged = true, profile = messageProfile, baseUrl = photoBackendUrl)
-                                        }
+                        renderedResults.forEachIndexed { _, result ->
+                            val showAvatarHere = !avatarRendered
+                            avatarRendered = true
+                            Row(Modifier.fillMaxWidth().padding(top = if (hasAboveBlock) 8.dp else 0.dp).captureLayoutConstraints("result-card-host", onLayoutDiagnostics)) {
+                                Box(
+                                    Modifier.width(42.dp).heightIn(min = 32.dp),
+                                    contentAlignment = androidx.compose.ui.Alignment.TopStart,
+                                ) {
+                                    if (showAvatarHere) {
+                                        AssistantAvatar(tagged = true, profile = messageProfile, baseUrl = photoBackendUrl)
                                     }
-                                    DisplayResultCard(
+                                }
+                                DisplayResultCard(
                                     result, storedRequest, onAction,
                                     onRetry = { onRegenerateMessage?.invoke(message) ?: onRetryQuery(metadata?.optString("query").orEmpty()) },
                                     modifier = Modifier.weight(1f).captureLayoutConstraints("result-card", onLayoutDiagnostics),
@@ -464,25 +463,30 @@ internal fun MainChatScreen(
                                     memorySessionId = memorySessionId,
                                     excludedMemoryIds = excludedMemoryIds,
                                     onToggleExcludeMemory = onToggleExcludeMemory,
-                                    )
-                                }
-
+                                )
+                            }
+                            hasAboveBlock = true
                         }
-                        metadata?.optJSONObject("photoSpots")?.let { snapshot ->
-                            Row(Modifier.fillMaxWidth().padding(top = 8.dp)) {
+                        legacyPhotoSnapshot?.let { snapshot ->
+                            val showAvatarHere = !avatarRendered
+                            avatarRendered = true
+                            Row(Modifier.fillMaxWidth().padding(top = if (hasAboveBlock) 8.dp else 0.dp)) {
                                 Box(Modifier.width(42.dp)) {
-                                    if (presentationBody.isBlank() && message.meta?.optString("thinking").orEmpty().isBlank() && storedResults.isEmpty()) {
-                                        AssistantAvatar(tagged = true)
+                                    if (showAvatarHere) {
+                                        AssistantAvatar(tagged = true, profile = messageProfile, baseUrl = photoBackendUrl)
                                     }
                                 }
                                 PhotoSpotResults(snapshot, photoBackendUrl, Modifier.weight(1f))
                             }
+                            hasAboveBlock = true
                         }
-                        metadata?.optString("error")?.takeIf { it.isNotBlank() && storedResults.none { result -> result is ErrorDisplay } }?.let { errorMessage ->
-                            Row(Modifier.fillMaxWidth().padding(top = 8.dp)) {
+                        fallbackErrorMsg?.let { errorMessage ->
+                            val showAvatarHere = !avatarRendered
+                            avatarRendered = true
+                            Row(Modifier.fillMaxWidth().padding(top = if (hasAboveBlock) 8.dp else 0.dp)) {
                                 Box(Modifier.width(42.dp)) {
-                                    if (message.content.isBlank() && storedResults.isEmpty() && metadata?.optString("thinking").orEmpty().isBlank()) {
-                                        AssistantAvatar(tagged = false)
+                                    if (showAvatarHere) {
+                                        AssistantAvatar(tagged = false, profile = messageProfile, baseUrl = photoBackendUrl)
                                     }
                                 }
                                 DisplayResultCard(
@@ -492,6 +496,30 @@ internal fun MainChatScreen(
                                     onSettings = { onSettings(mainErrorCategory(errorMessage)) },
                                     modifier = Modifier.weight(1f),
                                 )
+                            }
+                            hasAboveBlock = true
+                        }
+                        val hasAnswerBlock = presentationBody.isNotBlank() || storedAnswerPolicy in setOf("knowledge", "mixed")
+                        if (hasAnswerBlock) {
+                            val showAvatarHere = !avatarRendered
+                            avatarRendered = true
+                            Row(Modifier.fillMaxWidth().padding(top = if (hasAboveBlock) 8.dp else 0.dp), verticalAlignment = androidx.compose.ui.Alignment.Top) {
+                                Box(Modifier.width(42.dp).heightIn(min = if (showAvatarHere) 34.dp else 0.dp), contentAlignment = androidx.compose.ui.Alignment.TopStart) {
+                                    if (showAvatarHere) {
+                                        AssistantAvatar(tagged = true, profile = messageProfile, baseUrl = photoBackendUrl)
+                                    }
+                                }
+                                Column(Modifier.weight(1f).animateContentSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    if (presentationBody.isNotBlank()) MarkdownAnswer(presentationBody, Modifier.testTag("main-answer-$index"), firstTextTag = "main-answer-$index-text")
+                                    if (storedAnswerPolicy in setOf("knowledge", "mixed")) {
+                                        RailStatusPill(
+                                            text = "含模型知识，请核实",
+                                            modifier = Modifier.testTag("answer-policy-badge-$index"),
+                                            tone = RailTone.WARNING,
+                                            icon = "info",
+                                        )
+                                    }
+                                }
                             }
                         }
                         val replyText = listOf(presentationBody.takeIf(String::isNotBlank),
@@ -550,35 +578,40 @@ internal fun MainChatScreen(
                         RailReveal(chatState.answer.isBlank() && chatState.toolSteps.isEmpty() && unpersistedResults.isEmpty()) {
                             QueryLoadingCard(chatState.recognized, chatState.stage)
                         }
-                        if (chatState.answer.isNotBlank()) MarkdownAnswer(chatState.answer)
                     }
-                }
-            }
-            if (chatState.phase == ChatPhase.STOPPED && chatState.answer.isNotBlank() && !stoppedAnswerPersisted) item {
-                Row(Modifier.fillMaxWidth()) {
-                    Spacer(Modifier.width(42.dp))
-                    Box(Modifier.weight(1f)) { MarkdownAnswer(chatState.answer) }
                 }
             }
             itemsIndexed(if (chatState.busy || chatState.phase == ChatPhase.STOPPED) unpersistedResults else emptyList()) { resultIndex, result ->
                 Row(Modifier.fillMaxWidth()) {
                     Box(Modifier.width(42.dp)) {
-                        if (!chatState.busy && resultIndex == 0 && chatState.answer.isBlank()) {
+                        if (!chatState.busy && resultIndex == 0) {
                             AssistantAvatar(tagged = false)
                         }
                     }
-                DisplayResultCard(
-                    result, chatState, onAction, onRetry,
-                    onSettings = { onSettings(chatState.error?.let(::mainErrorCategory)) },
-                    modifier = Modifier.weight(1f),
-                    onFollowup = { draft -> onFollowup(draft); inputFocusRequester.requestFocus() },
-                    onTrainTap = onTrainTap,
-                    onSaveRailLogEntry = onSaveRailLogEntry,
-                    memoryBaseUrl = photoBackendUrl,
-                    memorySessionId = memorySessionId,
-                    excludedMemoryIds = excludedMemoryIds,
-                    onToggleExcludeMemory = onToggleExcludeMemory,
-                )
+                    DisplayResultCard(
+                        result, chatState, onAction, onRetry,
+                        onSettings = { onSettings(chatState.error?.let(::mainErrorCategory)) },
+                        modifier = Modifier.weight(1f),
+                        onFollowup = { draft -> onFollowup(draft); inputFocusRequester.requestFocus() },
+                        onTrainTap = onTrainTap,
+                        onSaveRailLogEntry = onSaveRailLogEntry,
+                        memoryBaseUrl = photoBackendUrl,
+                        memorySessionId = memorySessionId,
+                        excludedMemoryIds = excludedMemoryIds,
+                        onToggleExcludeMemory = onToggleExcludeMemory,
+                    )
+                }
+            }
+            if ((chatState.busy && chatState.answer.isNotBlank()) ||
+                (chatState.phase == ChatPhase.STOPPED && chatState.answer.isNotBlank() && !stoppedAnswerPersisted)
+            ) item(key = "live-answer") {
+                Row(Modifier.fillMaxWidth()) {
+                    Box(Modifier.width(42.dp)) {
+                        if (!chatState.busy && unpersistedResults.isEmpty()) {
+                            AssistantAvatar(tagged = false)
+                        }
+                    }
+                    Box(Modifier.weight(1f)) { MarkdownAnswer(chatState.answer) }
                 }
             }
         }
@@ -1220,6 +1253,7 @@ private fun replyClipboardText(result: DisplayResult): String = when (result) {
         append("相关个人记忆（共 ${result.value.items.size} 条）")
         result.value.items.forEach { item -> append("\n- ").append(item.text) }
     }
+    is PhotoSpotsDisplay -> photoClipboardText(runCatching { JSONObject(result.snapshotJson) }.getOrNull())
     is EmptyDisplay -> "${result.value.query.orEmpty()} ${result.value.date.orEmpty()}：未查到记录，不能据此判断停运。"
     is ErrorDisplay -> result.value.message.orEmpty()
     is UnsupportedDisplay -> "当前客户端暂不支持该结果格式。"

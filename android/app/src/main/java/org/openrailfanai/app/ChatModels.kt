@@ -440,6 +440,7 @@ data class SpottingWindowDisplay(val value: SpottingWindowResult) : DisplayResul
 data class TransferPlanDisplay(val value: TransferPlanResult) : DisplayResult
 data class MemoryCandidatesDisplay(val value: MemoryCandidateResult) : DisplayResult
 data class MemoryResultsDisplay(val value: MemorySearchResult) : DisplayResult
+data class PhotoSpotsDisplay(val snapshotJson: String) : DisplayResult
 
 data class ChatStreamOutcome(
     val answer: String,
@@ -525,6 +526,19 @@ object DisplayResultParser {
             "transfer_plan" -> TransferPlanDisplay(transferPlan(item))
             "memory_candidates" -> MemoryCandidatesDisplay(memoryCandidates(item))
             "memory_results" -> MemoryResultsDisplay(memoryResults(item))
+            "photo_spots" -> {
+                val searchObj = JSONObject().apply {
+                    put("available", true)
+                    put("clean_spots", item.optJSONArray("clean_spots") ?: JSONArray())
+                    put("items", item.optJSONArray("items") ?: JSONArray())
+                }
+                val snap = JSONObject().apply {
+                    put("scope", item.optString("scope"))
+                    put("search", searchObj)
+                    put("documents", item.optJSONArray("documents") ?: JSONArray())
+                }
+                PhotoSpotsDisplay(snap.toString())
+            }
             "empty" -> EmptyDisplay(
                 EmptyResult(status ?: "unknown", item.string("date"), item.string("query"), item.objectArray("historical_records"), item.stringArray("sources"))
             )

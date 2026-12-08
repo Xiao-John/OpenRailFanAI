@@ -805,13 +805,13 @@ function renderAssistantRow(msg, index) {
   delete agentTrace.dataset.programmatic;
   bubble.appendChild(agentTrace);
 
+  const structuredBox = el("div", "structured-results");
+  renderTrainScheduleCards(structuredBox, meta.displayResults, meta);
+  bubble.appendChild(structuredBox);
   const ans = el("div", "md");
   ans.innerHTML = renderMarkdown(msg.content || "");
   if (ans.querySelector("table")) row.classList.add("has-table-answer");
   bubble.appendChild(ans);
-  const structuredBox = el("div", "structured-results");
-  renderTrainScheduleCards(structuredBox, meta.displayResults, meta);
-  bubble.appendChild(structuredBox);
 
   const stats = el("div", "stats", "");
   if (meta.usage || meta.latencyMs != null) stats.textContent = formatStats(meta);

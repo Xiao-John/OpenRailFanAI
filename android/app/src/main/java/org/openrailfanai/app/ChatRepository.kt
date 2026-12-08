@@ -52,6 +52,7 @@ class ChatRepository(private val baseUrl: String, context: Context? = null) {
         val streamedToolSteps = mutableListOf<ToolStep>()
         var finalToolSteps: List<ToolStep> = emptyList()
         var answerPolicy: String? = null
+        var planner: String? = null
         var memoryContext: MemoryContextInfo? = null
         var assistantProfile: JSONObject? = null
         var assistantPersonality: JSONObject? = null
@@ -117,6 +118,7 @@ class ChatRepository(private val baseUrl: String, context: Context? = null) {
                             val finalThinking = event.optString("thinking").takeIf(String::isNotBlank)
                             if (finalThinking != null) { thinking.setLength(0); thinking.append(finalThinking) }
                             intent = event.string("intent")
+                            planner = event.string("planner")
                             answerPolicy = event.string("answer_policy")
                             slots = event.optJSONArray("slots")
                             sources = stringArray(event.optJSONArray("sources"))
@@ -148,7 +150,7 @@ class ChatRepository(private val baseUrl: String, context: Context? = null) {
                     onEvent(event)
                 }
             }
-            val photoSpotJson = if (intent == "photo_spot" && error == null && !Thread.currentThread().isInterrupted) {
+            val photoSpotJson = if (intent == "photo_spot" && error == null && results.isEmpty() && planner != "agent_v2" && !Thread.currentThread().isInterrupted) {
                 PhotoSpotRepository(baseUrl).snapshot(photoScope(slots), sources).toString()
             } else null
             val resolvedSteps = if (finalToolSteps.isNotEmpty()) finalToolSteps else streamedToolSteps.toList()

@@ -117,6 +117,10 @@ def summary(cards, observations=()):
                          '的已取得结果、缺失项及来源见卡片。')
         elif kind == 'rail_code_alias' and _valid(card):
             lines.append(f'{card.get("query") or "本次车次"}：新旧号候选及区间见对照卡片。')
+        elif kind == 'photo_spots' and _valid(card):
+            count = len(card.get('clean_spots') or []) or len(card.get('documents') or [])
+            scope = card.get('scope') or '目标地点'
+            lines.append(f'{scope}：已筛选 {count} 条拍车机位线索，详情见卡片。')
     for card in cards:
         add(card)
     # station.screen's actual normalized schema uses data.rows, train_date and
