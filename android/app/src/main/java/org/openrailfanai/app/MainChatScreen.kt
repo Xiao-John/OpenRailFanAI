@@ -614,6 +614,21 @@ internal fun MainChatScreen(
                     Box(Modifier.weight(1f)) { MarkdownAnswer(chatState.answer) }
                 }
             }
+            if (!chatState.busy && messages.any { it.role == "assistant" }) item(key = "assistant-ai-disclaimer") {
+                Box(
+                    Modifier.fillMaxWidth().padding(start = 42.dp, end = 6.dp, top = 2.dp, bottom = 6.dp),
+                    contentAlignment = androidx.compose.ui.Alignment.CenterStart,
+                ) {
+                    BasicText(
+                        "${assistantProfile.name} is AI and can make mistakes. Its memories and knowledge may be inaccurate, incomplete, or outdated. Please double-check before relying on them.",
+                        Modifier.testTag("assistant-ai-disclaimer"),
+                        style = RailTheme.captionStyle(RailTheme.inkTertiary).copy(
+                            fontSize = 11.sp,
+                            lineHeight = 15.sp,
+                        ),
+                    )
+                }
+            }
         }
         // Float only the button above the list: no opaque full-width band or reserved row.
         RailReveal(chatState.reading, Modifier.align(androidx.compose.ui.Alignment.BottomCenter).padding(bottom = 8.dp)) {
@@ -850,25 +865,11 @@ internal fun MainChatScreen(
                 onFile = { showImport = false; onImportAttachment?.invoke(false) },
             )
         }
-        if (chatState.busy) Box(Modifier.fillMaxWidth().padding(bottom = 2.dp), contentAlignment = androidx.compose.ui.Alignment.Center) {
+        if (chatState.busy) Box(Modifier.fillMaxWidth().padding(bottom = 4.dp), contentAlignment = androidx.compose.ui.Alignment.Center) {
             BasicText(
                 "可停止生成，已返回内容会保留",
                 Modifier.testTag("query-preserve-note"),
                 style = RailTheme.captionStyle(RailTheme.inkTertiary),
-            )
-        }
-        Box(
-            Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 2.dp),
-            contentAlignment = androidx.compose.ui.Alignment.Center,
-        ) {
-            BasicText(
-                "${assistantProfile.name} is AI and can make mistakes. Its memories and knowledge may be inaccurate, incomplete, or outdated. Please double-check before relying on them.",
-                Modifier.testTag("assistant-ai-disclaimer"),
-                style = RailTheme.captionStyle(RailTheme.inkTertiary).copy(
-                    fontSize = androidx.compose.ui.unit.TextUnit(10.5f, androidx.compose.ui.unit.TextUnitType.Sp),
-                    lineHeight = androidx.compose.ui.unit.TextUnit(14f, androidx.compose.ui.unit.TextUnitType.Sp),
-                    textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-                ),
             )
         }
       }
@@ -1025,7 +1026,7 @@ private fun ChatWelcome(
     Column(
         Modifier.fillMaxSize()
             .verticalScroll(rememberScrollState())
-            .padding(horizontal = 4.dp, vertical = 20.dp)
+            .padding(horizontal = 16.dp, vertical = 32.dp)
             .testTag("chat-welcome"),
         verticalArrangement = Arrangement.Center,
         horizontalAlignment = androidx.compose.ui.Alignment.CenterHorizontally,
@@ -1034,25 +1035,25 @@ private fun ChatWelcome(
             AssistantAvatarImage(
                 avatar = assistantProfile.avatar,
                 baseUrl = baseUrl,
-                size = 80.dp,
+                size = 72.dp,
                 revision = assistantProfile.revision,
             )
         } else {
             Box(
-                Modifier.size(80.dp)
+                Modifier.size(72.dp)
                     .clip(CircleShape)
                     .background(RailTheme.accentContainer),
                 contentAlignment = androidx.compose.ui.Alignment.Center,
             ) {
-                RailIcon("train-logo", Modifier.size(54.dp), RailTheme.accent)
+                RailIcon("train-logo", Modifier.size(46.dp), RailTheme.accent)
             }
         }
-        Spacer(Modifier.height(20.dp))
+        Spacer(Modifier.height(18.dp))
         BasicText(
             "你好，我是${assistantProfile.name}",
             style = RailTheme.headlineStyle(RailTheme.inkSecondary).copy(
-                fontSize = 20.sp,
-                lineHeight = 26.sp,
+                fontSize = 17.sp,
+                lineHeight = 23.sp,
                 fontWeight = FontWeight.Medium,
                 textAlign = TextAlign.Center,
             ),
@@ -1061,13 +1062,13 @@ private fun ChatWelcome(
         BasicText(
             "想查什么列车？",
             style = RailTheme.displayStyle(RailTheme.inkPrimary).copy(
-                fontSize = 28.sp,
-                lineHeight = 35.sp,
+                fontSize = 26.sp,
+                lineHeight = 33.sp,
                 textAlign = TextAlign.Center,
             ),
         )
         if (onRailCodeLookup != null) {
-            Spacer(Modifier.height(20.dp))
+            Spacer(Modifier.height(22.dp))
             Row(
                 Modifier.heightIn(min = 44.dp)
                     .clip(CircleShape)
@@ -1086,40 +1087,6 @@ private fun ChatWelcome(
                 RailIcon("arrow-right", Modifier.size(15.dp), RailTheme.accentOnContainer)
             }
         }
-        Spacer(Modifier.height(24.dp))
-        data class WelcomeExample(val label: String, val hint: String, val icon: String, val tone: RailTone, val query: String)
-        val examples = listOf(
-            WelcomeExample("查票价", "京沪高铁余票与票价", "ticket", RailTone.ACCENT, "明天北京南到上海虹桥的高铁余票和票价"),
-            WelcomeExample("查时刻", "K285 今日时刻与新号", "clock", RailTone.INFO, "K285 今天几点开（自动核验新号）"),
-            WelcomeExample("查交路", "CR400BF-5033 担当", "train", RailTone.POSITIVE, "CR400BF-5033 今天的交路"),
-            WelcomeExample("找机位", "拍 CR400AF 沿线机位", "aperture", RailTone.VIOLET, "我想找一个拍 CR400AF 的机位"),
-        )
-        examples.chunked(2).forEach { row ->
-            Row(Modifier.fillMaxWidth().padding(bottom = 10.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                row.forEach { ex ->
-                    RailCard(
-                        modifier = Modifier.weight(1f),
-                        onClick = { onDraft(ex.query) },
-                        elevation = 1,
-                        contentPadding = PaddingValues(14.dp),
-                        tag = "welcome-${ex.label}",
-                    ) {
-                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                            RailIconTile(ex.icon, tone = ex.tone, size = 34.dp, iconSize = 17.dp)
-                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                BasicText(ex.label, maxLines = 1, overflow = TextOverflow.Ellipsis, style = RailTheme.titleStyle().copy(fontSize = 15.5.sp))
-                                BasicText(ex.hint, maxLines = 1, overflow = TextOverflow.Ellipsis, style = RailTheme.captionStyle(RailTheme.inkTertiary))
-                            }
-                        }
-                    }
-                }
-            }
-        }
-        BasicText(
-            "点选示例后可修改，再发送查询",
-            Modifier.padding(top = 6.dp),
-            style = RailTheme.captionStyle(RailTheme.inkTertiary),
-        )
     }
 }
 

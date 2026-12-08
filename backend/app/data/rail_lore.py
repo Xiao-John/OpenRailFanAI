@@ -18,6 +18,25 @@ from typing import Any
 
 from app.data.dict import db_path
 
+TABLES = ("rail_lore",)
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS rail_lore (
+    lore_id     TEXT PRIMARY KEY,
+    term        TEXT NOT NULL,
+    aliases     TEXT NOT NULL DEFAULT '[]',
+    category    TEXT NOT NULL,
+    formal_ref  TEXT NOT NULL DEFAULT '',
+    summary     TEXT NOT NULL,
+    usage_hint  TEXT NOT NULL DEFAULT '',
+    confidence  TEXT NOT NULL DEFAULT 'medium',
+    mentions    INTEGER NOT NULL DEFAULT 1,
+    is_core     INTEGER NOT NULL DEFAULT 0,
+    sources     TEXT NOT NULL DEFAULT '[]'
+);
+CREATE INDEX IF NOT EXISTS idx_rail_lore_term ON rail_lore(term);
+CREATE INDEX IF NOT EXISTS idx_rail_lore_cat ON rail_lore(category, mentions DESC);
+"""
+
 _LOCK = threading.Lock()
 _CACHE_SIG: tuple[str, int, int] | None = None
 _ENTRIES: list[dict[str, Any]] = []

@@ -16,5 +16,8 @@ SCHEMA += '\n' + RAIL_GRAPH_SCHEMA
 from app.data.emu_archive import SCHEMA as EMU_ARCHIVE_SCHEMA
 SCHEMA += '\n' + EMU_ARCHIVE_SCHEMA
 
+from app.data.rail_lore import SCHEMA as RAIL_LORE_SCHEMA
+SCHEMA += '\n' + RAIL_LORE_SCHEMA
+
 from app.updates.datasets import SCHEMA as DATASET_SCHEMA
 SCHEMA += '\n' + DATASET_SCHEMA
