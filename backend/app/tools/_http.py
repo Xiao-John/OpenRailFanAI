@@ -238,23 +238,49 @@ async def get_text_ex(
     #      本地服务返回 502，表现为"莫名其妙的抓取失败"（实测踩过）。
     # 需要代理时应显式配置，而不是隐式继承环境。
     client = await get_client()
-    async with client.stream(
-        "GET", url, params=params, headers=merged, timeout=settings.http_timeout
-    ) as resp:
-        resp.raise_for_status()
-        chunks: list[bytes] = []
-        total = 0
-        async for chunk in resp.aiter_bytes():
-            if total + len(chunk) > limit:
-                chunks.append(chunk[: max(0, limit - total)])
-                truncated = True
-                break
-            chunks.append(chunk)
-            total += len(chunk)
-        raw = b"".join(chunks)
-        encoding = resp.encoding or "utf-8"
+    max_redirects = 5
+    current_url = url
+    current_params = params
+    raw = b""
+    encoding = "utf-8"
+
+    for hop in range(max_redirects + 1):
+        if not allow_private:
+            await assert_public_url_async(current_url)
+        async with client.stream(
+            "GET",
+            current_url,
+            params=current_params,
+            headers=merged,
+            timeout=settings.http_timeout,
+            follow_redirects=allow_private,
+        ) as resp:
+            if not allow_private and resp.status_code in (301, 302, 303, 307, 308):
+                loc = (resp.headers.get("location") or "").strip()
+                if not loc:
+                    raise UnsafeUrlError("重定向缺少 Location 头")
+                if hop >= max_redirects:
+                    raise UnsafeUrlError("重定向次数超过安全上限")
+                from urllib.parse import urljoin
+
+                current_url = urljoin(str(resp.url), loc)
+                current_params = None
+                continue
+            resp.raise_for_status()
+            chunks: list[bytes] = []
+            total = 0
+            async for chunk in resp.aiter_bytes():
+                if total + len(chunk) > limit:
+                    chunks.append(chunk[: max(0, limit - total)])
+                    truncated = True
+                    break
+                chunks.append(chunk)
+                total += len(chunk)
+            raw = b"".join(chunks)
+            encoding = resp.encoding or "utf-8"
+            break
     if truncated:
-        _log.warning("响应体超过 %d 字节上限，已截断：%s", limit, url)
+        _log.warning("响应体超过 %d 字节上限，已截断：%s", limit, current_url)
     return raw.decode(encoding, errors="replace"), truncated
 
 

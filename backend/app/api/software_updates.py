@@ -3,9 +3,10 @@ import asyncio
 from pathlib import Path
 import tempfile
 import threading
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, constr
+from app.api.local import local_mutation
 from app.updates import github, software
 
 router=APIRouter(prefix='/updates/software',tags=['software-updates'])
@@ -29,7 +30,8 @@ class DownloadRequest(BaseModel):
 
 
 @router.post('/download')
-async def download(body: DownloadRequest):
+async def download(body: DownloadRequest, request: Request):
+    local_mutation(request)
     try:
         info=await software.check(body.current_version,body.abi)
         if info['latest_version']!=body.latest_version:

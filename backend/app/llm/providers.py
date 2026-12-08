@@ -638,15 +638,28 @@ def resolve_provider(
     if not ov:
         return base
 
+    origin_changed = False
+    if ov.get("base_url"):
+        def _origin_key(raw_url: str) -> tuple[str, str, int]:
+            p = urlparse(raw_url.strip())
+            scheme = (p.scheme or "").lower()
+            host = (p.hostname or "").lower()
+            port = p.port or (443 if scheme == "https" else 80 if scheme == "http" else 0)
+            return scheme, host, port
+
+        origin_changed = _origin_key(ov["base_url"]) != _origin_key(base.base_url)
+
+    # 安全边界：只要请求改写了目标 origin（scheme/host/port），绝不把服务端已配置的
+    # api_key 与 extra_headers 继承发往新地址；新 origin 必须使用请求自带凭据。
     data: dict[str, Any] = {
         "label": base.label,
         "base_url": ov.get("base_url") or base.base_url,
-        "api_key": ov.get("api_key") or base.api_key,
+        "api_key": ov.get("api_key") or ("" if origin_changed else base.api_key),
         "api": ov.get("api") or base.api,
         "model": ov.get("model") or base.model,
         "structured_model": ov.get("structured_model") or base.structured_model,
-        "extra_headers": base.extra_headers,
-        "extra_body": base.extra_body,
+        "extra_headers": {} if origin_changed else base.extra_headers,
+        "extra_body": {} if origin_changed else base.extra_body,
         "no_think_body": base.no_think_body,
         "timeout_s": base.timeout_s, "always_no_think": base.always_no_think,
         "key_required": base.key_required, "supports_tools": base.supports_tools,

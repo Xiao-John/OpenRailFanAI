@@ -17,18 +17,20 @@ class ChatMessage(BaseModel):
     """一条历史消息（用于多轮上下文）。"""
 
     role: Literal["user", "assistant"] = Field(..., description="消息角色")
-    content: str = Field("", description="消息文本内容")
+    content: str = Field("", max_length=16000, description="消息文本内容")
 
 
 # ---- 入参 ----
 class ChatRequest(BaseModel):
     message: str = Field(
         ...,
+        max_length=16000,
         description="用户输入的一句自然语言，如：吉林市XX区，要拍CR400AF，今天下午",
     )
     session_id: Optional[str] = Field(None, description="会话标识（前端生成，用于日志关联）")
     history: list[ChatMessage] = Field(
         default_factory=list,
+        max_items=40,
         description="此前已完成的多轮对话（不含本次 message），用于上下文理解",
     )
     memory_mode: Literal["off", "local"] = "off"

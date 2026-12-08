@@ -1,20 +1,10 @@
-name: Build iOS Unsigned IPA
+name: Build iOS Unsigned IPA (Paused)
 
 on:
-  push:
-    paths:
-      - "ios/**"
-      - "scripts/ios/**"
-      - ".github/workflows/ios-ipa.yml"
   workflow_dispatch:
-    inputs:
-      release_tag:
-        description: "Optional GitHub Release tag to attach the IPA to (e.g. v2.0.0)"
-        required: false
-        default: ""
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   build-ios-ipa:
@@ -77,13 +67,3 @@ jobs:
           path: |
             dist/ios/*.ipa
             dist/ios/*.sha256
-
-      - name: Attach IPA to GitHub Release (if release_tag provided)
-        if: ${{ inputs.release_tag != '' }}
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          gh release upload "${{ inputs.release_tag }}" \
-            "dist/ios/${IPA_NAME}" \
-            "dist/ios/${IPA_NAME}.sha256" \
-            --clobber
