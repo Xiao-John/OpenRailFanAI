@@ -222,18 +222,20 @@ def shortest_route(
     if src_id == dst_id:
         return None
 
-    # Dijkstra with state (node_id, track_class): track_class in (-1=init, 0=conv, 1=hsr)
+    # Include the last named line: arrivals on different lines can pay different
+    # penalties on the next edge, even at the same node and track class.
     # Adding modest penalties prevents jumping onto freight spurs or hopping off trunk lines.
-    start_state = (src_id, -1)
-    best_cost: dict[tuple[int, int], float] = {start_state: 0.0}
-    prev: dict[tuple[int, int], tuple[tuple[int, int], float, str, int]] = {}
+    State = tuple[int, int, str]  # node, track class (-1=init, 0=conv, 1=hsr), last line
+    start_state: State = (src_id, -1, "")
+    best_cost: dict[State, float] = {start_state: 0.0}
+    prev: dict[State, tuple[State, float, str, int]] = {}
     pq: list[tuple[float, float, int, int, str]] = [(0.0, 0.0, src_id, -1, "")]
 
-    goal_state: tuple[int, int] | None = None
+    goal_state: State | None = None
 
     while pq:
         cost, real_km, u, u_cls, u_line = heapq.heappop(pq)
-        state = (u, u_cls)
+        state = (u, u_cls, u_line)
         if cost > best_cost.get(state, 1e18):
             continue
         if u == dst_id:
@@ -262,7 +264,7 @@ def shortest_route(
 
             next_line = line_name if line_name else u_line
             ncost = cost + step_cost
-            nstate = (v, v_cls)
+            nstate = (v, v_cls, next_line)
             if ncost < best_cost.get(nstate, 1e18):
                 best_cost[nstate] = ncost
                 prev[nstate] = (state, dist_km, line_name, hs)
