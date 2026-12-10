@@ -126,6 +126,12 @@ class MainSettingsRepository private constructor(private val files: File) {
         writeState(root)
     }
 
+    fun activeModelSupportsImage(): Boolean = synchronized(lock) {
+        val active = activeId()
+        val config = entries().firstOrNull { it.id == active } ?: return false
+        "image" in config.inputTypes
+    }
+
     fun requestLlmSpec(): JSONObject? = synchronized(lock) {
         val active = activeId()
         val config = entries().firstOrNull { it.id == active } ?: return null

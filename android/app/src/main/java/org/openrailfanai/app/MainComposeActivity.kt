@@ -1055,6 +1055,8 @@ class MainComposeActivity : ComponentActivity(), BackendService.Listener {
         if (requestCode == REQUEST_AGENT_IMPORT || requestCode == REQUEST_AGENT_CAMERA) {
             val cameraFile = if (requestCode == REQUEST_AGENT_CAMERA) pendingCameraPath?.let { java.io.File(it) } else null
             val ocrMode = requestCode == REQUEST_AGENT_CAMERA && pendingCameraOcrMode
+            val modelSupportsImage = settingsRepository.activeModelSupportsImage()
+            val runLocalOcrFallback = ocrMode && !modelSupportsImage
             pendingCameraOcrMode = false
             pendingCameraPath = null
             val targetConversation = pendingImportConversationId
@@ -1084,7 +1086,7 @@ class MainComposeActivity : ComponentActivity(), BackendService.Listener {
                         }
                         output.toByteArray()
                     } ?: error("无法读取文件")
-                    if (ocrMode) {
+                    if (runLocalOcrFallback) {
                         val recognized = runCatching { ImageTextRecognizer.text(applicationContext, bytes) }.getOrDefault("")
                         ocrExtracted = OcrEntityExtractor.extract(recognized)
                     }
@@ -1103,8 +1105,17 @@ class MainComposeActivity : ComponentActivity(), BackendService.Listener {
                             if (AppAgent.importCommand(input.trim())) input = ""
                             saveCurrentDraft()
                         }
-                        if (ocrMode && ocrExtracted != null) {
+                        if (runLocalOcrFallback && ocrExtracted != null) {
                             ocrExtractedEntities = ocrExtracted
+                        } else if (ocrMode && modelSupportsImage) {
+                            if (conversationId == targetConversation && input.isBlank()) {
+                                input = "请识别这张图片里的列车、车次或车票信息"
+                                saveCurrentDraft()
+                            }
+                            activeTab = WorkspaceTab.CHAT
+                            pageNavigation = MainPageNavigation.root()
+                            status = "已附加 ${it.optString("name")}，将直接输入多模态模型识别。"
+                            Toast.makeText(this, "图片已就绪，点击发送即可交给模型直接识别。", Toast.LENGTH_SHORT).show()
                         } else {
                             status = "已导入 ${it.optString("name")}；发送问题后处理，输入“移除附件”可清除。"
                             Toast.makeText(this, "附件已就绪，发送问题后处理。", Toast.LENGTH_SHORT).show()

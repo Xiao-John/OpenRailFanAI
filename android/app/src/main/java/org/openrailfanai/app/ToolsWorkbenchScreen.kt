@@ -381,7 +381,7 @@ private fun ToolsWorkbenchHome(
                 )
                 WorkbenchToolGridCard(
                     title = "拍车识票",
-                    description = "端侧 PaddleOCR 识别",
+                    description = "多模态识图 · 端侧 OCR 兜底",
                     icon = "scan",
                     tone = RailTone.WARNING,
                     tag = "tool-card-camera-ocr",
