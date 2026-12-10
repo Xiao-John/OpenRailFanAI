@@ -192,7 +192,7 @@ class MainComposeActivity : ComponentActivity(), BackendService.Listener {
                     )
                 }
                 MainPage.MEMORY -> {
-                    Column(Modifier.fillMaxSize().background(RailTheme.canvas).windowInsetsPadding(WindowInsets.safeDrawing).imePadding()) {
+                    Column(Modifier.fillMaxSize().background(RailTheme.canvas).windowInsetsPadding(WindowInsets.safeDrawing)) {
                         RailTopBar(
                             title = "个人记忆",
                             modifier = Modifier.padding(horizontal = 12.dp),
@@ -211,7 +211,7 @@ class MainComposeActivity : ComponentActivity(), BackendService.Listener {
                     }
                 }
                 MainPage.ASSISTANT_PROFILE -> {
-                    Column(Modifier.fillMaxSize().background(RailTheme.canvas).windowInsetsPadding(WindowInsets.safeDrawing).imePadding()) {
+                    Column(Modifier.fillMaxSize().background(RailTheme.canvas).windowInsetsPadding(WindowInsets.safeDrawing)) {
                         RailTopBar(
                             title = "助手与人格",
                             modifier = Modifier.padding(horizontal = 12.dp),
@@ -235,7 +235,7 @@ class MainComposeActivity : ComponentActivity(), BackendService.Listener {
                     }
                 }
                 MainPage.SETTINGS -> {
-                Column(Modifier.fillMaxSize().background(NativeColors.background).windowInsetsPadding(WindowInsets.safeDrawing).imePadding()) {
+                Column(Modifier.fillMaxSize().background(NativeColors.background).windowInsetsPadding(WindowInsets.safeDrawing)) {
                     val port = connectedPort
                     if (port > 0) MainSettingsScreen(
                         repository = settingsRepository,
@@ -278,7 +278,7 @@ class MainComposeActivity : ComponentActivity(), BackendService.Listener {
                     }
                 }
                 val railLogRepo = androidx.compose.runtime.remember(baseUrl) { RailLogRepository(this@MainComposeActivity, baseUrl) }
-                Column(Modifier.fillMaxSize().background(RailTheme.canvas).windowInsetsPadding(WindowInsets.safeDrawing).imePadding()) {
+                Column(Modifier.fillMaxSize().background(RailTheme.canvas).windowInsetsPadding(WindowInsets.safeDrawing)) {
                 Box(Modifier.weight(1f).fillMaxWidth()) {
                 AnimatedContent(activeTab, Modifier.fillMaxSize(), transitionSpec = { RailMotion.tabTransition() }, label = "workspace-tab") { tab -> when (tab) {
                 WorkspaceTab.CHAT -> key(conversationId) { MainChatScreen(
@@ -390,14 +390,10 @@ class MainComposeActivity : ComponentActivity(), BackendService.Listener {
                 )
                 } }
                 }
-                val imeVisible = WindowInsets.ime.getBottom(androidx.compose.ui.platform.LocalDensity.current) > 0
-                AnimatedVisibility(
-                    !imeVisible,
-                    enter = androidx.compose.animation.expandVertically(RailMotion.sizeSpring) + fadeIn(tween(180)),
-                    exit = androidx.compose.animation.shrinkVertically(RailMotion.sizeSpring) + fadeOut(tween(120)),
-                ) {
-                    WorkspaceBottomBar(selected = activeTab, onSelect = { activeTab = it })
-                }
+                ImeAwareWorkspaceBottomBar(
+                    selected = activeTab,
+                    onSelect = { activeTab = it },
+                )
                 }
                 selectedTrainChip?.let { code ->
                     TrainChipSheet(
@@ -1161,6 +1157,26 @@ class MainComposeActivity : ComponentActivity(), BackendService.Listener {
         private const val REQUEST_AGENT_CAMERA = 8744
         private const val STATE_PAGE_STACK = "main_page_stack"
         private const val HELP_URL = "https://github.com/OpenRailFanAI/OpenRailFanAI"
+    }
+}
+
+/** Isolated IME-visibility observer so per-frame IME inset changes never recompose the chat screen. */
+@Composable
+private fun ImeAwareWorkspaceBottomBar(
+    selected: WorkspaceTab,
+    onSelect: (WorkspaceTab) -> Unit,
+) {
+    val ime = WindowInsets.ime
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    val imeVisible by androidx.compose.runtime.remember(ime, density) {
+        androidx.compose.runtime.derivedStateOf { ime.getBottom(density) > 0 }
+    }
+    AnimatedVisibility(
+        visible = !imeVisible,
+        enter = androidx.compose.animation.expandVertically(tween(140)) + fadeIn(tween(140)),
+        exit = androidx.compose.animation.shrinkVertically(tween(100)) + fadeOut(tween(80)),
+    ) {
+        WorkspaceBottomBar(selected = selected, onSelect = onSelect)
     }
 }
 

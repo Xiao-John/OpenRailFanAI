@@ -273,7 +273,7 @@ internal fun MainChatScreen(
         .sidebarSwipe(opening = true, onSwipe = onOpenHistory)
     // Insets are consumed here once; the composer ends at the live safe bottom,
     // without adding a fixed gap copied from the mockup's device illustration.
-    Column((if (applySystemInsets) pageModifier.windowInsetsPadding(systemInsets).imePadding() else pageModifier)
+    Column((if (applySystemInsets) pageModifier.windowInsetsPadding(systemInsets) else pageModifier)
         .captureLayoutConstraints("main-safe-content", onLayoutDiagnostics)
         .testTag("main-safe-content")) {
       Column(Modifier.fillMaxSize().railEntrance().padding(horizontal = RailTheme.gutter).testTag("main-page-content")) {
@@ -335,19 +335,23 @@ internal fun MainChatScreen(
                 RailStatusPill(status, tone = RailTone.WARNING, dot = true)
             }
         }
+        var imeScrollJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
         Box(Modifier.weight(1f).fillMaxWidth()
             .onSizeChanged { size ->
                 val previous = lastListHeight
                 lastListHeight = size.height
-                // 视口变化与输入栏在同一布局链上；贴底时直接回到最新消息，非贴底阅读保持原位。
-                if (previous > 0 && followBottom && !scrollingToLatest && listState.layoutInfo.totalItemsCount > 0) {
-                    if (previous != size.height) scope.launch {
+                // 视口随 IME 缩放时直接按像素差平滑跟底，避免每帧重复起协程卡住 IME 动画。
+                if (previous > 0 && previous != size.height && followBottom && listState.layoutInfo.totalItemsCount > 0) {
+                    val delta = (previous - size.height).toFloat()
+                    imeScrollJob?.cancel()
+                    imeScrollJob = scope.launch {
                         scrollingToLatest = true
                         try {
-                            withFrameNanos { }
-                            val atBottom = scrollToActualBottom()
-                            followBottom = atBottom
-                            if (atBottom) onReadingChange(false)
+                            if (delta > 0f) {
+                                listState.scrollBy(delta)
+                            }
+                            followBottom = nearBottom()
+                            if (followBottom) onReadingChange(false)
                         } finally { scrollingToLatest = false }
                     }
                 }
