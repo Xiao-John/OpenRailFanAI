@@ -667,16 +667,22 @@ private fun RailRouteToolView(
     val scope = rememberCoroutineScope()
     var fromStation by remember { mutableStateOf("") }
     var toStation by remember { mutableStateOf("") }
+    var lineName by remember { mutableStateOf("") }
     var mode by remember { mutableStateOf("shortest") }
     var loading by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     var result by remember { mutableStateOf<RailRouteResult?>(null) }
     var activeJob by remember { mutableStateOf<Job?>(null) }
 
-    fun queryRoute(rawFrom: String, rawTo: String, targetMode: String) {
+    fun queryRoute(rawFrom: String, rawTo: String, targetMode: String, rawLine: String = lineName) {
         val from = rawFrom.trim()
         val to = rawTo.trim()
-        if (from.isEmpty() || to.isEmpty()) {
+        val line = rawLine.trim()
+        if (targetMode == "designated" && line.isEmpty()) {
+            error = "指定线路查询请输入线路名，例如 京沪线、京广线"
+            return
+        }
+        if (targetMode != "designated" && (from.isEmpty() || to.isEmpty())) {
             error = "请输入起点站和终点站"
             return
         }
@@ -694,6 +700,7 @@ private fun RailRouteToolView(
                         fromStation = from,
                         toStation = to,
                         mode = targetMode,
+                        lineName = line.takeIf { targetMode == "designated" && it.isNotEmpty() },
                     )
                 }
             } catch (e: CancellationException) {
@@ -880,19 +887,34 @@ private fun RailRouteToolView(
                     icon = "track",
                     onClick = {
                         mode = "designated"
-                        if (fromStation.isNotBlank() && toStation.isNotBlank()) {
-                            queryRoute(fromStation, toStation, "designated")
+                        if (lineName.isNotBlank()) {
+                            queryRoute(fromStation, toStation, "designated", lineName)
                         }
                     },
                 )
             }
             RailButton(
                 label = if (loading) "查询中" else "查询",
-                onClick = { queryRoute(fromStation, toStation, mode) },
+                onClick = { queryRoute(fromStation, toStation, mode, lineName) },
                 style = RailButtonStyle.PRIMARY,
-                enabled = !loading && fromStation.isNotBlank() && toStation.isNotBlank(),
+                enabled = !loading && (if (mode == "designated") lineName.isNotBlank() else (fromStation.isNotBlank() && toStation.isNotBlank())),
                 compact = true,
                 tag = "rail-route-query-btn",
+            )
+        }
+
+        if (mode == "designated") {
+            RailTextField(
+                value = lineName,
+                onValueChange = { lineName = it },
+                placeholder = "指定线路名，如 京沪线、京广线、沪昆线",
+                leadingIcon = "track",
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = RailTheme.gutter, vertical = 4.dp),
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                keyboardActions = KeyboardActions(onSearch = { queryRoute(fromStation, toStation, "designated", lineName) }),
+                tag = "rail-route-line-input",
             )
         }
 
