@@ -51,11 +51,19 @@ internal class UpdateClient(baseUrl: String,
     fun dictionaryLocal(): JSONObject = json("/api/updates/dictionary/local")
     fun dictionary(): JSONObject = json("/api/updates/dictionary")
     fun applyDictionary(version: String): JSONObject = json("/api/updates/dictionary/apply", JSONObject().put("latest_version", version))
+    fun dataPackLocal(): JSONObject = json("/api/updates/dictionary/pack/local")
+    fun dataPack(): JSONObject = json("/api/updates/dictionary/pack")
 
-    fun applyDictionaryStream(version: String, progress: (JSONObject) -> Unit): JSONObject {
-        val conn = open("/api/updates/dictionary/apply/stream", JSONObject().put("latest_version", version))
+    fun applyDictionaryStream(version: String, progress: (JSONObject) -> Unit): JSONObject =
+        applyUpdateStream("/api/updates/dictionary/apply/stream", version, "词典更新", progress)
+
+    fun applyDataPackStream(version: String, progress: (JSONObject) -> Unit): JSONObject =
+        applyUpdateStream("/api/updates/dictionary/pack/apply/stream", version, "数据包更新", progress)
+
+    private fun applyUpdateStream(path: String, version: String, label: String, progress: (JSONObject) -> Unit): JSONObject {
+        val conn = open(path, JSONObject().put("latest_version", version))
         try {
-            require(conn.contentType.orEmpty().substringBefore(';').trim() == "text/event-stream") { "服务未返回词典更新进度，请更新后端" }
+            require(conn.contentType.orEmpty().substringBefore(';').trim() == "text/event-stream") { "服务未返回${label}进度，请更新后端" }
             var terminal: JSONObject? = null
             conn.inputStream.bufferedReader(Charsets.UTF_8).use { reader ->
                 val data = StringBuilder()
@@ -65,25 +73,25 @@ internal class UpdateClient(baseUrl: String,
                     when (event.optString("type")) {
                         "progress" -> progress(event)
                         "done" -> terminal = event
-                        "error" -> error(event.optString("message", "词典更新失败"))
-                        else -> error("无法识别词典更新事件")
+                        "error" -> error(event.optString("message", "${label}失败"))
+                        else -> error("无法识别${label}事件")
                     }
                 }
                 while (terminal == null) {
                     check(!cancelled.get()) { "操作已取消" }
                     val line = reader.readLine() ?: break
-                    require(line.length <= 64 * 1024) { "词典更新事件超过大小限制" }
+                    require(line.length <= 64 * 1024) { "${label}事件超过大小限制" }
                     when {
                         line.isEmpty() -> dispatch()
                         line.startsWith("data:") -> {
                             if (data.isNotEmpty()) data.append('\n')
                             data.append(line.removePrefix("data:").removePrefix(" "))
-                            require(data.length <= 64 * 1024) { "词典更新事件超过大小限制" }
+                            require(data.length <= 64 * 1024) { "${label}事件超过大小限制" }
                         }
                     }
                 }
             }
-            return terminal ?: error("词典更新连接已中断，请刷新本地版本确认")
+            return terminal ?: error("${label}连接已中断，请刷新本地版本确认")
         } finally { conn.disconnect(); connection.set(null) }
     }
 

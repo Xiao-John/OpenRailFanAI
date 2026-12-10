@@ -149,3 +149,45 @@ async def data_pack_apply(body: DataPackApplyRequest, request: Request):
         raise HTTPException(504, detail={'code': 'timeout', 'message': '数据包下载超时'})
     except github.UpdateError as error:
         raise failure(error)
+
+
+@router.post('/pack/apply/stream')
+async def data_pack_apply_stream(body: DataPackApplyRequest, request: Request):
+    local_mutation(request)
+    from fastapi.responses import StreamingResponse
+    durable = getattr(request.app.state, 'data_sync', None)
+    try:
+        info = await data_pack.check(data.db_path())
+        if info.get('latest_version') != body.latest_version or not info.get('asset'):
+            raise HTTPException(409, detail={'code': 'release_changed', 'message': '数据包版本已变化，请重新检查'})
+        if durable is not None:
+            from app.data_sync.progress import stream
+            from functools import partial
+            job = await dictionary.run_io(partial(durable.store.enqueue, 'pack', 'apply', expected_version=body.latest_version))
+            return StreamingResponse(
+                stream(durable, job['id']),
+                media_type='text/event-stream',
+                headers={'Cache-Control': 'no-cache', 'X-Accel-Buffering': 'no'},
+            )
+    except github.UpdateError as error:
+        raise failure(error)
+
+    async def fallback_events():
+        import json as _json
+        yield f"data: {_json.dumps({'type': 'progress', 'stage': 'download'}, ensure_ascii=False)}\n\n"
+        try:
+            with tempfile.TemporaryDirectory(prefix='railfan-datapack-') as folder:
+                archive = await asyncio.wait_for(github.download(info['asset'], Path(folder)), timeout=240)
+                yield f"data: {_json.dumps({'type': 'progress', 'stage': 'import'}, ensure_ascii=False)}\n\n"
+                result = await dictionary.run_io(data_pack.install_pack, archive, data.db_path(), body.latest_version)
+            yield f"data: {_json.dumps({'type': 'done', 'component': 'data_pack', **result}, ensure_ascii=False)}\n\n"
+        except asyncio.TimeoutError:
+            yield f"data: {_json.dumps({'type': 'error', 'code': 'timeout', 'message': '数据包下载超时'}, ensure_ascii=False)}\n\n"
+        except github.UpdateError as error:
+            yield f"data: {_json.dumps({'type': 'error', 'code': error.code, 'message': error.message}, ensure_ascii=False)}\n\n"
+
+    return StreamingResponse(
+        fallback_events(),
+        media_type='text/event-stream',
+        headers={'Cache-Control': 'no-cache', 'X-Accel-Buffering': 'no'},
+    )

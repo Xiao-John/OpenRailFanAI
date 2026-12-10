@@ -29,9 +29,9 @@ class UpdateTaskService : Service() {
                     // A completed APK is offered in settings; never open the installer from the background.
                     notifications.notify(ID + 1, NotificationCompat.Builder(this@UpdateTaskService, CHANNEL)
                         .setSmallIcon(android.R.drawable.stat_sys_download_done).setContentTitle("更新任务已结束")
-                        .setContentText(involved.joinToString("；") { kind -> if (kind == "software") tasks.softwareMessage else tasks.dictionaryMessage })
+                        .setContentText(involved.joinToString("；") { kind -> tasks.messageFor(kind) })
                         .setStyle(NotificationCompat.BigTextStyle().bigText(involved.joinToString("\n") { kind ->
-                            if (kind == "software") "软件：${tasks.softwareMessage}" else "词典：${tasks.dictionaryMessage}"
+                            "${kindLabel(kind)}：${tasks.messageFor(kind)}"
                         }))
                         .setContentIntent(openApp()).setAutoCancel(true).build())
                     stopSelf(); break
@@ -50,30 +50,37 @@ class UpdateTaskService : Service() {
     }
     private fun openApp(): PendingIntent = PendingIntent.getActivity(this, 0,
         Intent(this, MainComposeActivity::class.java).putExtra("open_update_settings", true).putExtra("update_focus", tasks.foregroundKinds().firstOrNull() ?: involved.firstOrNull() ?: "software").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+    private fun kindLabel(kind: String): String = when (kind) {
+        "software" -> "软件"
+        "data_pack" -> "数据包"
+        else -> "词典"
+    }
     private fun notification(): Notification {
         val kinds = tasks.foregroundKinds()
         val lines = kinds.map { kind ->
-            val event = if (kind == "software") tasks.softwareProgress else tasks.dictionaryProgress
+            val event = tasks.progressFor(kind)
             val total = event?.optLong("total", -1) ?: -1
             val done = event?.optLong("completed", -1) ?: -1
             val stage = event?.optString("stage").orEmpty()
             val label = when (stage) { "download" -> "下载"; "verify", "signature", "validate" -> "校验"; "import" -> "导入"; "commit" -> "保存"; "refresh" -> "确认版本"; else -> "准备" }
-            (if (kind == "software") "软件" else "词典") + " · $label" +
+            "${kindLabel(kind)} · $label" +
                 if (stage == "download" && total > 0 && done in 0..total) " ${done * 100 / total}%（${formatUpdateBytes(done)} / ${formatUpdateBytes(total)}）" else "中…"
         }
         val builder = NotificationCompat.Builder(this, CHANNEL).setSmallIcon(android.R.drawable.stat_sys_download)
             .setContentTitle("RailFanAI 后台更新").setContentText(lines.joinToString("；").ifBlank { "正在准备更新…" })
             .setStyle(NotificationCompat.BigTextStyle().bigText(lines.joinToString("\n"))).setContentIntent(openApp())
             .setOngoing(true).setOnlyAlertOnce(true).setSilent(true)
-        val event = if (kinds.size == 1 && kinds.first() == "software") tasks.softwareProgress else if (kinds.size == 1) tasks.dictionaryProgress else null
+        val event = if (kinds.size == 1) tasks.progressFor(kinds.first()) else null
         val total = event?.optLong("total", -1) ?: -1
         val done = event?.optLong("completed", -1) ?: -1
         val measured = event?.optString("stage") == "download" && total > 0 && done in 0..total
         builder.setProgress(100, if (measured) (done * 100 / total).toInt() else 0, !measured)
         kinds.forEach { kind ->
-            val pending = PendingIntent.getService(this, if (kind == "software") 1 else 2,
+            val reqCode = when (kind) { "software" -> 1; "dictionary" -> 2; else -> 3 }
+            val pending = PendingIntent.getService(this, reqCode,
                 Intent(this, UpdateTaskService::class.java).setAction("cancel").putExtra("kind", kind), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
-            builder.addAction(0, if (kind == "software") "取消软件下载" else "取消词典更新", pending)
+            val cancelLabel = when (kind) { "software" -> "取消软件下载"; "data_pack" -> "取消数据包更新"; else -> "取消词典更新" }
+            builder.addAction(0, cancelLabel, pending)
         }
         return builder.build()
     }
