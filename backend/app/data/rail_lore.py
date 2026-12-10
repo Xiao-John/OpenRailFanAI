@@ -174,8 +174,14 @@ def search_knowledge(query: str, *, category: str = "", limit: int = 8) -> list[
     """Explicit search over `rail_lore` for deep-dive knowledge tool queries."""
     _ensure_loaded()
     q = (query or "").strip().lower()
+    cap = max(1, min(limit, 20))
     if not q and not category:
-        return _ENTRIES[: max(1, min(limit, 20))]
+        return _ENTRIES[:cap]
+    # Support category-only browsing (e.g. from human workbench category chips)
+    if category and q in ("", "*", "all", "全部", category.lower()):
+        cat_hits = [e for e in _ENTRIES if e["category"] == category]
+        cat_hits.sort(key=lambda e: (-e["mentions"], e["term"]))
+        return cat_hits[:cap]
     scored: list[tuple[int, dict[str, Any]]] = []
     tokens = [t for t in re.split(r"[\s,，、/]+", q) if t]
     for e in _ENTRIES:

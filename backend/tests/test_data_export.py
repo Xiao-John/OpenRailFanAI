@@ -124,6 +124,26 @@ class DataExportAgentAndApiTests(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual(resp_remote.status_code, 403)
 
+    def test_android_workbench_capability_argument_contracts(self):
+        """Ensure every direct tool payload sent by Android WorkbenchExtraTools passes schema validation."""
+        for name, args in (
+            ("train_schedule", {"train": "G1"}),
+            ("ticket_query", {"from_station": "北京", "to_station": "上海"}),
+            ("emu_routing", {"train": "G1"}),
+            ("emu_routing", {"emu_no": "CR400BF-5001"}),
+            ("photo_spot_search", {"location": "北京", "limit": 12}),
+            ("rail_knowledge_lookup", {"query": "*", "category": "emu_nickname", "limit": 15}),
+            ("local_data_export", {"dataset": "emu_archive", "limit": 500}),
+        ):
+            validated = agent_tools.validate(name, args)
+            self.assertIsInstance(validated, dict)
+
+        # Category-only browsing must return non-empty rail_lore entries
+        from app.data import rail_lore
+        hits = rail_lore.search_knowledge("*", category="emu_nickname", limit=10)
+        self.assertGreater(len(hits), 0)
+        self.assertTrue(all(h["category"] == "emu_nickname" for h in hits))
+
 
 if __name__ == "__main__":
     unittest.main()

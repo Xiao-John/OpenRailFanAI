@@ -1,5 +1,6 @@
 package org.openrailfanai.app
 
+import android.content.ClipData
 import android.content.Context
 import android.content.Intent
 import androidx.compose.foundation.background
@@ -52,15 +53,16 @@ private val QUICK_TICKET_PAIRS = listOf("北京" to "上海", "上海" to "南�
 private val QUICK_PHOTO_QUERIES = listOf("北京", "上海", "广州", "京沪高铁")
 private val LORE_CATEGORIES = listOf(
     "" to "全部",
-    "动车外号" to "动车外号",
-    "机车外号" to "机车外号",
-    "运转黑话" to "运转黑话",
-    "铁圈热梗" to "铁圈热梗",
-    "路局段所" to "路局段所",
-    "铁路科普" to "铁路科普",
+    "emu_nickname" to "动车外号",
+    "loco_nickname" to "机车外号",
+    "railfan_slang" to "运转黑话",
+    "rail_meme" to "铁圈热梗",
+    "bureau_depot" to "路局段所",
+    "rail_basics" to "铁路科普",
 )
+private val LORE_CATEGORY_LABELS = LORE_CATEGORIES.toMap()
 private val EXPORT_FORMATS = listOf("csv" to "CSV（默认）", "json" to "JSON", "jsonl" to "JSONL")
-private val EXPORT_LIMITS = listOf(200, 1000, 5000, 10000)
+private val EXPORT_LIMITS = listOf(200, 500, 1000, 5000, 10000)
 
 @Composable
 internal fun TrainScheduleToolView(
@@ -92,7 +94,7 @@ internal fun TrainScheduleToolView(
             loading = true
             error = null
             try {
-                val args = JSONObject().put("train_code", code).apply {
+                val args = JSONObject().put("train", code).apply {
                     rawDate.trim().takeIf(String::isNotBlank)?.let { put("date", it) }
                 }
                 result = withContext(Dispatchers.IO) {
@@ -391,9 +393,9 @@ internal fun EmuRoutingToolView(
             try {
                 val args = JSONObject().apply {
                     if (q.startsWith("CR") || q.contains("-")) {
-                        put("emu_code", q)
+                        put("emu_no", q)
                     } else {
-                        put("train_code", q)
+                        put("train", q)
                     }
                     rawDate.trim().takeIf(String::isNotBlank)?.let { put("date", it) }
                 }
@@ -513,7 +515,7 @@ internal fun PhotoSpotToolView(
             loading = true
             error = null
             try {
-                val args = JSONObject().put("query", q).put("limit", 12)
+                val args = JSONObject().put("location", q).put("limit", 12)
                 result = withContext(Dispatchers.IO) {
                     WorkbenchRepository(baseUrl).invokeCapability("photo_spot_search", args)
                 }
@@ -650,7 +652,7 @@ internal fun RailLoreToolView(
             error = null
             try {
                 val args = JSONObject()
-                    .put("query", if (q.isNotEmpty()) q else category)
+                    .put("query", if (q.isNotEmpty()) q else "*")
                     .put("limit", 15)
                     .apply {
                         if (category.isNotEmpty()) put("category", category)
@@ -772,7 +774,10 @@ internal fun RailLoreToolView(
                                         modifier = Modifier.weight(1f),
                                     )
                                     if (item.category.isNotBlank()) {
-                                        RailStatusPill(text = item.category, tone = RailTone.POSITIVE)
+                                        RailStatusPill(
+                                            text = LORE_CATEGORY_LABELS[item.category] ?: item.category,
+                                            tone = RailTone.POSITIVE,
+                                        )
                                     }
                                 }
                                 if (item.aliases.isNotBlank()) {
@@ -1277,6 +1282,7 @@ private fun shareExportedFile(context: Context, file: File, mimeType: String) {
         type = mimeType
         putExtra(Intent.EXTRA_STREAM, uri)
         putExtra(Intent.EXTRA_SUBJECT, file.name)
+        clipData = ClipData.newRawUri(file.name, uri)
         addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
     }
     val chooser = Intent.createChooser(sendIntent, "导出并分享 ${file.name}").apply {
