@@ -67,13 +67,13 @@ class MainLauncherRouteTest {
                 native != null && compose.onAllNodes(hasTestTag("main-submit-control"))
                     .fetchSemanticsNodes().isNotEmpty()
             }
-            compose.onNodeWithContentDescription("对话历史").performClick()
-            compose.onNodeWithText("模型与设置").performClick()
+            compose.onNodeWithContentDescription("打开侧栏").performClick()
+            compose.onNodeWithText("设置").performClick()
             compose.waitUntil(30_000) {
-                compose.onAllNodesWithText("云端模型").fetchSemanticsNodes().isNotEmpty()
+                compose.onAllNodesWithText("模型服务").fetchSemanticsNodes().isNotEmpty()
             }
-            compose.onNodeWithText("云端模型").assertIsDisplayed()
-            compose.onNodeWithText("返回").performClick()
+            compose.onNodeWithText("模型服务").assertIsDisplayed()
+            compose.onNodeWithContentDescription("返回").performClick()
             compose.onNodeWithTag("history-back-control").performClick()
 
             val before = compose.onNodeWithTag("main-fixed-input").fetchSemanticsNode().boundsInWindow

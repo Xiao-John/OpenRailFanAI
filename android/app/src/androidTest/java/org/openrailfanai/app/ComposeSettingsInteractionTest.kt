@@ -49,7 +49,7 @@ class ComposeSettingsInteractionTest {
                     }
                 }
                 compose.waitUntil(10_000) { fixture.catalogRequests.get() > 0 }
-                compose.onNodeWithText("添加模型提供商").performClick()
+                compose.onNodeWithText("手动添加").performClick()
                 compose.waitUntil(10_000) { compose.onAllNodesWithText("第二提供商").fetchSemanticsNodes().isNotEmpty() }
                 compose.onNodeWithText("第一提供商").assertIsDisplayed()
                 compose.onNodeWithText("第二提供商").assertIsDisplayed()
@@ -57,45 +57,35 @@ class ComposeSettingsInteractionTest {
                 compose.onNodeWithText("第二提供商").performClick()
                 compose.onNodeWithTag("usability-capture-root").logUsabilityCapture("settings-selected-provider")
                 compose.onNodeWithContentDescription("API Key输入框").performScrollTo().performTextInput("temporary-fixture-key")
+                fixture.succeed.set(false)
                 fixture.delayNextTest.set(true)
-                compose.onNodeWithText("测试连接").performScrollTo().performClick()
+                compose.onNodeWithText("连接并使用").performScrollTo().performClick()
                 compose.waitUntil(10_000) { fixture.testRequests.get() == 1 }
-                compose.onNodeWithText("正在测试…").assertIsNotEnabled()
-                compose.onNodeWithText("保存").assertIsNotEnabled()
+                compose.onNodeWithText("正在连接…").assertIsNotEnabled()
                 fixture.releaseTest.countDown()
-                compose.waitUntil(10_000) { compose.onAllNodesWithText("连接成功，可以使用当前模型。").fetchSemanticsNodes().isNotEmpty() }
-                compose.onNodeWithText("连接成功，可以使用当前模型。").performScrollTo().assertIsDisplayed()
-                compose.onNodeWithTag("usability-capture-root").logUsabilityCapture("settings-connection-success")
+                compose.waitUntil(10_000) { compose.onAllNodesWithText("controlled authentication failure").fetchSemanticsNodes().isNotEmpty() }
+                compose.onNodeWithText("controlled authentication failure").performScrollTo().assertIsDisplayed()
+                compose.onNodeWithTag("usability-capture-root").logUsabilityCapture("settings-connection-failure")
                 assertEquals("temporary-fixture-key", fixture.lastTestBody.get()?.getString("api_key"))
                 assertEquals("second", fixture.lastTestBody.get()?.getString("provider"))
-                fixture.succeed.set(false)
-                compose.onNodeWithText("测试连接").performScrollTo().performClick()
-                compose.waitUntil(10_000) { compose.onAllNodesWithText("连接失败，请检查密钥、模型和接口地址。").fetchSemanticsNodes().isNotEmpty() }
-                compose.onNodeWithText("连接失败，请检查密钥、模型和接口地址。").performScrollTo().assertIsDisplayed()
-                compose.onNodeWithTag("usability-capture-root").logUsabilityCapture("settings-connection-failure")
                 compose.onNodeWithText("记住 API Key").performScrollTo().assertIsOff().performClick().assertIsOn()
                 compose.onNodeWithTag("remember-key-switch", useUnmergedTree = true).performTouchInput { swipeLeft() }
                 compose.onNodeWithText("记住 API Key").assertIsOff()
-                compose.onNodeWithText("高级设置").performScrollTo().performClick()
-                compose.onNodeWithText("API 方言：自动识别").performScrollTo().performClick()
-                compose.onNodeWithText("Responses").performScrollTo()
+                compose.onNodeWithText("高级选项").performScrollTo().performClick()
+                compose.onNodeWithText("Responses").performScrollTo().performClick()
                 compose.onNodeWithTag("usability-capture-root").logUsabilityCapture("settings-api-options")
-                compose.onNodeWithText("Responses").performClick()
-                compose.onNodeWithText("API 方言：Responses").assertIsDisplayed().performClick()
-                compose.onNodeWithText("自动识别").performScrollTo().performClick()
-                compose.onNodeWithText("主题：跟随系统").performScrollTo().performClick()
-                compose.onNodeWithText("浅色").performScrollTo()
+                compose.onNodeWithText("自动").performScrollTo().performClick()
+                compose.onNodeWithText("浅色").performScrollTo().performClick()
                 compose.onNodeWithTag("usability-capture-root").logUsabilityCapture("settings-theme-options")
-                compose.onNodeWithText("浅色").performClick()
-                compose.onNodeWithText("主题：浅色").assertIsDisplayed()
-                compose.onNodeWithText("添加模型提供商").performScrollTo().performClick()
+                compose.onNodeWithText("添加服务商").performScrollTo().performClick()
                 compose.onNodeWithText("第一提供商").performClick()
                 compose.onNodeWithTag("provider-card-second").performScrollTo().performClick()
                 compose.onNodeWithTag("usability-capture-root").logUsabilityCapture("settings-provider-cards")
                 compose.onNodeWithTag("provider-edit-second").performClick()
                 compose.onNodeWithContentDescription("API Key输入框").performScrollTo().assertIsDisplayed()
-                compose.onNodeWithText("保存").performClick()
-                compose.waitUntil(5_000) { returned.get() }
+                fixture.succeed.set(true)
+                compose.onNodeWithText("连接并使用").performScrollTo().performClick()
+                compose.waitUntil(10_000) { returned.get() }
                 assertEquals("temporary-fixture-key", MainSettingsRepository(dir, isolated = true).requestLlmSpec()?.getString("api_key"))
                 assertFalse(repo.rememberKey())
                 assertFalse(File(dir, "state.json").readText().contains("temporary-fixture-key"))

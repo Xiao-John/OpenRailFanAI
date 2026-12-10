@@ -30,6 +30,7 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
@@ -121,441 +122,308 @@ fun MainSettingsScreen(
     }
     val selected = configs.firstOrNull { it.id == selectedId }
 
-    Column(Modifier.fillMaxWidth().railEntrance().background(RailTheme.canvas)) {
+    var savedConfigs by remember { mutableStateOf(configs) }
+    var savedActiveId by remember { mutableStateOf(activeId) }
+    var savedRememberKey by remember { mutableStateOf(rememberKey) }
+    val dirty = configs != savedConfigs || activeId != savedActiveId || rememberKey != savedRememberKey
+
+    fun saveAll() {
+        val current = configs.firstOrNull { it.id == activeId }
+        if (configs.isNotEmpty() && (current == null || current.model.isBlank() || current.baseUrl.isBlank() || current.key.isBlank())) {
+            feedback = "请填写接口地址、API Key 和模型后保存。"
+            feedbackError = true
+            showEditor = true
+            selectedId = activeId
+        } else {
+            runCatching { repository.save(configs, activeId, rememberKey, theme, thinkingCollapsed) }
+                .onSuccess {
+                    savedConfigs = configs; savedActiveId = activeId; savedRememberKey = rememberKey
+                    onSaved()
+                }
+                .onFailure { feedback = "设置保存失败，请重试。"; feedbackError = true }
+        }
+    }
+
+    fun fetchModels(target: ProviderConfig) {
+        busy = "models"; feedback = "正在获取模型列表…"; feedbackError = false
+        scope.launch {
+            runCatching { withContext(Dispatchers.IO) { client.models(target) } }
+                .onSuccess { response ->
+                    if (response.has("ok") && !response.optBoolean("ok")) {
+                        feedback = providerFailureCopy(response.optString("error")); feedbackError = true
+                    } else {
+                        val array = response.optJSONArray("chat_models") ?: response.optJSONArray("models") ?: JSONArray()
+                        models = (0 until array.length()).mapNotNull { array.optString(it).takeIf(String::isNotBlank) }
+                        feedback = if (models.isEmpty()) "没有发现模型，请在高级选项里手动填写模型名称。" else ""
+                        feedbackError = models.isEmpty()
+                        showModels = models.isNotEmpty()
+                    }
+                }.onFailure { feedback = providerFailureCopy(it.message.orEmpty()); feedbackError = true }
+            busy = ""
+        }
+    }
+
+    fun connect(target: ProviderConfig) {
+        if (target.key.isBlank() || target.baseUrl.isBlank() || (target.custom && target.model.isBlank())) {
+            feedback = if (target.custom) "请先填写接口地址、API Key 和模型。" else "请先粘贴服务商的 API Key。"; feedbackError = true
+            return
+        }
+        busy = "test"; feedback = "正在连接 ${target.label}…"; feedbackError = false
+        scope.launch {
+            runCatching { withContext(Dispatchers.IO) {
+                val ready = if (target.model.isBlank()) {
+                    val catalog = client.models(target)
+                    if (catalog.has("ok") && !catalog.optBoolean("ok")) error(providerFailureCopy(catalog.optString("error")))
+                    val array = catalog.optJSONArray("chat_models") ?: catalog.optJSONArray("models") ?: JSONArray()
+                    val available = (0 until array.length()).mapNotNull { array.optString(it).takeIf(String::isNotBlank) }
+                    target.withModel(pickPresetModel(target, available)
+                        ?: if (available.isNotEmpty()) throw PresetModelSelectionRequired(available)
+                        else error("没有找到可用的对话模型，请选择其他模型或检查账户权限。"))
+                } else target
+                ready to client.test(ready)
+            } }
+                .onSuccess { response ->
+                    val (ready, probe) = response
+                    if (probe.optBoolean("ok", false)) {
+                        val updated = updateConfig(configs, ready.id) { ready }
+                        runCatching { repository.save(updated, ready.id, rememberKey, theme, thinkingCollapsed) }
+                            .onSuccess {
+                                configs = updated; activeId = ready.id
+                                savedConfigs = updated; savedActiveId = ready.id; savedRememberKey = rememberKey
+                                feedback = "已连接，配置已保存。"; feedbackError = false
+                                onSaved()
+                            }.onFailure { feedback = "连接成功，但配置未保存，请重试。"; feedbackError = true }
+                    } else {
+                        feedback = providerFailureCopy(probe.optString("error")); feedbackError = true
+                    }
+                }.onFailure {
+                    if (it is PresetModelSelectionRequired) {
+                        models = it.available; showModels = true
+                        feedback = "请选择要使用的对话模型，然后再次连接。"; feedbackError = false
+                    } else { feedback = providerFailureCopy(it.message.orEmpty()); feedbackError = true }
+                }
+            busy = ""
+        }
+    }
+
+    Column(Modifier.fillMaxWidth().background(RailTheme.canvas)) {
         RailTopBar(
             title = "设置",
             modifier = Modifier.padding(start = 8.dp, end = 16.dp, top = 4.dp, bottom = 4.dp),
             onBack = { if (busy.isEmpty()) onBack() },
             actions = {
-                RailButton(
-                    label = "保存",
-                    onClick = {
-                        val current = configs.firstOrNull { it.id == activeId }
-                        if (configs.isNotEmpty() && (current == null || current.model.isBlank() || current.baseUrl.isBlank() || current.key.isBlank())) {
-                            feedback = "请填写接口地址、API Key 和模型后保存。"
-                            feedbackError = true
-                        } else {
-                            runCatching { repository.save(configs, activeId, rememberKey, theme, thinkingCollapsed) }
-                                .onSuccess { onSaved() }
-                                .onFailure { feedback = "设置保存失败，请重试。"; feedbackError = true }
-                        }
-                    },
-                    style = RailButtonStyle.PRIMARY,
-                    compact = true,
-                    enabled = busy.isEmpty(),
-                )
+                androidx.compose.animation.AnimatedVisibility(
+                    dirty,
+                    enter = androidx.compose.animation.fadeIn(tween(160)) + androidx.compose.animation.scaleIn(tween(200), initialScale = 0.9f),
+                    exit = androidx.compose.animation.fadeOut(tween(120)) + androidx.compose.animation.scaleOut(tween(120), targetScale = 0.9f),
+                ) {
+                    RailButton(
+                        label = "保存",
+                        onClick = { saveAll() },
+                        style = RailButtonStyle.PRIMARY,
+                        compact = true,
+                        enabled = busy.isEmpty(),
+                    )
+                }
             },
         )
         Column(
             Modifier.weight(1f).verticalScroll(rememberScrollState())
-                .padding(horizontal = RailTheme.gutter, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+                .railEntrance()
+                .padding(horizontal = RailTheme.gutter)
+                .padding(top = 4.dp, bottom = 32.dp),
+            verticalArrangement = Arrangement.spacedBy(20.dp),
         ) {
-            // ---- 云端模型 ----
-            RailSectionHeader("云端模型")
-            RailCard(contentPadding = PaddingValues(16.dp)) {
-                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    RailCardHeader(
-                        title = "模型服务商",
-                        icon = "sparkles",
-                        tone = RailTone.VIOLET,
-                        subtitle = "选择服务商并粘贴密钥；预设会替你填写连接信息。",
-                    )
-                    if (configs.isNotEmpty()) {
-                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            configs.forEach { provider ->
-                                val isActive = provider.id == activeId
-                                val cardShape = RoundedCornerShape(RailTheme.controlRadius)
-                                val rowBg = if (isActive) RailTheme.accentContainer.copy(alpha = if (RailTheme.dark) 0.55f else 0.5f)
-                                    else RailTheme.surfaceVariant
-                                Row(
-                                    Modifier.fillMaxWidth().heightIn(min = 60.dp)
-                                        .testTag("provider-card-${provider.id}")
-                                        .clip(cardShape)
-                                        .background(rowBg)
-                                        .clickable(enabled = busy.isEmpty(), role = Role.Button) {
-                                            activeId = provider.id; selectedId = provider.id
-                                            rememberKey = repository.rememberKeyForProvider(provider.id)
-                                            feedback = ""; models = emptyList(); showEditor = false; showAdvanced = false; onKeyEdited()
-                                        }
-                                        .padding(start = 12.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                ) {
-                                    RailIconTile(
-                                        icon = "sparkles",
-                                        tone = if (isActive) RailTone.VIOLET else RailTone.NEUTRAL,
-                                        size = 34.dp,
-                                        iconSize = 17.dp,
-                                    )
-                                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                        BasicText(
-                                            provider.label,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                            style = RailTheme.bodyStyle().copy(fontWeight = FontWeight.SemiBold),
-                                        )
-                                        val modelLabel = provider.model.ifBlank { "连接时自动选择模型" }
-                                        BasicText(
-                                            modelLabel,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                            style = RailTheme.captionStyle(),
-                                        )
-                                    }
-                                    if (isActive) ProviderActiveDot()
-                                    RailButton(
-                                        label = "编辑",
-                                        onClick = { selectedId = provider.id; showEditor = true; showAdvanced = provider.custom },
-                                        style = RailButtonStyle.TONAL,
-                                        compact = true,
-                                        enabled = busy.isEmpty(),
-                                        tag = "provider-edit-${provider.id}",
-                                    )
-                                }
-                            }
-                        }
-                    }
-
-                    RailReveal(selected != null && showEditor, spacing = 12.dp) {
-                        if (selected != null) {
-                            if (configs.size > 1) {
-                                BasicText(
-                                    "已添加 ${configs.size} 个提供商；当前使用 ${configs.firstOrNull { it.id == activeId }?.label.orEmpty()}",
-                                    style = RailTheme.captionStyle(),
-                                )
-                            }
-                            if (selected.custom) {
-                                Field("名称", selected.label, enabled = busy.isEmpty()) { value -> edit { it.copy(label = value) } }
-                            }
-                            providerPresetHelp(selected)?.let { help ->
-                                Column(
-                                    Modifier.fillMaxWidth()
-                                        .clip(RoundedCornerShape(RailTheme.controlRadius))
-                                        .background(RailTheme.surfaceVariant)
-                                        .padding(12.dp),
-                                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                                ) {
-                                    BasicText(help.description, style = RailTheme.cardBodyStyle(RailTheme.inkSecondary))
-                                    RailButton(
-                                        label = "打开配置向导",
-                                        onClick = {
-                                            if (providerSetupGuide(selected.id) != null) setupProviderId = selected.id else onOpenUrl(help.guideUrl)
-                                        },
-                                        modifier = Modifier.fillMaxWidth(),
-                                        style = RailButtonStyle.TONAL,
-                                        icon = "compass",
-                                        compact = true,
-                                        enabled = busy.isEmpty(),
-                                    )
-                                }
-                            }
-                            Field(
-                                label = "API Key",
-                                value = selected.key,
-                                password = true,
-                                enabled = busy.isEmpty(),
-                                trailingAction = "粘贴",
-                                onTrailingAction = {
-                                    val pasted = onPaste().trim().lineSequence().firstOrNull().orEmpty()
-                                    if (pasted.isNotBlank()) { onKeyEdited(); edit { it.copy(key = pasted) } }
-                                    feedback = if (pasted.isBlank()) "剪贴板没有可用内容，请手动输入密钥。" else "已填入密钥。"
-                                    feedbackError = pasted.isBlank()
-                                },
-                            ) { value -> onKeyEdited(); edit { it.copy(key = value.trim()) } }
-                            if (keyError) {
-                                RailStatusPill("密钥无效，请检查后重试", tone = RailTone.DANGER, icon = "circle-x")
-                            }
-                            if (!selected.custom) {
-                                BasicText(
-                                    if (selected.model.isBlank()) "模型将在连接时从账户可用列表中选择。" else "当前模型：${selected.model}",
-                                    style = RailTheme.captionStyle(),
-                                )
-                            }
-                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                RailButton(
-                                    label = if (busy == "models") "正在获取…" else "更换模型",
-                                    onClick = {
-                                        busy = "models"; feedback = "正在获取模型列表…"; feedbackError = false
-                                        scope.launch {
-                                            runCatching { withContext(Dispatchers.IO) { client.models(selected) } }
-                                                .onSuccess { response ->
-                                                    if (response.has("ok") && !response.optBoolean("ok")) {
-                                                        feedback = providerFailureCopy(response.optString("error")); feedbackError = true
-                                                    } else {
-                                                        val array = response.optJSONArray("chat_models") ?: response.optJSONArray("models") ?: JSONArray()
-                                                        models = (0 until array.length()).mapNotNull { array.optString(it).takeIf(String::isNotBlank) }
-                                                        feedback = if (models.isEmpty()) "没有发现模型，请手动填写模型名称。" else "已获取 ${models.size} 个模型，请选择。"
-                                                        showModels = models.isNotEmpty()
-                                                    }
-                                                }.onFailure { feedback = providerFailureCopy(it.message.orEmpty()); feedbackError = true }
-                                            busy = ""
-                                        }
-                                    },
-                                    modifier = Modifier.weight(1f),
-                                    style = RailButtonStyle.TONAL,
-                                    icon = if (busy == "models") "loader" else "list",
-                                    compact = true,
-                                    enabled = busy.isEmpty(),
-                                )
-                                RailButton(
-                                    label = if (busy == "test") "正在连接…" else "连接并使用",
-                                    onClick = {
-                                        if (selected.key.isBlank() || selected.baseUrl.isBlank() || (selected.custom && selected.model.isBlank())) {
-                                            feedback = if (selected.custom) "请先填写接口地址、API Key 和模型。" else "请先粘贴服务商的 API Key。"; feedbackError = true
-                                        } else {
-                                            busy = "test"; feedback = "正在连接 ${selected.label}，请稍候…"; feedbackError = false
-                                            scope.launch {
-                                                runCatching { withContext(Dispatchers.IO) {
-                                                    val ready = if (selected.model.isBlank()) {
-                                                        val catalog = client.models(selected)
-                                                        if (catalog.has("ok") && !catalog.optBoolean("ok")) error(providerFailureCopy(catalog.optString("error")))
-                                                        val array = catalog.optJSONArray("chat_models") ?: catalog.optJSONArray("models") ?: JSONArray()
-                                                        val available = (0 until array.length()).mapNotNull { array.optString(it).takeIf(String::isNotBlank) }
-                                                        selected.withModel(pickPresetModel(selected, available)
-                                                            ?: if (available.isNotEmpty()) throw PresetModelSelectionRequired(available)
-                                                            else error("没有找到可用的对话模型，请选择其他模型或检查账户权限。"))
-                                                    } else selected
-                                                    ready to client.test(ready)
-                                                } }
-                                                    .onSuccess { response ->
-                                                        val (ready, probe) = response
-                                                        val ok = probe.optBoolean("ok", false)
-                                                        if (ok) {
-                                                            val updated = updateConfig(configs, ready.id) { ready }
-                                                            runCatching { repository.save(updated, ready.id, rememberKey, theme, thinkingCollapsed) }
-                                                                .onSuccess {
-                                                                    configs = updated; activeId = ready.id
-                                                                    feedback = "连接成功，已保存配置。"; feedbackError = false
-                                                                    onSaved()
-                                                                }.onFailure { feedback = "连接成功，但配置未保存，请重试。"; feedbackError = true }
-                                                        } else {
-                                                            feedback = providerFailureCopy(probe.optString("error")); feedbackError = true
-                                                        }
-                                                    }.onFailure {
-                                                        if (it is PresetModelSelectionRequired) {
-                                                            models = it.available; showModels = true
-                                                            feedback = "请选择要使用的对话模型，然后连接。"; feedbackError = false
-                                                        } else { feedback = providerFailureCopy(it.message.orEmpty()); feedbackError = true }
-                                                    }
-                                                busy = ""
-                                            }
-                                        }
-                                    },
-                                    modifier = Modifier.weight(1f),
-                                    style = RailButtonStyle.PRIMARY,
-                                    icon = if (busy == "test") "loader" else "zap",
-                                    compact = true,
-                                    enabled = busy.isEmpty(),
-                                )
-                            }
-                        }
-                    }
-
-                    if (feedback.isNotBlank()) {
-                        SettingsFeedbackBanner(
-                            message = feedback,
-                            tone = when {
-                                busy.isNotEmpty() -> RailTone.INFO
-                                feedbackError -> RailTone.DANGER
-                                else -> RailTone.POSITIVE
-                            },
-                            pillLabel = when {
-                                busy.isNotEmpty() -> "处理中"
-                                feedbackError -> "失败"
-                                else -> "成功"
-                            },
-                            icon = when {
-                                busy.isNotEmpty() -> "loader"
-                                feedbackError -> "circle-x"
-                                else -> "check"
-                            },
-                        )
-                    }
-
-                    RailDivider()
-                    Row(
-                        Modifier.fillMaxWidth().heightIn(min = 52.dp)
-                            .clip(RoundedCornerShape(12.dp))
-                            .toggleable(value = rememberKey, enabled = busy.isEmpty(), role = Role.Switch) { rememberKey = it }
-                            .padding(vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
+            // ---- 模型服务 ----
+            RailGroup(
+                title = "模型服务",
+                footer = if (configs.isEmpty()) null
+                    else if (rememberKey) "API Key 加密保存在本机，仅用于直连服务商。" else "API Key 仅在本次运行中使用，关闭应用后需重新填写。",
+            ) {
+                if (configs.isEmpty()) {
+                    Column(
+                        Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 24.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
-                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            BasicText("记住 API Key", style = RailTheme.bodyStyle().copy(fontWeight = FontWeight.Medium))
-                            BasicText(
-                                if (rememberKey) "密钥加密保存在当前设备。" else "本次运行仍可使用，关闭应用后需重新填写。",
-                                style = RailTheme.captionStyle(),
-                            )
-                        }
-                        Spacer(Modifier.width(12.dp))
-                        SettingsSwitch(rememberKey, busy.isEmpty()) { rememberKey = it }
-                    }
-
-                    if (selected != null) {
-                        RailDivider()
-                        BasicText("模型输入类型", style = RailTheme.overlineStyle())
-                        Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
-                            BasicText("文字（必需）", Modifier.weight(1f), style = RailTheme.bodyStyle(RailTheme.inkSecondary))
-                            SettingsSwitch(true, false) {}
-                        }
-                        Row(
-                            Modifier.fillMaxWidth().heightIn(min = 52.dp)
-                                .clip(RoundedCornerShape(12.dp))
-                                .toggleable(value = "image" in selected.inputTypes, enabled = busy.isEmpty(), role = Role.Switch) { enabled ->
-                                    edit { it.copy(inputTypes = if (enabled) setOf("text", "image") else setOf("text")) }
-                                }
-                                .padding(vertical = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                BasicText("图片", style = RailTheme.bodyStyle().copy(fontWeight = FontWeight.Medium))
-                                BasicText("仅支持看图的模型开启；关闭时在设备上识别文字。", style = RailTheme.captionStyle())
-                            }
-                            Spacer(Modifier.width(12.dp))
-                            SettingsSwitch("image" in selected.inputTypes, busy.isEmpty()) { enabled ->
-                                edit { it.copy(inputTypes = if (enabled) setOf("text", "image") else setOf("text")) }
-                            }
-                        }
-                        RailButton(
-                            label = if (showAdvanced) "收起高级设置" else "高级设置",
-                            onClick = { showAdvanced = !showAdvanced },
-                            modifier = Modifier.fillMaxWidth(),
-                            style = RailButtonStyle.GHOST,
-                            icon = if (showAdvanced) "chevron-up" else "chevron-down",
-                            compact = true,
-                            enabled = busy.isEmpty(),
+                        RailIconTile("sparkles", tone = RailTone.ACCENT, size = 52.dp, iconSize = 24.dp)
+                        BasicText("连接一个模型服务", style = RailTheme.titleStyle())
+                        BasicText(
+                            "只需一个 API Key。向导会一步步带你申请并填好。",
+                            style = RailTheme.cardBodyStyle(RailTheme.inkSecondary).copy(textAlign = TextAlign.Center),
                         )
-                        RailReveal(showAdvanced, spacing = 12.dp) {
-                            Field("接口地址", selected.baseUrl, enabled = busy.isEmpty()) { value -> edit { it.withBaseUrl(value) } }
-                            Field("模型", selected.model, enabled = busy.isEmpty()) { value -> edit { it.withModel(value) } }
-                            Field("最大输出（可选）", selected.maxTokens?.toString().orEmpty(), enabled = busy.isEmpty()) { value -> edit { it.copy(maxTokens = value.toIntOrNull()) } }
-                            Field("上下文窗口（可选）", selected.contextTokens?.toString().orEmpty(), enabled = busy.isEmpty()) { value -> edit { it.copy(contextTokens = value.toIntOrNull()) } }
-                            SettingsDropdown(
-                                label = "API 方言",
-                                value = selected.api,
-                                options = listOf("auto" to "自动识别", "chat_completions" to "Chat Completions", "responses" to "Responses"),
-                                enabled = busy.isEmpty(),
-                            ) { value -> edit { it.copy(api = value) } }
-                            RailButton(
-                                label = "删除此提供商",
-                                onClick = {
-                                    configs = configs.filterNot { it.id == selectedId }
-                                    activeId = configs.firstOrNull()?.id.orEmpty(); selectedId = activeId; models = emptyList(); feedback = ""
-                                },
-                                modifier = Modifier.fillMaxWidth(),
-                                style = RailButtonStyle.DANGER,
-                                icon = "trash",
-                                compact = true,
-                                enabled = busy.isEmpty(),
-                            )
-                        }
+                        Spacer(Modifier.height(4.dp))
+                        RailButton("开始配置", { showSetupProviders = true }, Modifier.fillMaxWidth(), icon = "compass", enabled = busy.isEmpty())
+                        RailButton("手动添加", { showProviders = true }, Modifier.fillMaxWidth(), style = RailButtonStyle.GHOST, enabled = busy.isEmpty())
                     }
-
-                    RailDivider()
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        RailButton(
-                            label = "配置向导",
-                            onClick = { showSetupProviders = true },
-                            modifier = Modifier.weight(1f),
-                            style = if (configs.isEmpty()) RailButtonStyle.PRIMARY else RailButtonStyle.TONAL,
-                            icon = "compass",
-                            enabled = busy.isEmpty(),
-                        )
-                        RailButton(
-                            label = "添加模型提供商",
-                            onClick = { showProviders = true },
-                            modifier = Modifier.weight(1f),
-                            style = RailButtonStyle.OUTLINE,
-                            icon = "plus",
-                            enabled = busy.isEmpty(),
+                }
+                configs.forEachIndexed { index, provider ->
+                    val isActive = provider.id == activeId
+                    val editing = showEditor && provider.id == selectedId
+                    if (index > 0) RailGroupDivider()
+                    RailGroupRow(
+                        title = provider.label,
+                        subtitle = provider.model.ifBlank { "连接时自动选择模型" },
+                        icon = if (isActive) "check" else "sparkles",
+                        iconTint = if (isActive) RailTheme.accent else RailTheme.inkTertiary,
+                        titleColor = RailTheme.inkPrimary,
+                        tag = "provider-card-${provider.id}",
+                        onClick = if (busy.isEmpty()) ({
+                            if (provider.id == activeId) {
+                                selectedId = provider.id
+                                showEditor = !editing
+                                showAdvanced = provider.custom && !editing
+                            } else {
+                                activeId = provider.id; selectedId = provider.id
+                                rememberKey = repository.rememberKeyForProvider(provider.id)
+                                models = emptyList(); showEditor = false; showAdvanced = false
+                                feedback = ""
+                                onKeyEdited()
+                            }
+                        }) else null,
+                        trailing = {
+                            Box(
+                                Modifier.size(36.dp).clip(CircleShape)
+                                    .clickable(enabled = busy.isEmpty(), role = Role.Button) {
+                                        selectedId = provider.id
+                                        showEditor = !editing
+                                        showAdvanced = provider.custom && !editing
+                                    }
+                                    .semantics { contentDescription = if (editing) "收起${provider.label}" else "编辑${provider.label}" }
+                                    .testTag("provider-edit-${provider.id}"),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                val rotation by animateFloatAsState(if (editing) 90f else 0f, tween(200, easing = FastOutSlowInEasing), label = "provider-chevron")
+                                RailIcon("chevron", Modifier.size(16.dp).graphicsLayer { rotationZ = rotation }, RailTheme.inkTertiary)
+                            }
+                        },
+                    )
+                    RailReveal(editing && selected != null, spacing = 14.dp, modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = if (editing) 16.dp else 0.dp)) {
+                        if (selected != null) ProviderEditor(
+                            selected = selected,
+                            busy = busy,
+                            keyError = keyError,
+                            rememberKey = rememberKey,
+                            showAdvanced = showAdvanced,
+                            onToggleAdvanced = { showAdvanced = !showAdvanced },
+                            onRememberKey = { rememberKey = it },
+                            onEdit = { transform -> edit(transform) },
+                            onKeyEdited = onKeyEdited,
+                            onPaste = {
+                                val pasted = onPaste().trim().lineSequence().firstOrNull().orEmpty()
+                                if (pasted.isNotBlank()) { onKeyEdited(); edit { it.copy(key = pasted) } }
+                                feedback = if (pasted.isBlank()) "剪贴板里没有内容，请手动输入密钥。" else ""
+                                feedbackError = pasted.isBlank()
+                            },
+                            onOpenGuide = { help ->
+                                if (providerSetupGuide(selected.id) != null) setupProviderId = selected.id else onOpenUrl(help.guideUrl)
+                            },
+                            onFetchModels = { fetchModels(selected) },
+                            onConnect = { connect(selected) },
+                            onDelete = {
+                                configs = configs.filterNot { it.id == selectedId }
+                                activeId = configs.firstOrNull()?.id.orEmpty(); selectedId = activeId
+                                models = emptyList(); feedback = ""; showEditor = false
+                            },
                         )
                     }
                 }
+                RailReveal(feedback.isNotBlank(), modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)) {
+                    SettingsFeedbackBanner(
+                        message = feedback,
+                        tone = when {
+                            busy.isNotEmpty() -> RailTone.INFO
+                            feedbackError -> RailTone.DANGER
+                            else -> RailTone.POSITIVE
+                        },
+                        icon = when {
+                            busy.isNotEmpty() -> "loader"
+                            feedbackError -> "circle-x"
+                            else -> "check"
+                        },
+                    )
+                }
+                if (configs.isNotEmpty()) {
+                    RailGroupDivider()
+                    RailGroupRow(
+                        title = "添加服务商",
+                        icon = "plus",
+                        iconTint = RailTheme.accent,
+                        titleColor = RailTheme.accent,
+                        onClick = if (busy.isEmpty()) ({ showProviders = true }) else null,
+                        trailing = {},
+                    )
+                    RailGroupDivider()
+                    RailGroupRow(
+                        title = "配置向导",
+                        subtitle = "按步骤申请并填写密钥",
+                        icon = "compass",
+                        onClick = if (busy.isEmpty()) ({ showSetupProviders = true }) else null,
+                    )
+                }
             }
 
-            // ---- 思考内容 ----
-            RailSectionHeader("思考内容")
-            RailCard(contentPadding = PaddingValues(4.dp)) {
-                Row(
-                    Modifier.fillMaxWidth().heightIn(min = 56.dp)
-                        .clip(RoundedCornerShape(14.dp))
-                        .toggleable(value = thinkingCollapsed, enabled = busy.isEmpty(), role = Role.Switch) { thinkingCollapsed = it }
-                        .padding(horizontal = 12.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+            // ---- 对话 ----
+            RailGroup(title = "对话") {
+                SettingsSwitchRow(
+                    title = "自动折叠思考过程",
+                    subtitle = "回复完成后收起思考内容，需要时再展开",
+                    icon = "sparkles",
+                    checked = thinkingCollapsed,
+                    enabled = busy.isEmpty(),
                 ) {
-                    RailIconTile("settings", tone = RailTone.NEUTRAL, size = 36.dp, iconSize = 18.dp)
-                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        BasicText("默认折叠思考内容", style = RailTheme.bodyStyle().copy(fontWeight = FontWeight.Medium))
-                        BasicText("开启后，已完成回复中的思考内容默认收起。", style = RailTheme.captionStyle())
-                    }
-                    SettingsSwitch(thinkingCollapsed, busy.isEmpty()) { thinkingCollapsed = it }
+                    thinkingCollapsed = it
+                    runCatching { repository.setThinkingCollapsed(it) }
+                }
+            }
+
+            // ---- 外观 ----
+            RailGroup(title = "外观") {
+                Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
+                    RailSegmented(
+                        options = listOf("auto" to "跟随系统", "light" to "浅色", "dark" to "深色"),
+                        selected = theme,
+                        onSelect = { value ->
+                            theme = value
+                            runCatching { repository.setTheme(value) }
+                            onThemeChanged(value)
+                        },
+                    )
                 }
             }
 
             FuckCrSettingsSection(client.updateBaseUrl)
             UpdateSettingsSection(client, onOpenUrl)
 
-            // ---- 外观 ----
-            RailSectionHeader("外观")
-            RailCard(contentPadding = PaddingValues(16.dp)) {
-                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    RailCardHeader(
-                        title = "主题外观",
-                        icon = if (RailTheme.dark) "moon" else "sun",
-                        tone = RailTone.ACCENT,
-                        subtitle = "切换浅色、深色或跟随系统设置。",
-                    )
-                    SettingsDropdown(
-                        label = "主题",
-                        value = theme,
-                        options = listOf("auto" to "跟随系统", "light" to "浅色", "dark" to "深色"),
-                    ) { value ->
-                        theme = value; onThemeChanged(value)
-                    }
-                }
-            }
-
-            // ---- 关于与系统操作 ----
-            RailSectionHeader("系统操作与关于")
-            RailCard(contentPadding = PaddingValues(4.dp)) {
-                RailListRow(
-                    title = "分享应用",
-                    icon = "share",
-                    tone = RailTone.INFO,
-                    subtitle = "推荐 RailFanAI 给车迷朋友",
-                    onClick = { onShare("RailFanAI · 让铁路出行更简单") },
+            // ---- 关于 ----
+            RailGroup(title = "关于") {
+                RailGroupRow(
+                    title = "帮助与文档",
+                    icon = "book",
+                    onClick = { onOpenUrl("https://github.com/Xiao-John/OpenRailFanAI") },
+                    trailing = { RailIcon("arrow-up-right", Modifier.size(16.dp), RailTheme.inkTertiary) },
                 )
-                RailDivider(inset = 60.dp)
-                RailListRow(
-                    title = "导出设置",
+                RailGroupDivider()
+                RailGroupRow(
+                    title = "分享给车迷朋友",
+                    icon = "share",
+                    onClick = { onShare("OpenRailFanAI · 让铁路出行更简单\nhttps://github.com/Xiao-John/OpenRailFanAI") },
+                )
+                RailGroupDivider()
+                RailGroupRow(
+                    title = "导出配置摘要",
+                    subtitle = "服务商与模型，不含密钥",
                     icon = "file",
-                    tone = RailTone.NEUTRAL,
-                    subtitle = "导出服务商地址与模型摘要",
                     onClick = { onExport(configs.joinToString("\n") { "${it.label}: ${it.baseUrl} / ${it.model}" }) },
                 )
-                RailDivider(inset = 60.dp)
-                RailListRow(
-                    title = "复制帮助链接",
-                    icon = "copy",
-                    tone = RailTone.NEUTRAL,
-                    subtitle = "github.com/Xiao-John/OpenRailFanAI",
-                    onClick = { onCopy("https://github.com/Xiao-John/OpenRailFanAI") },
-                )
-                RailDivider(inset = 60.dp)
-                RailListRow(
-                    title = "查看帮助",
-                    icon = "info",
-                    tone = RailTone.INFO,
-                    subtitle = "打开开源仓库与使用文档",
-                    onClick = { onOpenUrl("https://github.com/Xiao-John/OpenRailFanAI") },
-                )
             }
-            Spacer(Modifier.height(12.dp))
+            BasicText(
+                "OpenRailFanAI · 开源铁路助手",
+                Modifier.fillMaxWidth(),
+                style = RailTheme.captionStyle(RailTheme.inkTertiary).copy(textAlign = TextAlign.Center),
+            )
         }
     }
-
     if (showSetupProviders) Dialog(onDismissRequest = { showSetupProviders = false }) {
         SettingsSheetDialog(
             title = "选择配置向导",
@@ -722,17 +590,18 @@ internal fun SettingsSheetDialog(
 }
 
 @Composable
-private fun SettingsFeedbackBanner(message: String, tone: RailTone, pillLabel: String, icon: String) {
+private fun SettingsFeedbackBanner(message: String, tone: RailTone, icon: String) {
     val (bg, fg) = tone.colors()
-    Column(
+    Row(
         Modifier.fillMaxWidth()
             .clip(RoundedCornerShape(RailTheme.controlRadius))
-            .background(bg.copy(alpha = if (RailTheme.dark) 0.55f else 0.7f))
-            .padding(12.dp),
-        verticalArrangement = Arrangement.spacedBy(6.dp),
+            .background(bg.copy(alpha = if (RailTheme.dark) 0.55f else 0.8f))
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        RailStatusPill(pillLabel, tone = tone, icon = icon)
-        BasicText(message, style = RailTheme.cardBodyStyle(fg))
+        RailIcon(icon, Modifier.size(16.dp), fg)
+        BasicText(message, Modifier.weight(1f), style = RailTheme.cardBodyStyle(fg))
     }
 }
 
@@ -936,5 +805,148 @@ private fun SettingsDropdown(
                 }
             }
         }
+    }
+}
+
+/** Inline editor for one provider, revealed under its row. */
+@Composable
+private fun ProviderEditor(
+    selected: ProviderConfig,
+    busy: String,
+    keyError: Boolean,
+    rememberKey: Boolean,
+    showAdvanced: Boolean,
+    onToggleAdvanced: () -> Unit,
+    onRememberKey: (Boolean) -> Unit,
+    onEdit: ((ProviderConfig) -> ProviderConfig) -> Unit,
+    onKeyEdited: () -> Unit,
+    onPaste: () -> Unit,
+    onOpenGuide: (ProviderPresetHelp) -> Unit,
+    onFetchModels: () -> Unit,
+    onConnect: () -> Unit,
+    onDelete: () -> Unit,
+) {
+    val idle = busy.isEmpty()
+    if (selected.custom) {
+        Field("名称", selected.label, enabled = idle) { value -> onEdit { it.copy(label = value) } }
+    }
+    providerPresetHelp(selected)?.let { help ->
+        Row(
+            Modifier.fillMaxWidth().clip(RoundedCornerShape(RailTheme.controlRadius))
+                .background(RailTheme.accentContainer.copy(alpha = if (RailTheme.dark) 0.5f else 0.6f))
+                .clickable(enabled = idle, role = Role.Button) { onOpenGuide(help) }
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            RailIcon("compass", Modifier.size(18.dp), RailTheme.accentOnContainer)
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                BasicText("还没有密钥？打开向导", style = RailTheme.labelStyle(RailTheme.accentOnContainer).copy(fontWeight = FontWeight.SemiBold))
+                BasicText(help.description, maxLines = 2, overflow = TextOverflow.Ellipsis, style = RailTheme.captionStyle(RailTheme.inkSecondary))
+            }
+            RailIcon("chevron", Modifier.size(16.dp), RailTheme.accentOnContainer)
+        }
+    }
+    Field(
+        label = "API Key",
+        value = selected.key,
+        password = true,
+        enabled = idle,
+        trailingAction = "粘贴",
+        onTrailingAction = onPaste,
+    ) { value -> onKeyEdited(); onEdit { it.copy(key = value.trim()) } }
+    if (keyError) RailStatusPill("密钥无效，请检查后重试", tone = RailTone.DANGER, icon = "circle-x")
+
+    RailGroupRowCompact(
+        title = "模型",
+        value = selected.model.ifBlank { "自动选择" },
+        enabled = idle,
+        loading = busy == "models",
+        onClick = onFetchModels,
+    )
+    RailButton(
+        label = if (busy == "test") "正在连接…" else "连接并使用",
+        onClick = onConnect,
+        modifier = Modifier.fillMaxWidth(),
+        style = RailButtonStyle.PRIMARY,
+        icon = if (busy == "test") "loader" else "zap",
+        enabled = idle,
+    )
+    RailDivider()
+    SettingsSwitchRow("记住 API Key", "加密保存在本机", null, rememberKey, idle, compact = true, onChange = onRememberKey)
+    SettingsSwitchRow(
+        "支持图片输入", "关闭时在本机识别图中文字后发送", null,
+        "image" in selected.inputTypes, idle, compact = true,
+    ) { enabled -> onEdit { it.copy(inputTypes = if (enabled) setOf("text", "image") else setOf("text")) } }
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = 44.dp).clip(RoundedCornerShape(12.dp))
+            .clickable(enabled = idle, role = Role.Button, onClick = onToggleAdvanced),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        BasicText("高级选项", Modifier.weight(1f), style = RailTheme.labelStyle(RailTheme.inkSecondary))
+        val rotation by animateFloatAsState(if (showAdvanced) 180f else 0f, tween(200), label = "adv-chevron")
+        RailIcon("chevron-down", Modifier.size(16.dp).graphicsLayer { rotationZ = rotation }, RailTheme.inkTertiary)
+    }
+    RailReveal(showAdvanced, spacing = 12.dp) {
+        Field("接口地址", selected.baseUrl, enabled = idle) { value -> onEdit { it.withBaseUrl(value) } }
+        Field("模型名称", selected.model, enabled = idle) { value -> onEdit { it.withModel(value) } }
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Box(Modifier.weight(1f)) { Field("最大输出", selected.maxTokens?.toString().orEmpty(), enabled = idle) { value -> onEdit { it.copy(maxTokens = value.toIntOrNull()) } } }
+            Box(Modifier.weight(1f)) { Field("上下文窗口", selected.contextTokens?.toString().orEmpty(), enabled = idle) { value -> onEdit { it.copy(contextTokens = value.toIntOrNull()) } } }
+        }
+        BasicText("接口协议", style = RailTheme.labelStyle(RailTheme.inkSecondary))
+        RailSegmented(
+            options = listOf("auto" to "自动", "chat_completions" to "Chat", "responses" to "Responses"),
+            selected = selected.api,
+            onSelect = { value -> onEdit { it.copy(api = value) } },
+            enabled = idle,
+        )
+        RailButton("移除此服务商", onDelete, Modifier.fillMaxWidth(), style = RailButtonStyle.DANGER, icon = "trash", compact = true, enabled = idle)
+    }
+}
+
+@Composable
+private fun RailGroupRowCompact(title: String, value: String, enabled: Boolean, loading: Boolean, onClick: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = 52.dp).clip(RoundedCornerShape(RailTheme.controlRadius))
+            .background(RailTheme.surfaceVariant)
+            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+            .semantics { contentDescription = "选择模型，当前 $value" }
+            .padding(horizontal = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        BasicText(title, style = RailTheme.labelStyle(RailTheme.inkSecondary))
+        BasicText(value, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis,
+            style = RailTheme.bodyStyle().copy(fontWeight = FontWeight.Medium, textAlign = TextAlign.End))
+        RailIcon(if (loading) "loader" else "chevron", Modifier.size(16.dp), RailTheme.inkTertiary)
+    }
+}
+
+/** Whole-row switch: tap anywhere on the row toggles. */
+@Composable
+internal fun SettingsSwitchRow(
+    title: String,
+    subtitle: String?,
+    icon: String?,
+    checked: Boolean,
+    enabled: Boolean,
+    compact: Boolean = false,
+    onChange: (Boolean) -> Unit,
+) {
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = if (compact) 48.dp else 56.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .toggleable(value = checked, enabled = enabled, role = Role.Switch, onValueChange = onChange)
+            .padding(horizontal = if (compact) 0.dp else 16.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        if (icon != null) RailRowGlyph(icon)
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            BasicText(title, style = RailTheme.bodyStyle().copy(fontWeight = FontWeight.Medium))
+            if (!subtitle.isNullOrBlank()) BasicText(subtitle, style = RailTheme.captionStyle())
+        }
+        SettingsSwitch(checked, enabled, onChange)
     }
 }

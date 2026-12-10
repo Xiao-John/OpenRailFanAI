@@ -16,6 +16,7 @@ internal class MainPageNavigation private constructor(entries: List<MainPage>) {
     private val entries = entries.toList()
     val current: MainPage get() = entries.last()
     val canGoBack: Boolean get() = entries.size > 1
+    val depth: Int get() = entries.size
 
     fun navigateTo(page: MainPage): MainPageNavigation =
         if (page == current) this else MainPageNavigation(entries + page)

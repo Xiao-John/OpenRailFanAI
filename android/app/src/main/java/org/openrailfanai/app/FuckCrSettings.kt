@@ -77,7 +77,7 @@ internal fun FuckCrSettingsSection(baseUrl: String) {
     LaunchedEffect(baseUrl) { busy = true; try { refresh() } finally { busy = false } }
 
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        RailSectionHeader("车次规则兼容")
+        RailSectionHeader("车次规则")
         RailCard(contentPadding = PaddingValues(16.dp)) {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 val status = confirmed
@@ -106,7 +106,7 @@ internal fun FuckCrSettingsSection(baseUrl: String) {
                     title = "车次规则兼容",
                     icon = "train",
                     tone = RailTone.WARNING,
-                    subtitle = "字母升官，代码加班。",
+                    subtitle = "让旧车次与 2026 新编号互通",
                 )
 
                 RailStatusPill(

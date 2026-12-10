@@ -36,24 +36,23 @@ class ComposeChatUsabilityTest {
         compose.onNodeWithText("检查模型设置").assertIsDisplayed()
     }
 
-    @Test fun emptyChatExamplesFillDraftAndSettingsReplacesBack() {
-        var settings = 0
+    @Test fun emptyChatIsMinimalAndSidebarReplacesBack() {
+        var sidebar = 0
         var submits = 0
         compose.setContent {
             UsabilityCaptureRoot {
                 var draft by remember { mutableStateOf("") }
                 MainChatScreen("", true, ChatUiState(), emptyList(), draft,
-                    { draft = it }, {}, null, {}, { submits++ }, {}, {}, { _, _, _ -> }, {},
-                    { settings++ }, onFollowup = { draft = it }, applySystemInsets = false)
+                    { draft = it }, {}, null, {}, { submits++ }, {}, {}, { _, _, _ -> }, { sidebar++ },
+                    {}, onFollowup = { draft = it }, applySystemInsets = false)
             }
         }
         compose.onNodeWithTag("chat-welcome").assertIsDisplayed()
         compose.onNodeWithTag("usability-capture-root").logUsabilityCapture("chat-empty-home")
-        compose.onNodeWithTag("welcome-查时刻").performClick()
-        compose.onNodeWithTag("main-input-field").assertTextContains("G1 今天的时刻表")
+        compose.onNodeWithTag("welcome-查时刻").assertDoesNotExist()
         assertEquals(0, submits)
-        compose.onNodeWithContentDescription("设置").performClick()
-        assertEquals(1, settings)
+        compose.onNodeWithTag("main-sidebar-control").performClick()
+        assertEquals(1, sidebar)
         compose.onNodeWithTag("main-back-control").assertDoesNotExist()
     }
 

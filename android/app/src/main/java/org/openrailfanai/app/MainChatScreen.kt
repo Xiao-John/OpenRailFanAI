@@ -3,6 +3,8 @@ package org.openrailfanai.app
 import androidx.compose.ui.draw.clip
 
 import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -727,7 +729,7 @@ internal fun MainChatScreen(
             ) {
                 RailIconTile("sparkles", tone = RailTone.VIOLET, size = 30.dp, iconSize = 15.dp)
                 Column(Modifier.weight(1f).padding(vertical = 4.dp)) {
-                    BasicText("已附带页面上下文", style = RailTheme.captionStyle(RailTheme.accentOnContainer).copy(fontWeight = FontWeight.SemiBold))
+                    BasicText("附带页面内容", style = RailTheme.captionStyle(RailTheme.accentOnContainer).copy(fontWeight = FontWeight.SemiBold))
                     BasicText(ctx.summary, maxLines = 1, overflow = TextOverflow.Ellipsis, style = RailTheme.cardBodyStyle(RailTheme.inkPrimary))
                 }
                 RailIconButton(
@@ -756,7 +758,7 @@ internal fun MainChatScreen(
                 RailIconTile(if (attachment.image) "image" else "file", tone = RailTone.INFO, size = 32.dp, iconSize = 16.dp)
                 Column(Modifier.weight(1f).padding(vertical = 4.dp)) {
                     BasicText(attachment.name, maxLines = 1, overflow = TextOverflow.Ellipsis, style = RailTheme.labelStyle(RailTheme.inkPrimary))
-                    BasicText("${if (attachment.image) "图片" else "文档"} · ${attachment.sizeLabel} · 发送后处理", style = RailTheme.captionStyle(RailTheme.inkSecondary))
+                    BasicText("${if (attachment.image) "图片" else "文档"} · ${attachment.sizeLabel}", style = RailTheme.captionStyle(RailTheme.inkSecondary))
                 }
                 RailIconButton(
                     icon = "close",
@@ -809,13 +811,30 @@ internal fun MainChatScreen(
                     .semantics { contentDescription = "消息输入框" }.testTag("main-input-field"),
                 decorationBox = { inner ->
                     if (input.isEmpty()) BasicText(
-                        if (messages.isEmpty()) "向${assistantProfile.name}提问…" else "继续和${assistantProfile.name}聊…",
+                        if (messages.isEmpty()) "问点什么…" else "继续追问…",
                         Modifier.testTag("main-input-placeholder"),
                         style = RailTheme.bodyStyle(RailTheme.inkTertiary),
                     )
                     inner()
                 },
             )
+            val thinkingBg by animateColorAsState(if (thinkingEnabled) RailTheme.violetContainer else Color.Transparent, tween(180), label = "thinking-bg")
+            Row(
+                Modifier.heightIn(min = 44.dp)
+                    .clip(CircleShape)
+                    .background(thinkingBg)
+                    .toggleable(value = thinkingEnabled, enabled = true, role = Role.Switch, onValueChange = onThinkingEnabledChange)
+                    .semantics { contentDescription = if (thinkingEnabled) "深度思考：开" else "深度思考：关" }
+                    .testTag("thinking-enabled-control")
+                    .padding(horizontal = if (thinkingEnabled) 10.dp else 12.dp),
+                verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                RailIcon("sparkles", Modifier.size(18.dp), if (thinkingEnabled) RailTheme.violet else RailTheme.inkTertiary)
+                androidx.compose.animation.AnimatedVisibility(thinkingEnabled) {
+                    BasicText("思考", style = RailTheme.labelStyle(RailTheme.violet).copy(fontWeight = FontWeight.SemiBold))
+                }
+            }
             val sendEnabled = if (chatState.busy) true else connected && input.isNotBlank()
             val sendBg = when {
                 chatState.busy -> RailTheme.danger
@@ -844,19 +863,6 @@ internal fun MainChatScreen(
                 )
             }
         }
-        Row(
-            Modifier.fillMaxWidth().heightIn(min = 44.dp).padding(start = 6.dp, top = 2.dp)
-                .clip(RoundedCornerShape(10.dp))
-                .toggleable(value = thinkingEnabled, enabled = true, role = Role.Switch, onValueChange = onThinkingEnabledChange)
-                .testTag("thinking-enabled-control"),
-            verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            RailIcon("sparkles", Modifier.size(15.dp), if (thinkingEnabled) RailTheme.violet else RailTheme.inkTertiary)
-            BasicText("思考", style = RailTheme.labelStyle(if (thinkingEnabled) RailTheme.inkPrimary else RailTheme.inkSecondary))
-            Spacer(Modifier.width(2.dp))
-            SettingsSwitch(thinkingEnabled, true, onThinkingEnabledChange)
-        }
         RailReveal(showImport && onImportAttachment != null, modifier = Modifier.fillMaxWidth()) {
             AttachmentImportPanel(
                 cameraAvailable = onTakePhoto != null,
@@ -865,13 +871,7 @@ internal fun MainChatScreen(
                 onFile = { showImport = false; onImportAttachment?.invoke(false) },
             )
         }
-        if (chatState.busy) Box(Modifier.fillMaxWidth().padding(bottom = 4.dp), contentAlignment = androidx.compose.ui.Alignment.Center) {
-            BasicText(
-                "可停止生成，已返回内容会保留",
-                Modifier.testTag("query-preserve-note"),
-                style = RailTheme.captionStyle(RailTheme.inkTertiary),
-            )
-        }
+        Spacer(Modifier.height(10.dp))
       }
     }
 
@@ -978,7 +978,7 @@ private fun AttachmentImportPanel(cameraAvailable: Boolean, onCamera: () -> Unit
             AttachmentImportAction("文件", "paperclip", RailTone.ACCENT, "attachment-file", Modifier.weight(1f), true, onFile)
         }
         BasicText(
-            "每次一份，最大 8 MiB；选好后可编辑问题，发送后处理。关闭“图片”开关时仅在端侧识字。",
+            "一次一份，最大 8 MiB。模型不支持看图时，会在本机识别图中文字。",
             style = RailTheme.captionStyle(RailTheme.inkTertiary),
         )
     }

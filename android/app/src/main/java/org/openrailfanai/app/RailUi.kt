@@ -1,7 +1,9 @@
 package org.openrailfanai.app
 
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -70,21 +72,25 @@ fun RailTone.colors(): Pair<Color, Color> = when (this) {
     RailTone.VIOLET -> RailTheme.violetContainer to RailTheme.violet
 }
 
-/** Soft elevation in light mode; hairline outline in dark mode where shadows disappear. */
+/** Flat tonal planes by default; only floating layers (level ≥ 2) cast a soft shadow. */
 fun Modifier.railElevation(shape: Shape, level: Int = 1): Modifier {
-    val elevation = when (level) { 0 -> 0.dp; 1 -> 2.dp; 2 -> 8.dp; else -> 16.dp }
-    return if (RailTheme.dark || level == 0) {
-        this.border(0.75.dp, RailTheme.outlineSubtle, shape)
-    } else {
-        this.shadow(elevation, shape, clip = false, ambientColor = RailTheme.shadowColor, spotColor = RailTheme.shadowColor)
+    val elevation = when (level) { 0, 1 -> 0.dp; 2 -> 10.dp; else -> 20.dp }
+    return when {
+        RailTheme.dark -> this.border(0.75.dp, RailTheme.outlineSubtle, shape)
+        level <= 1 -> this
+        else -> this.shadow(elevation, shape, clip = false, ambientColor = RailTheme.shadowColor, spotColor = RailTheme.shadowColor)
     }
 }
 
-/** Short press feedback (scale 0.97) — finite, no looping motion. */
+/** Springy press feedback (scale 0.96) — finite, no looping motion. */
 @Composable
 fun Modifier.railPressScale(interaction: MutableInteractionSource): Modifier {
     val pressed by interaction.collectIsPressedAsState()
-    val scale by animateFloatAsState(if (pressed) 0.97f else 1f, tween(110), label = "press-scale")
+    val scale by animateFloatAsState(
+        if (pressed) 0.96f else 1f,
+        spring(dampingRatio = 0.6f, stiffness = Spring.StiffnessMedium),
+        label = "press-scale",
+    )
     return graphicsLayer { scaleX = scale; scaleY = scale }
 }
 
@@ -154,7 +160,7 @@ fun RailSectionHeader(
     actionLabel: String? = null,
     onAction: (() -> Unit)? = null,
 ) {
-    Row(modifier.fillMaxWidth().heightIn(min = 32.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(modifier.fillMaxWidth().heightIn(min = 36.dp).padding(start = 12.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
         BasicText(title, Modifier.weight(1f), style = RailTheme.overlineStyle())
         if (actionLabel != null && onAction != null) {
             Box(
@@ -418,5 +424,115 @@ fun RailStat(value: String, label: String, modifier: Modifier = Modifier, valueC
     Column(modifier, verticalArrangement = Arrangement.spacedBy(2.dp)) {
         BasicText(value, maxLines = 1, style = RailTheme.heroTimeStyle(valueColor).copy(fontSize = androidx.compose.ui.unit.TextUnit(22f, androidx.compose.ui.unit.TextUnitType.Sp)))
         BasicText(label, maxLines = 1, style = RailTheme.captionStyle())
+    }
+}
+
+/**
+ * Inset grouped list: one rounded sheet, rows separated by hairlines inset past the leading icon.
+ * Used by Settings and the sidebar so every list in the app shares one rhythm.
+ */
+@Composable
+fun RailGroup(
+    modifier: Modifier = Modifier,
+    title: String? = null,
+    footer: String? = null,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        if (!title.isNullOrBlank()) {
+            BasicText(title, Modifier.padding(start = 12.dp, top = 10.dp), style = RailTheme.overlineStyle())
+        }
+        val shape = RoundedCornerShape(RailTheme.cardRadius)
+        Column(
+            Modifier.fillMaxWidth().railElevation(shape, 1).clip(shape).background(RailTheme.surface).padding(vertical = 4.dp),
+            content = content,
+        )
+        if (!footer.isNullOrBlank()) {
+            BasicText(footer, Modifier.padding(horizontal = 16.dp), style = RailTheme.captionStyle(RailTheme.inkTertiary))
+        }
+    }
+}
+
+/** Monochrome leading glyph for grouped rows: quieter than tinted tiles. */
+@Composable
+fun RailRowGlyph(icon: String, tint: Color = RailTheme.inkSecondary) {
+    Box(Modifier.size(28.dp), contentAlignment = Alignment.Center) { RailIcon(icon, Modifier.size(20.dp), tint) }
+}
+
+/** Grouped row: glyph + title/subtitle + value/chevron. */
+@Composable
+fun RailGroupRow(
+    title: String,
+    modifier: Modifier = Modifier,
+    icon: String? = null,
+    iconTint: Color = RailTheme.inkSecondary,
+    subtitle: String? = null,
+    value: String? = null,
+    titleColor: Color = RailTheme.inkPrimary,
+    onClick: (() -> Unit)? = null,
+    tag: String? = null,
+    trailing: (@Composable RowScope.() -> Unit)? = null,
+) {
+    var m = modifier.fillMaxWidth().heightIn(min = 54.dp)
+    if (onClick != null) m = m.clickable(role = Role.Button, onClick = onClick)
+    if (tag != null) m = m.testTag(tag)
+    Row(
+        m.padding(horizontal = 16.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        if (icon != null) RailRowGlyph(icon, iconTint)
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            BasicText(title, maxLines = 1, overflow = TextOverflow.Ellipsis, style = RailTheme.bodyStyle(titleColor).copy(fontWeight = FontWeight.Medium))
+            if (!subtitle.isNullOrBlank()) BasicText(subtitle, maxLines = 2, overflow = TextOverflow.Ellipsis, style = RailTheme.captionStyle())
+        }
+        if (!value.isNullOrBlank()) BasicText(value, maxLines = 1, overflow = TextOverflow.Ellipsis, style = RailTheme.labelStyle(RailTheme.inkTertiary).copy(fontWeight = FontWeight.Normal))
+        when {
+            trailing != null -> trailing()
+            onClick != null -> RailIcon("chevron", Modifier.size(16.dp), RailTheme.inkTertiary)
+        }
+    }
+}
+
+/** Hairline between grouped rows, inset to align with text when rows carry glyphs. */
+@Composable
+fun RailGroupDivider(withIcon: Boolean = true) {
+    RailDivider(Modifier.padding(end = 16.dp), inset = if (withIcon) 58.dp else 16.dp)
+}
+
+/** Segmented control: sliding thumb on a sunken track. */
+@Composable
+fun RailSegmented(
+    options: List<Pair<String, String>>,
+    selected: String,
+    onSelect: (String) -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+) {
+    val shape = RoundedCornerShape(14.dp)
+    Row(
+        modifier.fillMaxWidth().heightIn(min = 44.dp).clip(shape).background(RailTheme.surfaceVariant).padding(3.dp),
+        horizontalArrangement = Arrangement.spacedBy(3.dp),
+    ) {
+        options.forEach { (id, label) ->
+            val active = id == selected
+            val bg by animateColorAsState(if (active) RailTheme.surfaceRaised else RailTheme.surfaceVariant, tween(180), label = "seg-bg")
+            val inner = RoundedCornerShape(11.dp)
+            Box(
+                Modifier.weight(1f).heightIn(min = 38.dp)
+                    .then(if (active && !RailTheme.dark) Modifier.shadow(2.dp, inner, ambientColor = RailTheme.shadowColor, spotColor = RailTheme.shadowColor) else Modifier)
+                    .clip(inner).background(bg)
+                    .clickable(enabled = enabled, role = Role.Tab) { onSelect(id) }
+                    .semantics { this.selected = active },
+                contentAlignment = Alignment.Center,
+            ) {
+                BasicText(
+                    label,
+                    maxLines = 1,
+                    style = RailTheme.labelStyle(if (active) RailTheme.inkPrimary else RailTheme.inkSecondary)
+                        .copy(fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium),
+                )
+            }
+        }
     }
 }

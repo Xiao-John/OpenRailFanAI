@@ -148,7 +148,7 @@ fun HistoryScreen(
                         RailIcon("train-logo", Modifier.size(18.dp), RailTheme.accent)
                     }
                     BasicText(
-                        "RailFanAI",
+                        "OpenRailFanAI",
                         Modifier.weight(1f).testTag("history-title"),
                         style = RailTheme.headlineStyle(RailTheme.inkPrimary).copy(fontWeight = FontWeight.Bold),
                     )
@@ -166,6 +166,16 @@ fun HistoryScreen(
                         RailIcon("close", Modifier.size(20.dp).testTag("history-close-control"), RailTheme.inkSecondary, "history-close-icon")
                     }
                 }
+
+                // Primary action: start a fresh conversation
+                RailButton(
+                    label = "新对话",
+                    onClick = onCreate,
+                    modifier = Modifier.fillMaxWidth().padding(bottom = 10.dp),
+                    style = RailButtonStyle.PRIMARY,
+                    icon = "plus",
+                    tag = "history-create",
+                )
 
                 // Search bar
                 val searchShape = RoundedCornerShape(RailTheme.controlRadius)
@@ -241,7 +251,7 @@ fun HistoryScreen(
                                     style = RailTheme.bodyStyle(RailTheme.inkPrimary).copy(fontWeight = FontWeight.Medium),
                                 )
                                 BasicText(
-                                    "名字、头像与 personality.md",
+                                    "名字、头像与人格",
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                     style = RailTheme.captionStyle(),
@@ -264,7 +274,7 @@ fun HistoryScreen(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(12.dp),
                         ) {
-                            RailIconTile("memory", tone = RailTone.VIOLET, size = 34.dp, iconSize = 17.dp)
+                            RailRowGlyph("memory")
                             BasicText(
                                 "记忆",
                                 Modifier.weight(1f),
@@ -287,7 +297,7 @@ fun HistoryScreen(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(12.dp),
                         ) {
-                            RailIconTile("repeat", tone = RailTone.ACCENT, size = 34.dp, iconSize = 17.dp)
+                            RailRowGlyph("repeat")
                             BasicText(
                                 "新旧车次互查",
                                 Modifier.weight(1f),
@@ -295,36 +305,18 @@ fun HistoryScreen(
                                 overflow = TextOverflow.Ellipsis,
                                 style = RailTheme.bodyStyle(RailTheme.inkPrimary).copy(fontWeight = FontWeight.Medium),
                             )
-                            RailStatusPill("CR 2026", tone = RailTone.ACCENT)
+                            RailStatusPill("CR 2026", tone = RailTone.NEUTRAL)
                         }
                     }
 
                     RailDivider()
 
-                    // Section header: 最近对话 + 新建按钮
-                    Row(
-                        Modifier.fillMaxWidth().padding(start = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        BasicText(
-                            "最近对话",
-                            Modifier.weight(1f),
-                            style = RailTheme.overlineStyle(RailTheme.inkTertiary),
-                        )
-                        Box(
-                            Modifier.size(44.dp)
-                                .clip(CircleShape)
-                                .clickable(role = Role.Button, onClick = onCreate)
-                                .semantics {
-                                    contentDescription = "新建对话"
-                                    role = Role.Button
-                                }
-                                .testTag("history-create"),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            RailIcon("plus", Modifier.size(20.dp), RailTheme.inkSecondary)
-                        }
-                    }
+                    // Section header
+                    BasicText(
+                        "最近对话",
+                        Modifier.padding(start = 8.dp),
+                        style = RailTheme.overlineStyle(RailTheme.inkTertiary),
+                    )
 
                     // Grouped conversation list
                     groups.forEach { (label, items) ->
@@ -405,7 +397,7 @@ fun HistoryScreen(
 
                     if (conversations.isEmpty()) {
                         BasicText(
-                            if (query.isBlank()) "还没有对话，开始聊聊吧" else "没有匹配的对话",
+                            if (query.isBlank()) "还没有对话" else "没有匹配的对话",
                             Modifier.padding(horizontal = 8.dp, vertical = 12.dp),
                             style = RailTheme.cardBodyStyle(RailTheme.inkTertiary),
                         )
@@ -432,16 +424,9 @@ fun HistoryScreen(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
-                        Box(
-                            Modifier.size(32.dp)
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(RailTheme.surfaceVariant),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            RailIcon("settings", Modifier.size(17.dp), RailTheme.inkSecondary, "history-settings-icon")
-                        }
+                        RailRowGlyph("settings")
                         BasicText(
-                            "模型与设置",
+                            "设置",
                             Modifier.testTag("history-settings-label"),
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,

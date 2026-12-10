@@ -5,7 +5,7 @@ from importlib import resources
 from string import Template
 
 VERSION = '2.0.0'
-REVISION = 9
+REVISION = 10
 MAIN_ORDER = tuple('main/' + name + '.md' for name in (
     'identity', 'conversation', 'tools', 'railway_facts', 'rail_lore', 'memory', 'boundaries', 'examples'))
 # Resource paths and template variables are developer-owned. Never enumerate a

@@ -26,27 +26,28 @@ object RailTheme {
     val dark: Boolean get() = NativeColors.dark
 
     // ---- Surfaces: layered tonal planes; cards separate by tone + soft shadow, not grids. ----
-    val canvas: Color get() = if (dark) Color(0xFF0A0D12) else Color(0xFFF3F4F7)
-    val surface: Color get() = if (dark) Color(0xFF131820) else Color(0xFFFFFFFF)
-    val surfaceVariant: Color get() = if (dark) Color(0xFF1B212B) else Color(0xFFF0F2F5)
-    val surfaceSunken: Color get() = if (dark) Color(0xFF0F131A) else Color(0xFFE9ECF1)
-    val surfaceRaised: Color get() = if (dark) Color(0xFF19202A) else Color(0xFFFFFFFF)
-    val outlineSubtle: Color get() = if (dark) Color(0xFF232B37) else Color(0xFFE6E9EE)
-    val outlineStrong: Color get() = if (dark) Color(0xFF344052) else Color(0xFFD2D8E0)
-    val scrim: Color get() = if (dark) Color(0x99000000) else Color(0x66101828)
+    // Light: soft porcelain canvas with pure white sheets. Dark: near-black graphite, no blue cast.
+    val canvas: Color get() = if (dark) Color(0xFF0B0C0E) else Color(0xFFF5F5F7)
+    val surface: Color get() = if (dark) Color(0xFF16171A) else Color(0xFFFFFFFF)
+    val surfaceVariant: Color get() = if (dark) Color(0xFF1F2024) else Color(0xFFF0F1F4)
+    val surfaceSunken: Color get() = if (dark) Color(0xFF111215) else Color(0xFFE9EAEE)
+    val surfaceRaised: Color get() = if (dark) Color(0xFF1C1D21) else Color(0xFFFFFFFF)
+    val outlineSubtle: Color get() = if (dark) Color(0xFF26282D) else Color(0xFFE8E9ED)
+    val outlineStrong: Color get() = if (dark) Color(0xFF383B42) else Color(0xFFD5D7DD)
+    val scrim: Color get() = if (dark) Color(0x99000000) else Color(0x52101218)
 
     // ---- Ink ----
-    val inkPrimary: Color get() = if (dark) Color(0xFFEAEFF6) else Color(0xFF0D1321)
-    val inkSecondary: Color get() = if (dark) Color(0xFF9BA7B9) else Color(0xFF4E5A6D)
-    val inkTertiary: Color get() = if (dark) Color(0xFF6B778A) else Color(0xFF8590A2)
+    val inkPrimary: Color get() = if (dark) Color(0xFFEDEEF0) else Color(0xFF111215)
+    val inkSecondary: Color get() = if (dark) Color(0xFFA2A5AD) else Color(0xFF51545C)
+    val inkTertiary: Color get() = if (dark) Color(0xFF6E717A) else Color(0xFF8E9199)
     val onAccent: Color get() = Color.White
 
-    // ---- Brand: CR rail blue, confident but calm. ----
-    val accent: Color get() = if (dark) Color(0xFF7398FF) else Color(0xFF2458E6)
-    val accentStrong: Color get() = if (dark) Color(0xFF9AB5FF) else Color(0xFF1A44BF)
-    val accentFill: Color get() = if (dark) Color(0xFF3F6BF0) else Color(0xFF2458E6)
-    val accentContainer: Color get() = if (dark) Color(0xFF18243F) else Color(0xFFE8EEFD)
-    val accentOnContainer: Color get() = if (dark) Color(0xFFB7CBFF) else Color(0xFF1A44BF)
+    // ---- Brand: one confident rail blue, used sparingly. ----
+    val accent: Color get() = if (dark) Color(0xFF7DA2FF) else Color(0xFF1F5BFF)
+    val accentStrong: Color get() = if (dark) Color(0xFFA6C0FF) else Color(0xFF1546CC)
+    val accentFill: Color get() = if (dark) Color(0xFF3D6DFF) else Color(0xFF1F5BFF)
+    val accentContainer: Color get() = if (dark) Color(0xFF1A2440) else Color(0xFFEAF0FF)
+    val accentOnContainer: Color get() = if (dark) Color(0xFFB9CCFF) else Color(0xFF1546CC)
 
     // ---- Signal tones ----
     val positive: Color get() = if (dark) Color(0xFF41CC8F) else Color(0xFF0E8657)
@@ -61,11 +62,11 @@ object RailTheme {
     val violetContainer: Color get() = if (dark) Color(0xFF261D45) else Color(0xFFF0EBFE)
 
     // ---- Shape scale ----
-    val cardRadius = 20.dp
-    val tileRadius = 14.dp
-    val controlRadius = 14.dp
+    val cardRadius = 22.dp
+    val tileRadius = 12.dp
+    val controlRadius = 16.dp
     val badgeRadius = 8.dp
-    val composerRadius = 26.dp
+    val composerRadius = 28.dp
     val sheetRadius = 28.dp
 
     // ---- Spacing scale ----
@@ -78,7 +79,7 @@ object RailTheme {
     val space6 = 24.dp
 
     /** Ambient shadow tint; dark mode uses hairline outlines instead of shadow. */
-    val shadowColor: Color get() = if (dark) Color(0x00000000) else Color(0x1A1B2A4A)
+    val shadowColor: Color get() = if (dark) Color(0x00000000) else Color(0x14101218)
 
     // ---- Type scale (tabular numerals wherever times/fares/codes align). ----
     fun displayStyle(color: Color = inkPrimary) = TextStyle(
@@ -115,8 +116,8 @@ object RailTheme {
 
     fun bodyStyle(color: Color = inkPrimary) = TextStyle(
         color = color,
-        fontSize = 15.5.sp,
-        lineHeight = 24.sp,
+        fontSize = 15.sp,
+        lineHeight = 23.sp,
         fontWeight = FontWeight.Normal,
     )
 
@@ -152,10 +153,10 @@ object RailTheme {
     /** Small uppercase-feeling section label (Chinese stays as-is; Latin gets tracking). */
     fun overlineStyle(color: Color = inkTertiary) = TextStyle(
         color = color,
-        fontSize = 12.sp,
-        lineHeight = 16.sp,
-        fontWeight = FontWeight.SemiBold,
-        letterSpacing = 0.6.sp,
+        fontSize = 13.sp,
+        lineHeight = 18.sp,
+        fontWeight = FontWeight.Medium,
+        letterSpacing = 0.4.sp,
     )
 
     /** Resolves CR 2026 speed-tier badge (background, foreground) from tier key or train code prefix. */

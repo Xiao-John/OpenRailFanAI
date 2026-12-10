@@ -1,5 +1,6 @@
 package org.openrailfanai.app
 
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -31,6 +32,7 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
@@ -73,7 +75,7 @@ import java.util.concurrent.Executors
 class MainComposeActivity : ComponentActivity(), BackendService.Listener {
     private var status by mutableStateOf("等待设备内服务…")
     private var input by mutableStateOf("")
-    private var thinkingEnabled by mutableStateOf(false)
+    private var thinkingEnabled by mutableStateOf(true)
     private val stateMachine = ChatStateMachine()
     private var chatState by mutableStateOf(stateMachine.state)
     private var connectedPort by mutableStateOf(0)
@@ -157,7 +159,13 @@ class MainComposeActivity : ComponentActivity(), BackendService.Listener {
             }
             if (!backendReady) {
                 StartupSplashScreen(errorDetail = startupFailedDetail)
-            } else when (pageNavigation.current) {
+            } else AnimatedContent(
+                targetState = pageNavigation,
+                modifier = Modifier.fillMaxSize().background(RailTheme.canvas),
+                transitionSpec = { RailMotion.pageTransition(forward = targetState.depth >= initialState.depth) },
+                contentKey = { nav -> if (nav.current == MainPage.HISTORY) MainPage.CHAT else nav.current },
+                label = "main-page",
+            ) { nav -> when (nav.current) {
                 MainPage.RAIL_CODE_LOOKUP -> {
                     RailCodeLookupScreen(
                         baseUrl = if (connectedPort > 0) "http://127.0.0.1:$connectedPort" else null,
@@ -266,7 +274,7 @@ class MainComposeActivity : ComponentActivity(), BackendService.Listener {
                 val railLogRepo = androidx.compose.runtime.remember(baseUrl) { RailLogRepository(this@MainComposeActivity, baseUrl) }
                 Column(Modifier.fillMaxSize().background(RailTheme.canvas).windowInsetsPadding(WindowInsets.safeDrawing).imePadding()) {
                 Box(Modifier.weight(1f).fillMaxWidth()) {
-                when (activeTab) {
+                AnimatedContent(activeTab, Modifier.fillMaxSize(), transitionSpec = { RailMotion.tabTransition() }, label = "workspace-tab") { tab -> when (tab) {
                 WorkspaceTab.CHAT -> key(conversationId) { MainChatScreen(
                 status = status,
                 connected = connectedPort > 0,
@@ -373,9 +381,16 @@ class MainComposeActivity : ComponentActivity(), BackendService.Listener {
                     },
                     applySystemInsets = false,
                 )
+                } }
                 }
+                val imeVisible = WindowInsets.ime.getBottom(androidx.compose.ui.platform.LocalDensity.current) > 0
+                AnimatedVisibility(
+                    !imeVisible,
+                    enter = androidx.compose.animation.expandVertically(RailMotion.sizeSpring) + fadeIn(tween(180)),
+                    exit = androidx.compose.animation.shrinkVertically(RailMotion.sizeSpring) + fadeOut(tween(120)),
+                ) {
+                    WorkspaceBottomBar(selected = activeTab, onSelect = { activeTab = it })
                 }
-                WorkspaceBottomBar(selected = activeTab, onSelect = { activeTab = it })
                 }
                 selectedTrainChip?.let { code ->
                     TrainChipSheet(
@@ -484,7 +499,7 @@ class MainComposeActivity : ComponentActivity(), BackendService.Listener {
                     )
                 }
                 }
-            }
+            } }
         }
         }
         val intent = Intent(this, BackendService::class.java)
@@ -1094,17 +1109,21 @@ private fun StartupSplashScreen(errorDetail: String?) {
         } else {
             Column(
                 horizontalAlignment = androidx.compose.ui.Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(20.dp),
+                verticalArrangement = Arrangement.spacedBy(18.dp),
+                modifier = Modifier.railEntrance(),
             ) {
-                RailIcon("train-logo", Modifier.size(96.dp), RailTheme.accent)
+                RailIcon("train-logo", Modifier.size(84.dp), RailTheme.accent)
+                BasicText(
+                    text = "OpenRailFanAI",
+                    style = RailTheme.headlineStyle(RailTheme.inkPrimary).copy(fontWeight = androidx.compose.ui.text.font.FontWeight.Bold),
+                )
                 BasicText(
                     text = "让铁路出行更简单",
                     style = TextStyle(
-                        color = RailTheme.inkSecondary,
-                        fontSize = 18.sp,
-                        lineHeight = 26.sp,
-                        fontWeight = androidx.compose.ui.text.font.FontWeight.Medium,
-                        letterSpacing = 1.2.sp,
+                        color = RailTheme.inkTertiary,
+                        fontSize = 14.sp,
+                        lineHeight = 20.sp,
+                        letterSpacing = 2.sp,
                     ),
                 )
             }

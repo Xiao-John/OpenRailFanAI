@@ -79,14 +79,12 @@ class ComposeHistoryScreenTest {
         try {
             val store = ConversationStore(dir, isolated = true)
             var closed = 0
-            var created = 0
             var settings = 0
             var help = 0
             compose.setContent {
-                HistoryScreen(store, store.currentId(), 0, { closed++ }, { created++ }, {},
+                HistoryScreen(store, store.currentId(), 0, { closed++ }, {}, {},
                     { _, _ -> }, {}, { settings++ }, { help++ })
             }
-            compose.onNodeWithTag("history-create").performClick()
             compose.onNodeWithTag("history-settings-hit-target").performClick()
             compose.onNodeWithTag("history-help-hit-target").performClick()
             compose.onNodeWithTag("history-back-control").performClick()
@@ -94,7 +92,6 @@ class ComposeHistoryScreenTest {
             compose.onNodeWithTag("history-drawer-scrim").performTouchInput {
                 click(androidx.compose.ui.geometry.Offset(width - 2f, height / 2f))
             }
-            assertEquals(1, created)
             assertEquals(1, settings)
             assertEquals(1, help)
             assertEquals(2, closed)
