@@ -83,6 +83,38 @@ def test_shortest_route_avoids_freight_and_computes_mileage():
         assert res["route"][-1]["telecode"] == "AOH"
 
 
+def test_shortest_route_keeps_arrivals_on_different_lines():
+    with tempfile.TemporaryDirectory() as td:
+        db = Path(td) / "dict.db"
+        conn = sqlite3.connect(str(db))
+        try:
+            conn.executescript(rail_graph.SCHEMA)
+            conn.executemany(
+                "INSERT INTO rail_graph_node VALUES (?, 0, 0, ?, NULL)",
+                [(1, "A"), (2, "J"), (3, "K"), (4, "B")],
+            )
+            conn.executemany(
+                "INSERT INTO rail_graph_edge VALUES (?, ?, ?, ?, 0, 0, 0)",
+                [
+                    (1, 2, 1.0, "Red"),
+                    (1, 3, 1.25, "Blue"),
+                    (3, 2, 0.75, "Blue"),
+                    (2, 4, 1.0, "Blue"),
+                ],
+            )
+            conn.commit()
+        finally:
+            conn.close()
+
+        # Red reaches J more cheaply, but switching to Blue at J adds 3.
+        # Staying on Blue has weighted cost 3 instead of 5.
+        result = rail_graph.shortest_route("A", "B", db_path=db)
+        assert result is not None
+        assert [row["station"] for row in result["route"]] == ["A", "K", "J", "B"]
+        assert result["lines"] == ["Blue"]
+        assert result["total_km"] == 3.0
+
+
 def test_station_suffix_normalization():
     with tempfile.TemporaryDirectory() as td:
         db = Path(td) / "dict.db"
@@ -136,6 +168,7 @@ def test_rail_line_tool_uses_local_graph():
 
 if __name__ == "__main__":
     test_shortest_route_avoids_freight_and_computes_mileage()
+    test_shortest_route_keeps_arrivals_on_different_lines()
     test_station_suffix_normalization()
     test_local_line_stations_slice_and_reverse()
     test_rail_line_tool_uses_local_graph()
