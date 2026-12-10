@@ -3,8 +3,9 @@ from __future__ import annotations
 
 import asyncio
 from typing import Optional
-from fastapi import APIRouter, Body, HTTPException, Query, Request
+from fastapi import APIRouter, Body, HTTPException, Query, Request, Response
 from app.agent_v2 import tools
+from app.data import data_export
 
 router = APIRouter(tags=['workbench'])
 
@@ -67,3 +68,74 @@ async def capability(name: str, request: Request, arguments: dict = Body(...),
         with session_context(session_id):
             return await invoke(name, arguments)
     return await invoke(name, arguments)
+
+
+@router.get('/data-export/datasets')
+async def list_export_datasets():
+    return {'datasets': await asyncio.to_thread(data_export.list_datasets)}
+
+
+@router.post('/data-export/preview')
+async def preview_export(request: Request, arguments: dict = Body(...)):
+    from app.api.local import local_mutation
+    local_mutation(request)
+    try:
+        res = await asyncio.to_thread(
+            data_export.query_dataset,
+            str(arguments.get('dataset') or ''),
+            keyword=str(arguments.get('keyword') or ''),
+            filters=arguments.get('filters') if isinstance(arguments.get('filters'), dict) else None,
+            columns=arguments.get('columns') if isinstance(arguments.get('columns'), list) else None,
+            sort_by=str(arguments.get('sort_by') or ''),
+            sort_dir=str(arguments.get('sort_dir') or 'asc'),
+            limit=int(arguments.get('limit') or data_export.DEFAULT_EXPORT_ROWS),
+        )
+        fmt = str(arguments.get('format') or 'csv').strip().lower()
+        raw, mime, filename = data_export.serialize_export(res, fmt=fmt)
+    except ValueError as exc:
+        raise HTTPException(422, detail=str(exc)) from None
+    return {
+        'dataset': res['dataset'],
+        'label': res['label'],
+        'format': fmt,
+        'mime': mime,
+        'filename': filename,
+        'size_bytes': len(raw),
+        'total_matched': res['total_matched'],
+        'exported_rows': res['exported_rows'],
+        'truncated': res['truncated'],
+        'columns': res['columns'],
+        'preview_rows': res['rows'][: data_export.MAX_PREVIEW_ROWS],
+    }
+
+
+@router.post('/data-export/download')
+async def download_export(request: Request, arguments: dict = Body(...)):
+    from app.api.local import local_mutation
+    local_mutation(request)
+    try:
+        res = await asyncio.to_thread(
+            data_export.query_dataset,
+            str(arguments.get('dataset') or ''),
+            keyword=str(arguments.get('keyword') or ''),
+            filters=arguments.get('filters') if isinstance(arguments.get('filters'), dict) else None,
+            columns=arguments.get('columns') if isinstance(arguments.get('columns'), list) else None,
+            sort_by=str(arguments.get('sort_by') or ''),
+            sort_dir=str(arguments.get('sort_dir') or 'asc'),
+            limit=int(arguments.get('limit') or data_export.DEFAULT_EXPORT_ROWS),
+        )
+        fmt = str(arguments.get('format') or 'csv').strip().lower()
+        raw, mime, filename = data_export.serialize_export(res, fmt=fmt)
+    except ValueError as exc:
+        raise HTTPException(422, detail=str(exc)) from None
+    return Response(
+        content=raw,
+        media_type=mime,
+        headers={
+            'Content-Disposition': f'attachment; filename="{filename}"',
+            'X-Export-Filename': filename,
+            'X-Export-Rows': str(res['exported_rows']),
+            'X-Export-Total': str(res['total_matched']),
+            'Cache-Control': 'no-store',
+        },
+    )

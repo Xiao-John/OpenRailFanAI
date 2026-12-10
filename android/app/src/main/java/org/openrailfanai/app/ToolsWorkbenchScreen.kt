@@ -48,6 +48,12 @@ private enum class WorkbenchTool {
     HOME,
     STATION_SCREEN,
     RAIL_ROUTE,
+    TRAIN_SCHEDULE,
+    TICKET_QUERY,
+    EMU_ROUTING,
+    PHOTO_SPOT,
+    RAIL_LORE,
+    DATA_EXPORT,
 }
 
 private val QUICK_STATIONS = listOf("北京南", "上海虹桥", "南京南", "广州南")
@@ -92,6 +98,12 @@ fun ToolsWorkbenchScreen(
                 onOpenRailCodeLookup = onOpenRailCodeLookup,
                 onOpenStationScreen = { activeTool = WorkbenchTool.STATION_SCREEN },
                 onOpenRailRoute = { activeTool = WorkbenchTool.RAIL_ROUTE },
+                onOpenTrainSchedule = { activeTool = WorkbenchTool.TRAIN_SCHEDULE },
+                onOpenTicketQuery = { activeTool = WorkbenchTool.TICKET_QUERY },
+                onOpenEmuRouting = { activeTool = WorkbenchTool.EMU_ROUTING },
+                onOpenPhotoSpot = { activeTool = WorkbenchTool.PHOTO_SPOT },
+                onOpenRailLore = { activeTool = WorkbenchTool.RAIL_LORE },
+                onOpenDataExport = { activeTool = WorkbenchTool.DATA_EXPORT },
                 onOpenCameraOcr = onOpenCameraOcr,
             )
 
@@ -107,6 +119,45 @@ fun ToolsWorkbenchScreen(
                 onBack = { activeTool = WorkbenchTool.HOME },
                 onAskWithContext = onAskWithContext,
             )
+
+            WorkbenchTool.TRAIN_SCHEDULE -> TrainScheduleToolView(
+                baseUrl = cleanBaseUrl,
+                onBack = { activeTool = WorkbenchTool.HOME },
+                onAskWithContext = onAskWithContext,
+                onTrainTap = onTrainTap,
+            )
+
+            WorkbenchTool.TICKET_QUERY -> TicketQueryToolView(
+                baseUrl = cleanBaseUrl,
+                onBack = { activeTool = WorkbenchTool.HOME },
+                onAskWithContext = onAskWithContext,
+                onTrainTap = onTrainTap,
+            )
+
+            WorkbenchTool.EMU_ROUTING -> EmuRoutingToolView(
+                baseUrl = cleanBaseUrl,
+                onBack = { activeTool = WorkbenchTool.HOME },
+                onAskWithContext = onAskWithContext,
+                onTrainTap = onTrainTap,
+            )
+
+            WorkbenchTool.PHOTO_SPOT -> PhotoSpotToolView(
+                baseUrl = cleanBaseUrl,
+                onBack = { activeTool = WorkbenchTool.HOME },
+                onAskWithContext = onAskWithContext,
+            )
+
+            WorkbenchTool.RAIL_LORE -> RailLoreToolView(
+                baseUrl = cleanBaseUrl,
+                onBack = { activeTool = WorkbenchTool.HOME },
+                onAskWithContext = onAskWithContext,
+            )
+
+            WorkbenchTool.DATA_EXPORT -> DataExportToolView(
+                baseUrl = cleanBaseUrl,
+                onBack = { activeTool = WorkbenchTool.HOME },
+                onAskWithContext = onAskWithContext,
+            )
         }
     }
 }
@@ -116,6 +167,12 @@ private fun ToolsWorkbenchHome(
     onOpenRailCodeLookup: () -> Unit,
     onOpenStationScreen: () -> Unit,
     onOpenRailRoute: () -> Unit,
+    onOpenTrainSchedule: () -> Unit,
+    onOpenTicketQuery: () -> Unit,
+    onOpenEmuRouting: () -> Unit,
+    onOpenPhotoSpot: () -> Unit,
+    onOpenRailLore: () -> Unit,
+    onOpenDataExport: () -> Unit,
     onOpenCameraOcr: () -> Unit,
 ) {
     Column(
@@ -127,10 +184,64 @@ private fun ToolsWorkbenchHome(
     ) {
         RailLargeTitle(
             title = "工具",
-            subtitle = "零延迟直查 · 一键转交 AI",
+            subtitle = "全工具对人开放 · 零延迟直查 · 支持 CSV 导出",
         )
 
-        // Featured hero card: 新旧车次互查
+        // Featured hero card 1: 本地数据筛选导出 (CSV)
+        RailCard(
+            modifier = Modifier.fillMaxWidth(),
+            onClick = onOpenDataExport,
+            contentPadding = PaddingValues(RailTheme.space4),
+            tag = "tool-card-data-export",
+        ) {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    RailIconTile(
+                        icon = "file",
+                        tone = RailTone.POSITIVE,
+                        size = 48.dp,
+                        iconSize = 24.dp,
+                    )
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(3.dp),
+                    ) {
+                        BasicText(
+                            text = "本地数据筛选导出",
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            style = RailTheme.headlineStyle(RailTheme.inkPrimary),
+                        )
+                        BasicText(
+                            text = "动车组、机位、车站、热梗等多维筛选导出（默认 CSV）",
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            style = RailTheme.captionStyle(RailTheme.inkSecondary),
+                        )
+                    }
+                    RailIcon("chevron", Modifier.size(18.dp), RailTheme.inkTertiary)
+                }
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    RailStatusPill(
+                        text = "CSV / JSON · 离线库直出",
+                        tone = RailTone.POSITIVE,
+                        dot = true,
+                    )
+                }
+            }
+        }
+
+        // Featured hero card 2: 新旧车次互查
         RailCard(
             modifier = Modifier.fillMaxWidth(),
             onClick = onOpenRailCodeLookup,
@@ -184,12 +295,44 @@ private fun ToolsWorkbenchHome(
             }
         }
 
-        // 2-column grid of tool cards
+        // 2-column grid of all human-facing lookup & utility tools
         Column(verticalArrangement = Arrangement.spacedBy(RailTheme.space3)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(RailTheme.space3),
             ) {
+                WorkbenchToolGridCard(
+                    title = "查时刻",
+                    description = "经停时刻、车型与停站",
+                    icon = "clock",
+                    tone = RailTone.ACCENT,
+                    tag = "tool-card-train-schedule",
+                    onClick = onOpenTrainSchedule,
+                    modifier = Modifier.weight(1f),
+                )
+                WorkbenchToolGridCard(
+                    title = "查余票票价",
+                    description = "两站直达余票与各席别",
+                    icon = "ticket",
+                    tone = RailTone.INFO,
+                    tag = "tool-card-ticket-query",
+                    onClick = onOpenTicketQuery,
+                    modifier = Modifier.weight(1f),
+                )
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(RailTheme.space3),
+            ) {
+                WorkbenchToolGridCard(
+                    title = "查交路",
+                    description = "动车组担当与当日交路",
+                    icon = "repeat",
+                    tone = RailTone.VIOLET,
+                    tag = "tool-card-emu-routing",
+                    onClick = onOpenEmuRouting,
+                    modifier = Modifier.weight(1f),
+                )
                 WorkbenchToolGridCard(
                     title = "车站大屏",
                     description = "实时到发、站台与车型",
@@ -199,6 +342,11 @@ private fun ToolsWorkbenchHome(
                     onClick = onOpenStationScreen,
                     modifier = Modifier.weight(1f),
                 )
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(RailTheme.space3),
+            ) {
                 WorkbenchToolGridCard(
                     title = "径路里程",
                     description = "高铁最短 / 既有线对比",
@@ -208,11 +356,29 @@ private fun ToolsWorkbenchHome(
                     onClick = onOpenRailRoute,
                     modifier = Modifier.weight(1f),
                 )
+                WorkbenchToolGridCard(
+                    title = "查机位",
+                    description = "离线拍车机位与机位图",
+                    icon = "camera",
+                    tone = RailTone.WARNING,
+                    tag = "tool-card-photo-spot",
+                    onClick = onOpenPhotoSpot,
+                    modifier = Modifier.weight(1f),
+                )
             }
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(RailTheme.space3),
             ) {
+                WorkbenchToolGridCard(
+                    title = "查热梗科普",
+                    description = "外号、黑话与铁路科普",
+                    icon = "book",
+                    tone = RailTone.POSITIVE,
+                    tag = "tool-card-rail-lore",
+                    onClick = onOpenRailLore,
+                    modifier = Modifier.weight(1f),
+                )
                 WorkbenchToolGridCard(
                     title = "拍车识票",
                     description = "端侧 PaddleOCR 识别",
@@ -222,7 +388,6 @@ private fun ToolsWorkbenchHome(
                     onClick = onOpenCameraOcr,
                     modifier = Modifier.weight(1f),
                 )
-                Spacer(Modifier.weight(1f))
             }
         }
 
@@ -245,7 +410,7 @@ private fun ToolsWorkbenchHome(
                     tint = RailTheme.violet,
                 )
                 BasicText(
-                    text = "每个工具都已开放给 AI Agent",
+                    text = "所有工具同时对人类与 AI Agent 开放",
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     style = RailTheme.labelStyle(RailTheme.violet).copy(fontWeight = FontWeight.Medium),
@@ -781,7 +946,7 @@ private fun RailRouteToolView(
 }
 
 @Composable
-private fun WorkbenchToolTopBar(
+internal fun WorkbenchToolTopBar(
     title: String,
     onBack: () -> Unit,
     askAiEnabled: Boolean,
@@ -807,7 +972,7 @@ private fun WorkbenchToolTopBar(
 }
 
 @Composable
-private fun WorkbenchLoadingCard(text: String) {
+internal fun WorkbenchLoadingCard(text: String) {
     RailCard(contentPadding = PaddingValues(RailTheme.space4)) {
         Row(
             verticalAlignment = Alignment.CenterVertically,

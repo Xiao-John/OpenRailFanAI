@@ -23,7 +23,8 @@ LABELS = {
     'ticket_query': '12306 余票与票价', 'emu_routing': '动车组交路查询',
     'station_screen': '12306 车站大屏', 'station_lookup': '车站与电报码查询',
     'rail_route_mileage': '铁路径路与里程', 'photo_spot_search': '拍车机位检索',
-    'rail_knowledge_lookup': '铁路知识与黑话词典', 'web_search': '公开资料检索',
+    'rail_knowledge_lookup': '铁路知识与黑话词典', 'local_data_export': '本地数据筛选导出',
+    'web_search': '公开资料检索',
 }
 
 _DESCRIPTIONS = {name: describe(name) for name in LABELS}
@@ -54,6 +55,16 @@ _SPECS = {
         'line': text('指定线路名称，兼容字段'), 'line_name': text('指定线路名称')}, []),
     'photo_spot_search': ({'location': text('车站或地点范围'), 'line': text('可选线路或拍摄目标'), 'limit': _LIMIT}, ['location']),
     'rail_knowledge_lookup': ({'query': text('关键词、外号或铁路术语'), 'category': text(enum=['emu_nickname', 'loco_nickname', 'bureau_depot', 'railfan_slang', 'rail_basics', 'rail_meme']), 'limit': {'type': 'integer', 'minimum': 1, 'maximum': 15}}, ['query']),
+    'local_data_export': ({
+        'dataset': text('数据集名称', enum=['emu_archive', 'station_profile', 'photo_spot_clean', 'rail_lore', 'line_station', 'line_master', 'g_stop', 'g_trip']),
+        'keyword': text('全局模糊搜索关键词'),
+        'filters': {'type': 'object', 'description': '按字段筛选（逗号分隔支持多值或匹配，如 {"bureau":"上海","model":"CR400BF"}）', 'additionalProperties': {'type': 'string', 'maxLength': 200}},
+        'columns': {'type': 'array', 'items': text('导出列名'), 'maxItems': 20},
+        'sort_by': text('排序列名'),
+        'sort_dir': text(enum=['asc', 'desc']),
+        'limit': {'type': 'integer', 'minimum': 1, 'maximum': 10000},
+        'format': text(enum=['csv', 'json', 'jsonl']),
+    }, ['dataset']),
     'web_search': ({'query': text('公开资料搜索词'), 'url': text('抓取完整公开网页URL', maxLength=2000),
         'freshness': text(enum=['day', 'week', 'month']), 'limit': {'type': 'integer', 'minimum': 1, 'maximum': 10}}, []),
 }
@@ -207,6 +218,9 @@ def validate(name: str, arguments: dict) -> dict:
         args.setdefault('limit', 3)
     if name == 'rail_knowledge_lookup':
         args.setdefault('limit', 6)
+    if name == 'local_data_export':
+        args.setdefault('format', 'csv')
+        args.setdefault('limit', 500)
     if name in {'station_screen', 'station_lookup'}:
         from app.config import get_settings
         field = 'station_screen_limit' if name == 'station_screen' else 'station_list_limit'
@@ -352,7 +366,8 @@ async def _execute(name: str, args: dict, user_context) -> list[dict]:
                         if not task.done(): task.cancel()
                     await asyncio.gather(*tasks, return_exceptions=True)
     target = {'emu_routing': 'emu.routing', 'station_screen': 'station.screen', 'station_lookup': 'station.lookup',
-              'photo_spot_search': 'photo.spot', 'rail_knowledge_lookup': 'rail.lore'}.get(name)
+              'photo_spot_search': 'photo.spot', 'rail_knowledge_lookup': 'rail.lore',
+              'local_data_export': 'data.export'}.get(name)
     if name == 'station_screen' and args['direction'] == 'all':
         return await asyncio.gather(*(_receipt('station.screen', {**args, 'direction': direction, '_requested_direction': 'all'})
                                       for direction in ('departure', 'arrival')))
