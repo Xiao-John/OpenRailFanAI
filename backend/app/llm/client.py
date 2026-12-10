@@ -871,7 +871,7 @@ def _kwargs_for(
     )
     if not no_think and _spec_override("thinking_enabled") is True and "enable_thinking" not in dropped:
         if dialect == "responses":
-            extra_body["reasoning"] = {"effort": "medium", "summary": "auto"}
+            extra_body["reasoning"] = {"effort": "low", "summary": "auto"}
             no_think_field = "reasoning"
         elif uses_thinking_obj:
             extra_body["thinking"] = {"type": "enabled"}
