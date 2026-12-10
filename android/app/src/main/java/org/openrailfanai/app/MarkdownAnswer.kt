@@ -56,8 +56,8 @@ private fun MarkdownBlock(node: Node, depth: Int = 0) {
             }
             MarkdownText(node, headingStyle, Modifier.padding(top = if (node.level <= 2) 4.dp else 2.dp))
         }
-        is FencedCodeBlock -> CodeBlock(node.literal)
-        is IndentedCodeBlock -> CodeBlock(node.literal)
+        is FencedCodeBlock -> CodeBlock(node.literal, node.info)
+        is IndentedCodeBlock -> CodeBlock(node.literal, null)
         is ThematicBreak -> RailDivider(Modifier.padding(vertical = 4.dp))
         is BlockQuote -> Row(
             Modifier.fillMaxWidth().height(IntrinsicSize.Min).padding(vertical = 2.dp),
@@ -107,14 +107,27 @@ private fun MarkdownText(node: Node, style: TextStyle = bodyStyle(), modifier: M
 }
 
 @Composable
-private fun CodeBlock(literal: String) {
+private fun CodeBlock(literal: String, info: String? = null) {
     val shape = RoundedCornerShape(12.dp)
-    Box(
+    val lang = info?.trim()?.substringBefore(' ')?.takeIf(String::isNotBlank)
+    Column(
         Modifier.fillMaxWidth()
             .clip(shape)
             .background(RailTheme.surfaceVariant)
-            .padding(horizontal = 14.dp, vertical = 12.dp),
+            .padding(horizontal = 14.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
+        if (lang != null) {
+            BasicText(
+                lang.lowercase(),
+                style = TextStyle(
+                    color = RailTheme.inkTertiary,
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Medium,
+                ),
+            )
+        }
         BasicText(
             literal.removeSuffix("\n"),
             Modifier.horizontalScroll(rememberScrollState()),

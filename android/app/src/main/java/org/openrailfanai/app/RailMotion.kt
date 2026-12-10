@@ -26,26 +26,26 @@ import androidx.compose.ui.unit.dp
 
 /** 动效词汇：短促、有限、以弹簧为主；遵循系统动画时长缩放，不引入循环动效。 */
 internal object RailMotion {
-    val sizeSpring = spring<IntSize>(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMediumLow)
-    const val FAST = 140
-    const val MEDIUM = 220
+    val sizeSpring = spring<IntSize>(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMedium)
+    const val FAST = 120
+    const val MEDIUM = 190
 
-    /** Push / pop between stacked pages: the incoming page slides a short distance, the outgoing one recedes. */
+    /** Push / pop between stacked pages: crisp, responsive lateral glide. */
     fun pageTransition(forward: Boolean): ContentTransform {
-        val enterSpec = tween<androidx.compose.ui.unit.IntOffset>(300, easing = FastOutSlowInEasing)
-        val exitSpec = tween<androidx.compose.ui.unit.IntOffset>(260, easing = FastOutSlowInEasing)
+        val enterSpec = tween<androidx.compose.ui.unit.IntOffset>(240, easing = FastOutSlowInEasing)
+        val exitSpec = tween<androidx.compose.ui.unit.IntOffset>(210, easing = FastOutSlowInEasing)
         return if (forward) {
-            (slideInHorizontally(enterSpec) { it / 4 } + fadeIn(tween(220, delayMillis = 40))) togetherWith
-                (slideOutHorizontally(exitSpec) { -it / 10 } + fadeOut(tween(160)))
+            (slideInHorizontally(enterSpec) { it / 5 } + fadeIn(tween(180))) togetherWith
+                (slideOutHorizontally(exitSpec) { -it / 12 } + fadeOut(tween(140)))
         } else {
-            (slideInHorizontally(enterSpec) { -it / 10 } + fadeIn(tween(220))) togetherWith
-                (slideOutHorizontally(exitSpec) { it / 4 } + fadeOut(tween(160)))
+            (slideInHorizontally(enterSpec) { -it / 12 } + fadeIn(tween(180))) togetherWith
+                (slideOutHorizontally(exitSpec) { it / 5 } + fadeOut(tween(140)))
         }
     }
 
-    /** Sibling tabs: a quick cross-fade with a hint of scale, no lateral travel. */
+    /** Sibling tabs: immediate cross-fade with subtle scale, zero artificial delay. */
     fun tabTransition(): ContentTransform =
-        (fadeIn(tween(MEDIUM, delayMillis = 60)) + scaleIn(tween(MEDIUM), initialScale = 0.985f)) togetherWith fadeOut(tween(FAST))
+        (fadeIn(tween(MEDIUM)) + scaleIn(tween(MEDIUM), initialScale = 0.99f)) togetherWith fadeOut(tween(FAST))
 }
 
 @Composable
@@ -63,8 +63,8 @@ internal fun Modifier.railEntrance(fromLeft: Boolean = false): Modifier {
     var entered by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) { entered = true }
     val progress by animateFloatAsState(if (entered) 1f else 0f,
-        if (fromLeft) spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMediumLow)
-        else tween(260, easing = FastOutSlowInEasing), label = "rail-entrance")
+        if (fromLeft) spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMedium)
+        else tween(190, easing = FastOutSlowInEasing), label = "rail-entrance")
     return graphicsLayer {
         alpha = if (fromLeft) 1f else progress
         if (fromLeft) translationX = -(1f-progress)*size.width

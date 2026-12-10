@@ -139,6 +139,8 @@ SUITES=(
   test_github_updates
   test_data_pack_update
   test_data_sync
+  test_data_export
+  test_rail_lore
   test_photo_annotations
   test_photo_dictionary_updates
   test_structured_sse_visibility

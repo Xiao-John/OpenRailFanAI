@@ -163,17 +163,27 @@ internal fun MainChatScreen(
         return false
     }
     fun isActuallyAtBottom(): Boolean = nearBottom()
-    val tokenTotal = conversationTokens ?: messages.filter { it.role == "assistant" }.sumOf { replyTokenUsage(it.meta) ?: 0L }
-    val persistedResults = messages.filter { it.role == "assistant" }.flatMap {
-        DisplayResultParser.parseArray(it.meta?.optJSONArray("displayResults"))
+    val tokenTotal = remember(conversationTokens, messages) {
+        conversationTokens ?: messages.filter { it.role == "assistant" }.sumOf { replyTokenUsage(it.meta) ?: 0L }
     }
-    val unpersistedResults = chatState.results.filterNot { it in persistedResults }
-    val stoppedAnswerPersisted = messages.lastOrNull()?.let {
-        it.role == "assistant" && it.meta?.optBoolean("stopped") == true && it.content == chatState.answer
-    } == true
-    val followupSchedule = messages.lastOrNull()?.takeIf { it.role == "assistant" }?.let { message ->
-        DisplayResultParser.parseArray(message.meta?.optJSONArray("displayResults"))
-            .filterIsInstance<TrainScheduleDisplay>().lastOrNull()
+    val persistedResults = remember(messages) {
+        messages.filter { it.role == "assistant" }.flatMap {
+            DisplayResultParser.parseArray(it.meta?.optJSONArray("displayResults"))
+        }
+    }
+    val unpersistedResults = remember(chatState.results, persistedResults) {
+        chatState.results.filterNot { it in persistedResults }
+    }
+    val stoppedAnswerPersisted = remember(messages, chatState.answer) {
+        messages.lastOrNull()?.let {
+            it.role == "assistant" && it.meta?.optBoolean("stopped") == true && it.content == chatState.answer
+        } == true
+    }
+    val followupSchedule = remember(messages) {
+        messages.lastOrNull()?.takeIf { it.role == "assistant" }?.let { message ->
+            DisplayResultParser.parseArray(message.meta?.optJSONArray("displayResults"))
+                .filterIsInstance<TrainScheduleDisplay>().lastOrNull()
+        }
     }
     val readingBaseline = remember(chatState.reading) {
         Triple(messages.size, chatState.answer.length + chatState.thinking.length, chatState.results.size)
@@ -233,12 +243,27 @@ internal fun MainChatScreen(
             if (!scrolling) followBottom = nearBottom()
         }
     }
-    LaunchedEffect(chatState.answer, chatState.thinking, chatState.results.size, chatState.phase, chatState.reading, messages.size) {
-        if (autoScrollToLatest && !chatState.reading) {
-            if (!chatState.reading) {
+    LaunchedEffect(autoScrollToLatest, chatState.reading) {
+        if (!autoScrollToLatest || chatState.reading) return@LaunchedEffect
+        snapshotFlow {
+            Triple(
+                chatState.answer.length + chatState.thinking.length,
+                chatState.results.size + messages.size,
+                chatState.phase,
+            )
+        }.collect {
+            if (!chatState.reading && listState.layoutInfo.totalItemsCount > 0) {
                 scrollingToLatest = true
                 try {
-                    followBottom = scrollToActualBottom()
+                    val info = listState.layoutInfo
+                    val last = info.visibleItemsInfo.lastOrNull()
+                    if (last != null && last.index >= info.totalItemsCount - 1) {
+                        val delta = (last.offset + last.size - info.viewportEndOffset).toFloat()
+                        if (delta > 0f) listState.scrollBy(delta)
+                        followBottom = true
+                    } else {
+                        followBottom = scrollToActualBottom()
+                    }
                 } finally { scrollingToLatest = false }
             }
         }
@@ -342,7 +367,7 @@ internal fun MainChatScreen(
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             messages.forEachIndexed { index, message ->
-                item(key = "message-$index-${message.role}") {
+                item(key = "message-$index-${message.role}", contentType = message.role) {
                     if (message.role == "user") {
                         val promptStyle = TextStyle(color = RailTheme.onAccent, fontSize = 15.5.sp, lineHeight = 22.sp)
                         val bubbleShape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp, bottomStart = 20.dp, bottomEnd = 6.dp)
@@ -383,13 +408,13 @@ internal fun MainChatScreen(
                         }
                     } else {
                         val metadata = message.meta
-                        val storedResults = DisplayResultParser.parseArray(metadata?.optJSONArray("displayResults"))
-                        val storedToolSteps = ToolStepParser.parseArray(metadata?.optJSONArray("toolSteps"))
-                        val storedAnswerPolicy = metadata?.optString("answerPolicy")?.takeIf(String::isNotBlank)
-                        val storedLatencyMs = metadata?.takeIf { it.has("latencyMs") && !it.isNull("latencyMs") }?.optDouble("latencyMs")
-                        val storedMemoryContext = MemoryContextParser.parse(metadata?.optJSONObject("memoryContext"))
-                        val messageProfile = metadata?.optJSONObject("assistant")?.let(AssistantProfileRepository::parseProfile) ?: assistantProfile
-                        val presentationBody = farePresentationBody(message.content, storedResults)
+                        val storedResults = remember(metadata) { DisplayResultParser.parseArray(metadata?.optJSONArray("displayResults")) }
+                        val storedToolSteps = remember(metadata) { ToolStepParser.parseArray(metadata?.optJSONArray("toolSteps")) }
+                        val storedAnswerPolicy = remember(metadata) { metadata?.optString("answerPolicy")?.takeIf(String::isNotBlank) }
+                        val storedLatencyMs = remember(metadata) { metadata?.takeIf { it.has("latencyMs") && !it.isNull("latencyMs") }?.optDouble("latencyMs") }
+                        val storedMemoryContext = remember(metadata) { MemoryContextParser.parse(metadata?.optJSONObject("memoryContext")) }
+                        val messageProfile = remember(metadata, assistantProfile) { metadata?.optJSONObject("assistant")?.let(AssistantProfileRepository::parseProfile) ?: assistantProfile }
+                        val presentationBody = remember(message.content, storedResults) { farePresentationBody(message.content, storedResults) }
                         val hasHeaderMeta = message.meta?.optString("thinking").orEmpty().isNotBlank() ||
                             storedToolSteps.isNotEmpty() ||
                             (storedMemoryContext != null && !storedMemoryContext.stale && (storedMemoryContext.refs.isNotEmpty() || storedMemoryContext.sessionRefs.isNotEmpty()))
@@ -397,7 +422,7 @@ internal fun MainChatScreen(
                             Box(Modifier.width(42.dp).heightIn(min = 34.dp), contentAlignment = androidx.compose.ui.Alignment.TopStart) {
                                 AssistantAvatar(tagged = true, profile = messageProfile, baseUrl = photoBackendUrl)
                             }
-                            Column(Modifier.weight(1f).animateContentSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                 if (storedToolSteps.isNotEmpty()) {
                                     AgentTraceStrip(storedToolSteps, busy = false, latencyMs = storedLatencyMs)
                                 }
@@ -519,7 +544,7 @@ internal fun MainChatScreen(
                                         AssistantAvatar(tagged = true, profile = messageProfile, baseUrl = photoBackendUrl)
                                     }
                                 }
-                                Column(Modifier.weight(1f).animateContentSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                     MarkdownAnswer(presentationBody, Modifier.testTag("main-answer-$index"), firstTextTag = "main-answer-$index-text")
                                 }
                             }
@@ -564,7 +589,7 @@ internal fun MainChatScreen(
                     Box(Modifier.width(42.dp)) {
                         AssistantAvatar(tagged = false, profile = liveProfile, baseUrl = photoBackendUrl, liveTag = true)
                     }
-                    Column(Modifier.weight(1f).animateContentSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         if (chatState.toolSteps.isNotEmpty()) {
                             AgentTraceStrip(chatState.toolSteps, busy = true)
                         }

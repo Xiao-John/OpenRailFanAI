@@ -76,8 +76,13 @@ class MainComposeActivity : ComponentActivity(), BackendService.Listener {
     private var status by mutableStateOf("等待设备内服务…")
     private var input by mutableStateOf("")
     private var thinkingEnabled by mutableStateOf(true)
-    private val stateMachine = ChatStateMachine()
-    private var chatState by mutableStateOf(stateMachine.state)
+    private val sessionMachines = mutableMapOf<String, ChatStateMachine>()
+    private val sessionStates = mutableStateMapOf<String, ChatUiState>()
+    private val sessionRequestRefs = mutableMapOf<String, String>()
+    private fun machineFor(id: String): ChatStateMachine = sessionMachines.getOrPut(id) { ChatStateMachine() }
+    private fun stateFor(id: String): ChatUiState = sessionStates[id] ?: ChatUiState()
+    private val chatState: ChatUiState get() = stateFor(conversationId)
+    private val mainHandler by lazy { android.os.Handler(android.os.Looper.getMainLooper()) }
     private var connectedPort by mutableStateOf(0)
     private var pageNavigation by mutableStateOf(MainPageNavigation.root())
     private var activeTab by mutableStateOf(WorkspaceTab.CHAT)
@@ -102,10 +107,10 @@ class MainComposeActivity : ComponentActivity(), BackendService.Listener {
     private var pendingImportConversationId: String? = null
     private var pendingCameraPath: String? = null
     private lateinit var attachmentStore: AttachmentStore
-    private var activeRequestRef: String? = null
     private val agentFiles = mutableStateMapOf<String, org.json.JSONObject>()
     private val busy: Boolean get() = chatState.busy
     private val io = Executors.newSingleThreadExecutor()
+    private val streamIo = Executors.newCachedThreadPool()
     private val titleIo = Executors.newSingleThreadExecutor()
     private val titleJobs = mutableSetOf<String>()
     @Volatile private var titleClient: ConversationTitleClient? = null
@@ -301,9 +306,10 @@ class MainComposeActivity : ComponentActivity(), BackendService.Listener {
                 onSubmit = { submitQuery() },
                 onStop = { stopQuery() },
                 onReadingChange = { reading ->
-                    if (stateMachine.state.reading != reading) {
-                        stateMachine.setReading(reading)
-                        chatState = stateMachine.state
+                    val sm = machineFor(conversationId)
+                    if (sm.state.reading != reading) {
+                        sm.setReading(reading)
+                        sessionStates[conversationId] = sm.state
                     }
                 },
                 onAction = { action, prompt, preserve -> submitQuery(prompt, action, preserve) },
@@ -467,24 +473,24 @@ class MainComposeActivity : ComponentActivity(), BackendService.Listener {
                         },
                         onSelect = selectFromHistory@{ id ->
                             if (pageNavigation.current != MainPage.HISTORY) return@selectFromHistory
-                            if (busy) stopQuery()
+                            // Keep any running generation in the previous conversation alive in the background.
                             saveCurrentDraft()
                             conversationStore.select(id)
                             conversationId = id
                             conversationRevision++
                             input = conversationStore.draft(id)
-                            stateMachine.reset()
-                            chatState = stateMachine.state
                             pageNavigation = MainPageNavigation.root()
                         },
                         onRename = { id, title -> conversationStore.rename(id, title); conversationRevision++ },
                         onDelete = { id ->
-                            if (busy && id == conversationId) stopQuery()
+                            if (stateFor(id).busy) stopQueryFor(id, persist = false)
+                            sessionMachines.remove(id)
+                            sessionStates.remove(id)
+                            sessionRequestRefs.remove(id)
                             saveCurrentDraft()
                             conversationStore.delete(id)
                             agentFiles.remove(id)
                             io.execute { runCatching { attachmentStore.deleteConversation(id) } }
-                            if (id == conversationId) { stateMachine.reset(); chatState = stateMachine.state }
                             conversationId = conversationStore.currentId()
                             input = conversationStore.draft(conversationId)
                             conversationRevision++
@@ -589,13 +595,11 @@ class MainComposeActivity : ComponentActivity(), BackendService.Listener {
             pageNavigation = MainPageNavigation.root()
             return
         }
-        if (busy) stopQuery()
+        // Keep any in-flight generation in the previous conversation running in the background.
         saveCurrentDraft()
         conversationId = conversationStore.pendingOrCreate().id
         conversationRevision++
         input = conversationStore.draft(conversationId)
-        stateMachine.reset()
-        chatState = stateMachine.state
         pageNavigation = MainPageNavigation.root()
     }
 
@@ -677,7 +681,7 @@ class MainComposeActivity : ComponentActivity(), BackendService.Listener {
                 val memoText = memoryCommand.groupValues[1].trim()
                 val reqConvId = conversationId
                 conversationStore.addUser(reqConvId, query)
-                input = ""; saveCurrentDraft(); stateMachine.reset(); chatState = stateMachine.state; conversationRevision++
+                input = ""; saveCurrentDraft(); machineFor(reqConvId).reset(); sessionStates[reqConvId] = machineFor(reqConvId).state; conversationRevision++
                 if (base == null) {
                     conversationStore.addAssistant(reqConvId, "本地服务尚未就绪，暂无法保存记忆。", org.json.JSONObject().put("intent", "app_action"))
                     conversationRevision++
@@ -711,9 +715,10 @@ class MainComposeActivity : ComponentActivity(), BackendService.Listener {
                     previousAgentTheme = if (theme == "undo") null else old
                     if (theme == "undo") "已撤销主题切换。" else "已切换为${when (target) { "dark" -> "深色"; "light" -> "浅色"; else -> "跟随系统" }}模式。"
                 }
-                conversationStore.addUser(conversationId, query)
-                conversationStore.addAssistant(conversationId, answer, org.json.JSONObject().put("intent", "app_action"))
-                input = ""; saveCurrentDraft(); stateMachine.reset(); chatState = stateMachine.state; conversationRevision++
+                val curId = conversationId
+                conversationStore.addUser(curId, query)
+                conversationStore.addAssistant(curId, answer, org.json.JSONObject().put("intent", "app_action"))
+                input = ""; saveCurrentDraft(); machineFor(curId).reset(); sessionStates[curId] = machineFor(curId).state; conversationRevision++
                 return
             }
             if (AppAgent.importCommand(query)) {
@@ -760,7 +765,8 @@ class MainComposeActivity : ComponentActivity(), BackendService.Listener {
         val requestRef = runCatching { attachmentStore.saveRequest(requestConversationId, snapshot) }.getOrElse {
             status = "无法保存请求，请检查本机存储后重试。"; Toast.makeText(this, status, Toast.LENGTH_LONG).show(); return
         }
-        activeRequestRef = requestRef
+        val sm = machineFor(requestConversationId)
+        sessionRequestRefs[requestConversationId] = requestRef
         if (truncateFromIndex != null) {
             conversationStore.truncateFrom(requestConversationId, truncateFromIndex)
         }
@@ -770,8 +776,8 @@ class MainComposeActivity : ComponentActivity(), BackendService.Listener {
         conversationRevision++
         if (retryQuery == null && replay == null) { input = ""; saveCurrentDraft() }
         status = "正在查询…"
-        val requestId = stateMachine.begin(query, preserveResults = preserveResults)
-        chatState = stateMachine.state
+        val requestId = sm.begin(query, preserveResults = preserveResults)
+        sessionStates[requestConversationId] = sm.state
         val attachedContext = if (effectiveAction == null) pendingUiContext else null
         if (attachedContext != null) pendingUiContext = null
         val requestExcluded = excludedMemoryIds.toList()
@@ -788,15 +794,56 @@ class MainComposeActivity : ComponentActivity(), BackendService.Listener {
             uiContext = attachedContext,
             memorySourceId = memorySourceId,
         )
-        io.execute {
+        // Coalesce high-frequency text/thinking SSE deltas at ~30fps so streaming & scrolling stay silky-smooth.
+        val bufferLock = Any()
+        val pendingAnswer = StringBuilder()
+        val pendingThinking = StringBuilder()
+        var flushScheduled = false
+        val flushDeltas = Runnable {
+            val ansChunk: String
+            val thinkChunk: String
+            synchronized(bufferLock) {
+                ansChunk = pendingAnswer.toString()
+                pendingAnswer.setLength(0)
+                thinkChunk = pendingThinking.toString()
+                pendingThinking.setLength(0)
+                flushScheduled = false
+            }
+            var changed = false
+            if (thinkChunk.isNotEmpty()) {
+                changed = sm.onEvent(requestId, "thinking", "", "", "", "", "", thinkChunk) || changed
+            }
+            if (ansChunk.isNotEmpty()) {
+                changed = sm.onEvent(requestId, "delta", ansChunk, "", "", "", "", "") || changed
+            }
+            if (changed) sessionStates[requestConversationId] = sm.state
+        }
+        streamIo.execute {
             val response = runCatching {
                 val files = runCatching { org.json.JSONArray().also { rows ->
                     for (index in 0 until attachmentRefs.length()) rows.put(attachmentStore.load(requestConversationId, attachmentRefs.getJSONObject(index)))
                 } }.getOrElse { throw AttachmentInputException(it) }
-                client.stream(request.copy(agentFiles = files.takeIf { it.length() > 0 })) { event ->
+                client.stream(request.copy(agentFiles = files.takeIf { it.length() > 0 }), requestId = requestId) { event ->
+                    val type = event.optString("type")
+                    if (type == "delta" || type == "answer" || type == "thinking") {
+                        val shouldPost: Boolean
+                        synchronized(bufferLock) {
+                            if (type == "thinking") {
+                                val t = event.optString("thinking").ifEmpty { event.optString("delta") }
+                                if (t.isNotEmpty()) pendingThinking.append(t)
+                            } else {
+                                val d = event.optString("delta")
+                                if (d.isNotEmpty()) pendingAnswer.append(d)
+                            }
+                            shouldPost = !flushScheduled
+                            if (shouldPost) flushScheduled = true
+                        }
+                        if (shouldPost) mainHandler.postDelayed(flushDeltas, 32L)
+                        return@stream
+                    }
                     runOnUiThread {
-                        val type = event.optString("type")
-                        if (type == "agent_file" && chatState.requestId == requestId && chatState.busy) {
+                        flushDeltas.run()
+                        if (type == "agent_file" && sm.state.requestId == requestId && sm.state.busy) {
                             event.optJSONObject("file")?.let { file ->
                                 runCatching {
                                     val name = file.getString("name")
@@ -809,12 +856,12 @@ class MainComposeActivity : ComponentActivity(), BackendService.Listener {
                                         this.type = file.getString("mime")
                                         putExtra(Intent.EXTRA_TITLE, name)
                                     }, REQUEST_AGENT_EXPORT)
-                                }.onFailure { status = "无法保存文件：${it.javaClass.simpleName}" }
+                                }.onFailure { if (conversationId == requestConversationId) status = "无法保存文件：${it.javaClass.simpleName}" }
                             }
                         }
                         val toolStep = when (type) {
                             "tool_call" -> ToolStep(
-                                callId = event.optString("call_id").ifBlank { "tc_${stateMachine.state.toolSteps.size + 1}" },
+                                callId = event.optString("call_id").ifBlank { "tc_${sm.state.toolSteps.size + 1}" },
                                 tool = event.optString("tool", "tool"),
                                 label = event.optString("label").ifBlank { event.optString("tool", "工具查询") },
                                 status = "running",
@@ -829,7 +876,7 @@ class MainComposeActivity : ComponentActivity(), BackendService.Listener {
                         val memCtx = if (type == "memory_context") MemoryContextParser.parse(event) else null
                         val profileStr = if (type == "assistant_profile") event.optJSONObject("profile")?.toString() else null
                         val persStr = if (type == "assistant_personality") event.optJSONObject("personality")?.toString() else null
-                        if (stateMachine.onEvent(
+                        if (sm.onEvent(
                                 requestId, type, event.optString("delta"),
                                 event.optString("text"), event.optString("message"),
                                 event.optString("stage"), event.optString("recognized"),
@@ -841,22 +888,26 @@ class MainComposeActivity : ComponentActivity(), BackendService.Listener {
                                 assistantProfileJson = profileStr,
                                 assistantPersonalityJson = persStr,
                             )) {
-                            chatState = stateMachine.state
-                            if (type == "stage") status = "正在查询：${event.optString("stage")}"
-                            else if (type == "tool_call" && toolStep != null) status = "正在执行：${toolStep.label}"
+                            sessionStates[requestConversationId] = sm.state
+                            if (conversationId == requestConversationId) {
+                                if (type == "stage") status = "正在查询：${event.optString("stage")}"
+                                else if (type == "tool_call" && toolStep != null) status = "正在执行：${toolStep.label}"
+                            }
                         }
                     }
                 }
             }
             runOnUiThread {
+                mainHandler.removeCallbacks(flushDeltas)
+                flushDeltas.run()
                 response.onSuccess { outcome ->
-                    if (stateMachine.complete(requestId, outcome)) {
+                    if (sm.complete(requestId, outcome)) {
                         if (outcome.intent == "file_tool" && replay == null &&
                             agentFiles[requestConversationId]?.optString("id") == attachmentRefs.optJSONObject(0)?.optString("id")) {
                             agentFiles.remove(requestConversationId)
                             conversationStore.saveDraftAttachment(requestConversationId, null)
                         }
-                        chatState = stateMachine.state
+                        sessionStates[requestConversationId] = sm.state
                         val meta = org.json.JSONObject()
                             .put("query", query).put("request_ref", requestRef)
                             .put("thinking", outcome.thinking)
@@ -875,9 +926,11 @@ class MainComposeActivity : ComponentActivity(), BackendService.Listener {
                             }
                         outcome.photoSpotJson?.let { meta.put("photoSpots", org.json.JSONObject(it)) }
                         if (outcome.error != null) meta.put("error", outcome.error).put("errorCategory", mainErrorCategory(outcome.error))
-                        conversationStore.addAssistant(requestConversationId, outcome.answer, meta)
-                        conversationRevision++
-                        status = outcome.error ?: "查询完成"
+                        if (conversationStore.all().any { it.id == requestConversationId }) {
+                            conversationStore.addAssistant(requestConversationId, outcome.answer, meta)
+                            conversationRevision++
+                        }
+                        if (conversationId == requestConversationId) status = outcome.error ?: "查询完成"
                         if (outcome.error == null) scheduleConversationTitle(requestConversationId, request.llmSpec)
                     }
                 }.onFailure { error ->
@@ -886,13 +939,15 @@ class MainComposeActivity : ComponentActivity(), BackendService.Listener {
                         is ChatHttpException -> "请求失败（HTTP ${error.statusCode}）"
                         else -> "连接失败：${error.message ?: error.javaClass.simpleName}"
                     }
-                    if (stateMachine.fail(requestId, message)) {
-                        chatState = stateMachine.state
-                        conversationStore.addAssistant(requestConversationId, "", org.json.JSONObject()
-                            .put("query", query).put("request_ref", requestRef).put("thinking", chatState.thinking)
-                            .put("error", message).put("errorCategory", mainErrorCategory(message)))
-                        conversationRevision++
-                        status = message
+                    if (sm.fail(requestId, message)) {
+                        sessionStates[requestConversationId] = sm.state
+                        if (conversationStore.all().any { it.id == requestConversationId }) {
+                            conversationStore.addAssistant(requestConversationId, "", org.json.JSONObject()
+                                .put("query", query).put("request_ref", requestRef).put("thinking", sm.state.thinking)
+                                .put("error", message).put("errorCategory", mainErrorCategory(message)))
+                            conversationRevision++
+                        }
+                        if (conversationId == requestConversationId) status = message
                     }
                 }
             }
@@ -917,15 +972,27 @@ class MainComposeActivity : ComponentActivity(), BackendService.Listener {
         }
     }
 
-    private fun stopQuery() {
-        val id = chatState.requestId ?: return
-        if (stateMachine.stop(id)) {
-            chatState = stateMachine.state
-            conversationStore.addAssistant(conversationId, chatState.answer, org.json.JSONObject()
-                .put("stopped", true).put("query", chatState.query).put("request_ref", activeRequestRef).put("thinking", chatState.thinking))
-            conversationRevision++
-            status = "已停止生成"
-            repository?.cancel()
+    private fun stopQuery() = stopQueryFor(conversationId, persist = true)
+
+    private fun stopQueryFor(targetConversationId: String, persist: Boolean) {
+        val sm = sessionMachines[targetConversationId] ?: return
+        val id = sm.state.requestId ?: return
+        if (sm.stop(id)) {
+            sessionStates[targetConversationId] = sm.state
+            if (persist && conversationStore.all().any { it.id == targetConversationId }) {
+                conversationStore.addAssistant(
+                    targetConversationId,
+                    sm.state.answer,
+                    org.json.JSONObject()
+                        .put("stopped", true)
+                        .put("query", sm.state.query)
+                        .put("request_ref", sessionRequestRefs[targetConversationId])
+                        .put("thinking", sm.state.thinking),
+                )
+                conversationRevision++
+            }
+            if (conversationId == targetConversationId) status = "已停止生成"
+            repository?.cancel(id)
         }
     }
 
@@ -1071,6 +1138,7 @@ class MainComposeActivity : ComponentActivity(), BackendService.Listener {
         repository?.cancel()
         titleClient?.cancel()
         titleIo.shutdownNow()
+        streamIo.shutdownNow()
         io.shutdownNow()
         super.onDestroy()
     }

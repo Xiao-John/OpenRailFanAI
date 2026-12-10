@@ -9,7 +9,20 @@ import java.net.URI
 /** 与平台无关的标准语法解析；禁止将模型提供的HTML作为网页执行。 */
 internal object MarkdownDocument {
     private val parser = Parser.builder().extensions(listOf(TablesExtension.create(), StrikethroughExtension.create())).build()
-    fun parse(source: String): Node = parser.parse(source)
+    private val fenceLineRegex = Regex("^\\s*```")
+
+    fun parse(source: String): Node = parser.parse(normalizeForRender(source))
+
+    /** Auto-closes an unclosed fenced code block during streaming so code renders cleanly mid-stream. */
+    private fun normalizeForRender(source: String): String {
+        if (!source.contains("```")) return source
+        var fences = 0
+        source.lineSequence().forEach { line ->
+            if (fenceLineRegex.containsMatchIn(line)) fences++
+        }
+        return if (fences % 2 == 1) "$source\n```" else source
+    }
+
     fun safeLink(destination: String): String? = runCatching {
         val uri = URI(destination)
         if (uri.scheme?.lowercase() in setOf("http", "https", "mailto")) destination else null
