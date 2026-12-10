@@ -52,6 +52,13 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.window.Dialog
 import java.time.Instant
 import java.time.LocalDate
@@ -74,6 +81,8 @@ fun HistoryScreen(
     onRailCodeLookup: () -> Unit = {},
     assistantProfile: AssistantProfile = AssistantProfile(),
     baseUrl: String? = null,
+    busyConversationIds: Set<String> = emptySet(),
+    unreadConversationIds: Set<String> = emptySet(),
     modifier: Modifier = Modifier,
     applySystemInsets: Boolean = true,
     systemInsets: WindowInsets = WindowInsets.safeDrawing,
@@ -338,6 +347,8 @@ fun HistoryScreen(
                                 )
                                 items.forEach { conversation ->
                                     val selected = conversation.id == currentId
+                                    val isBusy = conversation.id in busyConversationIds
+                                    val isUnread = !isBusy && !selected && conversation.id in unreadConversationIds
                                     val rowShape = RoundedCornerShape(14.dp)
                                     Row(
                                         Modifier.fillMaxWidth()
@@ -347,27 +358,41 @@ fun HistoryScreen(
                                             .testTag("history-row-${conversation.id}"),
                                         verticalAlignment = Alignment.CenterVertically,
                                     ) {
-                                        Box(
+                                        Row(
                                             Modifier.weight(1f)
                                                 .heightIn(min = 48.dp)
                                                 .clip(rowShape)
                                                 .clickable(role = Role.Button) { onSelect(conversation.id) }
-                                                .padding(start = 12.dp, end = 4.dp, top = 8.dp, bottom = 8.dp)
+                                                .padding(start = 12.dp, end = 6.dp, top = 8.dp, bottom = 8.dp)
                                                 .testTag("history-select-${conversation.id}"),
-                                            contentAlignment = Alignment.CenterStart,
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
                                         ) {
                                             BasicText(
                                                 conversation.title,
-                                                Modifier.testTag("history-title-${conversation.id}"),
+                                                Modifier.weight(1f).testTag("history-title-${conversation.id}"),
                                                 style = RailTheme.bodyStyle(
                                                     if (selected) RailTheme.accentOnContainer else RailTheme.inkPrimary,
                                                 ).copy(
-                                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                                                    fontWeight = if (selected || isUnread) FontWeight.SemiBold else FontWeight.Normal,
                                                     lineHeight = RailTheme.bodyStyle().fontSize * 1.3f,
                                                 ),
                                                 maxLines = 1,
                                                 overflow = TextOverflow.Ellipsis,
                                             )
+                                            if (isBusy) {
+                                                HistoryBusySpinner(
+                                                    tint = if (selected) RailTheme.accentOnContainer else RailTheme.accent,
+                                                    tag = "history-busy-${conversation.id}",
+                                                )
+                                            } else if (isUnread) {
+                                                Box(
+                                                    Modifier.size(8.dp)
+                                                        .clip(CircleShape)
+                                                        .background(RailTheme.accent)
+                                                        .testTag("history-unread-${conversation.id}"),
+                                                )
+                                            }
                                         }
                                         Box(
                                             Modifier.size(44.dp)
@@ -579,6 +604,28 @@ fun HistoryScreen(
             }
         }
     }
+}
+
+@Composable
+private fun HistoryBusySpinner(tint: Color, tag: String) {
+    val transition = rememberInfiniteTransition(label = "history-busy-spin")
+    val angle by transition.animateFloat(
+        initialValue = 0f,
+        targetValue = 360f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 900, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart,
+        ),
+        label = "history-busy-angle",
+    )
+    RailIcon(
+        name = "loader",
+        modifier = Modifier
+            .size(16.dp)
+            .graphicsLayer { rotationZ = angle }
+            .testTag(tag),
+        tint = tint,
+    )
 }
 
 @Composable

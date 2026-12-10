@@ -369,41 +369,98 @@ internal fun MainChatScreen(
             messages.forEachIndexed { index, message ->
                 item(key = "message-$index-${message.role}", contentType = message.role) {
                     if (message.role == "user") {
-                        val promptStyle = TextStyle(color = RailTheme.onAccent, fontSize = 15.5.sp, lineHeight = 22.sp)
-                        val bubbleShape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp, bottomStart = 20.dp, bottomEnd = 6.dp)
-                        Box(Modifier.fillMaxWidth().padding(top = 8.dp)
-                            .captureLayoutConstraints("main-user-prompt-row", onLayoutDiagnostics).testTag("main-user-prompt-row")) {
-                            Row(Modifier.fillMaxWidth().padding(start = 40.dp, end = 40.dp), horizontalArrangement = Arrangement.End) {
-                                Box(
-                                    Modifier.heightIn(min = 44.dp)
-                                        .captureLayoutConstraints("main-user-prompt-frame", onLayoutDiagnostics)
-                                        .clip(bubbleShape)
-                                        .background(RailTheme.accentFill)
-                                        .testTag("main-user-prompt-frame"),
-                                    contentAlignment = androidx.compose.ui.Alignment.CenterStart,
+                        val isEditingHere = editingUserMessage?.first == index
+                        if (isEditingHere) {
+                            val draft = editingUserMessage?.second.orEmpty()
+                            val editFocus = remember(index) { FocusRequester() }
+                            LaunchedEffect(index) { runCatching { editFocus.requestFocus() } }
+                            Column(
+                                Modifier.fillMaxWidth()
+                                    .padding(top = 8.dp, start = 20.dp, end = 40.dp)
+                                    .clip(RoundedCornerShape(18.dp))
+                                    .background(RailTheme.surface)
+                                    .border(1.5.dp, RailTheme.accent, RoundedCornerShape(18.dp))
+                                    .padding(12.dp)
+                                    .testTag("edit-user-message-inline"),
+                                verticalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                BasicTextField(
+                                    value = draft,
+                                    onValueChange = { editingUserMessage = index to it },
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(min = 44.dp, max = 200.dp)
+                                        .focusRequester(editFocus)
+                                        .testTag("edit-user-message-input"),
+                                    textStyle = RailTheme.bodyStyle(RailTheme.inkPrimary),
+                                    cursorBrush = SolidColor(RailTheme.accent),
+                                    maxLines = 8,
+                                )
+                                Row(
+                                    Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.End,
+                                    verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
                                 ) {
-                                    BasicText(message.content, Modifier.padding(horizontal = 15.dp, vertical = 11.dp)
-                                        .captureLayoutConstraints("main-user-prompt-text", onLayoutDiagnostics).testTag("main-user-prompt"),
-                                        style = promptStyle)
+                                    RailButton(
+                                        label = "取消",
+                                        onClick = { editingUserMessage = null },
+                                        style = RailButtonStyle.GHOST,
+                                        compact = true,
+                                    )
+                                    Spacer(Modifier.width(8.dp))
+                                    RailButton(
+                                        label = "发送",
+                                        onClick = {
+                                            val clean = draft.trim()
+                                            if (clean.isNotEmpty()) {
+                                                editingUserMessage = null
+                                                onEditUserMessage?.invoke(index, clean)
+                                            }
+                                        },
+                                        style = RailButtonStyle.PRIMARY,
+                                        icon = "send",
+                                        compact = true,
+                                        enabled = draft.trim().isNotEmpty(),
+                                    )
                                 }
                             }
-                            Box(Modifier.align(androidx.compose.ui.Alignment.BottomEnd)
-                                .size(32.dp).clip(CircleShape).background(RailTheme.surfaceVariant).testTag("main-user-avatar"),
-                                contentAlignment = androidx.compose.ui.Alignment.Center) {
-                                RailIcon("person", Modifier.size(17.dp), RailTheme.inkSecondary, "main-user-avatar-icon")
-                            }
-                        }
-                        Row(Modifier.fillMaxWidth().padding(end = 40.dp), horizontalArrangement = Arrangement.End) {
-                            ResultAction("修改", "edit", "user-edit-$index", iconOnly = memoryIconOnly) {
-                                if (onEditUserMessage != null && !chatState.busy) {
-                                    editingUserMessage = index to message.content
-                                } else {
-                                    onFollowup(message.content); inputFocusRequester.requestFocus()
+                        } else {
+                            val promptStyle = TextStyle(color = RailTheme.onAccent, fontSize = 15.5.sp, lineHeight = 22.sp)
+                            val bubbleShape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp, bottomStart = 20.dp, bottomEnd = 6.dp)
+                            Box(Modifier.fillMaxWidth().padding(top = 8.dp)
+                                .captureLayoutConstraints("main-user-prompt-row", onLayoutDiagnostics).testTag("main-user-prompt-row")) {
+                                Row(Modifier.fillMaxWidth().padding(start = 40.dp, end = 40.dp), horizontalArrangement = Arrangement.End) {
+                                    Box(
+                                        Modifier.heightIn(min = 44.dp)
+                                            .captureLayoutConstraints("main-user-prompt-frame", onLayoutDiagnostics)
+                                            .clip(bubbleShape)
+                                            .background(RailTheme.accentFill)
+                                            .testTag("main-user-prompt-frame"),
+                                        contentAlignment = androidx.compose.ui.Alignment.CenterStart,
+                                    ) {
+                                        BasicText(message.content, Modifier.padding(horizontal = 15.dp, vertical = 11.dp)
+                                            .captureLayoutConstraints("main-user-prompt-text", onLayoutDiagnostics).testTag("main-user-prompt"),
+                                            style = promptStyle)
+                                    }
+                                }
+                                Box(Modifier.align(androidx.compose.ui.Alignment.BottomEnd)
+                                    .size(32.dp).clip(CircleShape).background(RailTheme.surfaceVariant).testTag("main-user-avatar"),
+                                    contentAlignment = androidx.compose.ui.Alignment.Center) {
+                                    RailIcon("person", Modifier.size(17.dp), RailTheme.inkSecondary, "main-user-avatar-icon")
                                 }
                             }
-                            Spacer(Modifier.width(4.dp))
-                            ResultAction("记忆", "memory", "user-memory-$index", iconOnly = memoryIconOnly) {
-                                saveMemory = message.content to "用户选定的输入消息"
+                            Row(Modifier.fillMaxWidth().padding(end = 40.dp), horizontalArrangement = Arrangement.End) {
+                                ResultAction("修改", "edit", "user-edit-$index", iconOnly = memoryIconOnly) {
+                                    if (onEditUserMessage != null && !chatState.busy) {
+                                        editingUserMessage = index to message.content
+                                    } else {
+                                        onFollowup(message.content); inputFocusRequester.requestFocus()
+                                    }
+                                }
+                                Spacer(Modifier.width(4.dp))
+                                ResultAction("记忆", "memory", "user-memory-$index", iconOnly = memoryIconOnly) {
+                                    saveMemory = message.content to "用户选定的输入消息"
+                                }
                             }
                         }
                     } else {
@@ -910,17 +967,6 @@ internal fun MainChatScreen(
         )
     }
 
-    editingUserMessage?.let { (msgIdx, originalText) ->
-        EditUserMessageDialog(
-            initialText = originalText,
-            onDismiss = { editingUserMessage = null },
-            onConfirm = { updated ->
-                editingUserMessage = null
-                onEditUserMessage?.invoke(msgIdx, updated)
-            },
-        )
-    }
-
 }
 
 @Composable
@@ -1278,60 +1324,4 @@ private fun replyClipboardText(result: DisplayResult): String = when (result) {
 
 private fun formatTokenCount(value: Long): String = java.text.NumberFormat.getIntegerInstance(java.util.Locale.CHINA).format(value)
 
-@Composable
-private fun EditUserMessageDialog(
-    initialText: String,
-    onDismiss: () -> Unit,
-    onConfirm: (String) -> Unit,
-) {
-    var draft by remember(initialText) { mutableStateOf(initialText) }
-    androidx.compose.ui.window.Dialog(onDismissRequest = onDismiss) {
-        RailCard(
-            modifier = Modifier.fillMaxWidth(),
-            contentPadding = PaddingValues(18.dp),
-            tag = "edit-user-message-dialog",
-        ) {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                RailCardHeader(
-                    title = "编辑消息并重新发送",
-                    icon = "edit",
-                    tone = RailTone.ACCENT,
-                    subtitle = "确认后将原地覆盖此消息及其后续回复，并重新生成。",
-                )
-                Box(
-                    Modifier.fillMaxWidth()
-                        .heightIn(min = 84.dp, max = 200.dp)
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(RailTheme.surfaceVariant)
-                        .border(1.dp, RailTheme.outlineStrong, RoundedCornerShape(12.dp))
-                        .padding(horizontal = 12.dp, vertical = 10.dp),
-                ) {
-                    BasicTextField(
-                        value = draft,
-                        onValueChange = { draft = it },
-                        modifier = Modifier.fillMaxWidth().testTag("edit-user-message-input"),
-                        textStyle = RailTheme.bodyStyle(RailTheme.inkPrimary),
-                        cursorBrush = SolidColor(RailTheme.accent),
-                        maxLines = 8,
-                    )
-                }
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    RailButton(
-                        label = "取消",
-                        onClick = onDismiss,
-                        modifier = Modifier.weight(1f),
-                        style = RailButtonStyle.GHOST,
-                    )
-                    RailButton(
-                        label = "覆盖并重发",
-                        onClick = { if (draft.trim().isNotEmpty()) onConfirm(draft.trim()) },
-                        modifier = Modifier.weight(1f),
-                        style = RailButtonStyle.PRIMARY,
-                        icon = "send",
-                        enabled = draft.trim().isNotEmpty(),
-                    )
-                }
-            }
-        }
-    }
-}
+

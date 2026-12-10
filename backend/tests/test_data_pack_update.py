@@ -129,9 +129,64 @@ def test_check_selects_latest_data_tag_only():
         assert res["asset"]["name"] == "dict.db.gz"
 
 
+def test_github_metadata_etag_304_cache():
+    from app.updates import github
+    github.clear_metadata_cache()
+    seen_headers = []
+
+    class FakeResp:
+        def __init__(self, status_code: int, body: bytes = b"", headers: dict | None = None):
+            self.status_code = status_code
+            self._body = body
+            self.headers = headers or {}
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return False
+
+        def raise_for_status(self):
+            if self.status_code >= 400:
+                raise RuntimeError(f"HTTP {self.status_code}")
+
+        async def aiter_bytes(self):
+            if self._body:
+                yield self._body
+
+    responses = [
+        FakeResp(200, b'{"tag_name":"v2.2.0"}', {"ETag": '"etag-v220"'}),
+        FakeResp(304, b"", {}),
+    ]
+
+    class FakeClient:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return False
+
+        def stream(self, method, url, headers=None):
+            seen_headers.append(dict(headers or {}))
+            return responses.pop(0)
+
+    with patch("app.updates.github.httpx.AsyncClient", FakeClient):
+        first = asyncio.run(github.metadata(github.APP_REPO, "releases/latest"))
+        second = asyncio.run(github.metadata(github.APP_REPO, "releases/latest"))
+    assert first == {"tag_name": "v2.2.0"}
+    assert second == {"tag_name": "v2.2.0"}
+    assert "If-None-Match" not in seen_headers[0]
+    assert seen_headers[1].get("If-None-Match") == '"etag-v220"'
+    github.clear_metadata_cache()
+
+
 if __name__ == "__main__":
     test_pack_tag_key_and_software_isolation()
     test_install_pack_decompresses_validates_and_swaps()
     test_db_update_reception_hotswap_and_readback()
     test_check_selects_latest_data_tag_only()
+    test_github_metadata_etag_304_cache()
     print("test_data_pack_update ALL PASS ✔")

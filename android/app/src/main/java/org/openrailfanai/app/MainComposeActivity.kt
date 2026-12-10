@@ -79,6 +79,7 @@ class MainComposeActivity : ComponentActivity(), BackendService.Listener {
     private val sessionMachines = mutableMapOf<String, ChatStateMachine>()
     private val sessionStates = mutableStateMapOf<String, ChatUiState>()
     private val sessionRequestRefs = mutableMapOf<String, String>()
+    private var unreadCompletedSessions by mutableStateOf<Set<String>>(emptySet())
     private fun machineFor(id: String): ChatStateMachine = sessionMachines.getOrPut(id) { ChatStateMachine() }
     private fun stateFor(id: String): ChatUiState = sessionStates[id] ?: ChatUiState()
     private val chatState: ChatUiState get() = stateFor(conversationId)
@@ -477,6 +478,7 @@ class MainComposeActivity : ComponentActivity(), BackendService.Listener {
                             saveCurrentDraft()
                             conversationStore.select(id)
                             conversationId = id
+                            unreadCompletedSessions = unreadCompletedSessions - id
                             conversationRevision++
                             input = conversationStore.draft(id)
                             pageNavigation = MainPageNavigation.root()
@@ -487,6 +489,7 @@ class MainComposeActivity : ComponentActivity(), BackendService.Listener {
                             sessionMachines.remove(id)
                             sessionStates.remove(id)
                             sessionRequestRefs.remove(id)
+                            unreadCompletedSessions = unreadCompletedSessions - id
                             saveCurrentDraft()
                             conversationStore.delete(id)
                             agentFiles.remove(id)
@@ -501,6 +504,8 @@ class MainComposeActivity : ComponentActivity(), BackendService.Listener {
                         onRailCodeLookup = { pageNavigation = pageNavigation.navigateTo(MainPage.RAIL_CODE_LOOKUP) },
                         assistantProfile = assistantProfile,
                         baseUrl = baseUrl,
+                        busyConversationIds = sessionStates.filterValues { it.busy }.keys,
+                        unreadConversationIds = unreadCompletedSessions,
                         onHelp = { startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(HELP_URL))) },
                     )
                 }
@@ -929,6 +934,9 @@ class MainComposeActivity : ComponentActivity(), BackendService.Listener {
                         if (conversationStore.all().any { it.id == requestConversationId }) {
                             conversationStore.addAssistant(requestConversationId, outcome.answer, meta)
                             conversationRevision++
+                            if (conversationId != requestConversationId) {
+                                unreadCompletedSessions = unreadCompletedSessions + requestConversationId
+                            }
                         }
                         if (conversationId == requestConversationId) status = outcome.error ?: "查询完成"
                         if (outcome.error == null) scheduleConversationTitle(requestConversationId, request.llmSpec)
@@ -946,6 +954,9 @@ class MainComposeActivity : ComponentActivity(), BackendService.Listener {
                                 .put("query", query).put("request_ref", requestRef).put("thinking", sm.state.thinking)
                                 .put("error", message).put("errorCategory", mainErrorCategory(message)))
                             conversationRevision++
+                            if (conversationId != requestConversationId) {
+                                unreadCompletedSessions = unreadCompletedSessions + requestConversationId
+                            }
                         }
                         if (conversationId == requestConversationId) status = message
                     }

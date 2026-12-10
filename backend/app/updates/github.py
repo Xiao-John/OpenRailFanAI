@@ -1,6 +1,7 @@
 """Public GitHub release metadata and bounded, checksum-verified downloads."""
 from __future__ import annotations
 
+import copy
 import hashlib
 from pathlib import Path
 import re
@@ -14,6 +15,12 @@ DICT_REPO = 'wensimehrp/chinese-railway-gtfs'
 HEADERS = {'User-Agent':'OpenRailFanAI-updater','Accept':'application/vnd.github+json',
            'X-GitHub-Api-Version':'2022-11-28'}
 MAX_METADATA = 2 * 1024 * 1024
+_ETAG_CACHE: dict[tuple[str, str], tuple[str, object]] = {}
+_ETAG_CACHE_MAX = 64
+
+
+def clear_metadata_cache() -> None:
+    _ETAG_CACHE.clear()
 
 
 class UpdateError(Exception):
@@ -53,18 +60,31 @@ def validate_url(url: str, *, asset=False) -> None:
 async def metadata(repo: str, endpoint='releases/latest'):
     if repo not in (APP_REPO,DICT_REPO):raise UpdateError('repository','未知更新仓库')
     url = f'https://api.github.com/repos/{repo}/{endpoint}'
+    cache_key = (repo, endpoint)
+    cached = _ETAG_CACHE.get(cache_key)
+    req_headers = dict(HEADERS)
+    if cached is not None:
+        req_headers['If-None-Match'] = cached[0]
     try:
         async with httpx.AsyncClient(timeout=20,trust_env=False,follow_redirects=False) as client:
-            async with client.stream('GET',url,headers=HEADERS) as response:
+            async with client.stream('GET',url,headers=req_headers) as response:
+                if response.status_code == 304 and cached is not None:
+                    return copy.deepcopy(cached[1])
                 if response.status_code == 404:raise UpdateError('not_published','尚无可用的正式更新')
                 limited(response)
                 response.raise_for_status()
+                etag = response.headers.get('ETag') or response.headers.get('etag')
                 body=bytearray()
                 async for chunk in response.aiter_bytes():
                     body.extend(chunk)
                     if len(body)>MAX_METADATA:raise UpdateError('metadata_size','更新信息超过允许大小')
         import json
-        return json.loads(body)
+        parsed = json.loads(body)
+        if etag:
+            if len(_ETAG_CACHE) >= _ETAG_CACHE_MAX and cache_key not in _ETAG_CACHE:
+                _ETAG_CACHE.pop(next(iter(_ETAG_CACHE)))
+            _ETAG_CACHE[cache_key] = (etag, copy.deepcopy(parsed))
+        return parsed
     except UpdateError:raise
     except (httpx.HTTPError,ValueError,TypeError):raise UpdateError('network','无法读取GitHub更新信息') from None
 

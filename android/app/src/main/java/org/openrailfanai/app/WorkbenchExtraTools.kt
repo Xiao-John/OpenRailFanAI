@@ -1076,20 +1076,35 @@ internal fun DataExportToolView(
                         keyboardActions = KeyboardActions(onSearch = { runPreview() }),
                         tag = "data-export-keyword-input",
                     )
-                    currentDataset?.filterFields?.forEach { field ->
-                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            BasicText(
-                                text = field.label,
-                                style = RailTheme.captionStyle(RailTheme.inkSecondary),
-                            )
-                            RailTextField(
-                                value = filterValues[field.key].orEmpty(),
-                                onValueChange = { filterValues[field.key] = it },
-                                placeholder = field.hint.ifBlank { "按${field.label}筛选" },
-                                modifier = Modifier.fillMaxWidth(),
-                                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                                keyboardActions = KeyboardActions(onSearch = { runPreview() }),
-                            )
+                    currentDataset?.filterFields?.chunked(2)?.forEach { pair ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            pair.forEach { field ->
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                                ) {
+                                    BasicText(
+                                        text = field.label,
+                                        style = RailTheme.captionStyle(RailTheme.inkSecondary),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    RailTextField(
+                                        value = filterValues[field.key].orEmpty(),
+                                        onValueChange = { filterValues[field.key] = it },
+                                        placeholder = field.hint.ifBlank { field.label },
+                                        modifier = Modifier.fillMaxWidth(),
+                                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                                        keyboardActions = KeyboardActions(onSearch = { runPreview() }),
+                                    )
+                                }
+                            }
+                            if (pair.size == 1) {
+                                androidx.compose.foundation.layout.Spacer(Modifier.weight(1f))
+                            }
                         }
                     }
                 }
