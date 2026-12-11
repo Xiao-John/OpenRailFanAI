@@ -1,0 +1,32 @@
+{
+  "url": "https://github.com/Xiao-John/OpenRailFanAI/releases/tag/v2.2.2",
+  "id": 478256866,
+  "tag": "v2.2.2",
+  "latest": "v2.2.2",
+  "source_commit": "7f81f7068584d163f4234aab56c36417b9c07d55",
+  "build": {
+    "version": "2.2.2",
+    "commit": "7f81f70",
+    "builtAt": "2026-12-11T22:26:51+09:00"
+  },
+  "local_size": 94016311,
+  "local_sha256": "6229ec3adc244053be4156a1d5cc91d10b74553fee24a8cdc9fbaaeef501245d",
+  "signing_certificate_sha256": "5871d4aa10d686f7ac8545ddeb3968b883bbf0d65efe9ff446b46018729f473d",
+  "dictionary_bytes": 35500032,
+  "assets": [
+    {
+      "name": "OpenRailFanAI-2.2.2-arm64-release.apk",
+      "size": 94016311,
+      "digest": "sha256:6229ec3adc244053be4156a1d5cc91d10b74553fee24a8cdc9fbaaeef501245d",
+      "browser_download_url": "https://github.com/Xiao-John/OpenRailFanAI/releases/download/v2.2.2/OpenRailFanAI-2.2.2-arm64-release.apk"
+    },
+    {
+      "name": "OpenRailFanAI-2.2.2-arm64-release.apk.sha256",
+      "size": 104,
+      "digest": "sha256:2b97490df61429c79dc04fa1eb868f561b5b3d27de07b9e8128a746e16055814",
+      "browser_download_url": "https://github.com/Xiao-John/OpenRailFanAI/releases/download/v2.2.2/OpenRailFanAI-2.2.2-arm64-release.apk.sha256"
+    }
+  ],
+  "verified_at": "2026-12-11T22:45:14.308371+09:00",
+  "validation": "94 项记忆专项、11 项 Android 模拟器回归通过；103 套离线回归覆盖，旧存储断言更新后整套复跑通过，2 套保留跳过。含字典调试包的包内服务真实轨网查询通过。"
+}
