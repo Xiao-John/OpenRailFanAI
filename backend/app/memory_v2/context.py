@@ -11,8 +11,8 @@ _SESSIONS = ContextVar('memory_session_sources', default=None)
 
 
 @contextmanager
-def memory_request(query, session_id=None, exclude_ids=(), source_id=None):
-    token = _REQUEST.set((query, session_id, tuple(exclude_ids), source_id) if query is not None else None)
+def memory_request(query, session_id=None, exclude_ids=(), source_id=None, source_guard=None):
+    token = _REQUEST.set((query, session_id, tuple(exclude_ids), source_id, source_guard) if query is not None else None)
     snapshot = _SNAPSHOT.set(None)
     sessions = _SESSIONS.set(None)
     try:
@@ -29,10 +29,19 @@ async def prepare(include_records=True):
         return None
     from .store import get_store
     def read():
-        query, session, excluded, _ = request
+        from .advanced_store import digest
+        query, session, excluded, source_id, guard = request
+        store = get_store()
+        source_id = source_id or (digest(session + '\n' + query) if session else None)
+        if session and guard is None:
+            guard = store.source_guard(session, source_id)
         if not include_records:
-            return {**get_store().settings(), "records":[], "refs":[]}
-        return get_store().retrieve(query, session_id=session, exclude_ids=list(excluded), limit=8, char_budget=4000)
+            result = {**store.context_settings(), "records":[], "refs":[]}
+        else:
+            result = store.retrieve(query, session_id=session, exclude_ids=list(excluded), limit=8, char_budget=4000, context_snapshot=True)
+        if session:
+            result['_source'] = {'session_id': session, 'source_id': source_id, 'guard': guard}
+        return result
     result = await asyncio.to_thread(read)
     _SNAPSHOT.set(result)
     return result
@@ -56,22 +65,27 @@ def observed_sessions(revision, refs):
     if _SNAPSHOT.get() is None:
         return
     previous = _SESSIONS.get()
-    if previous and previous['revision'] != revision:
+    revisions = dict((previous or {}).get('revision', {}))
+    if any(identifier in revisions and revisions[identifier] != value for identifier, value in revision.items()):
         _SNAPSHOT.set({**_SNAPSHOT.get(), 'stale': True, 'records': [], 'refs': []})
-    _SESSIONS.set({'revision': revision, 'refs': list(dict.fromkeys([*(previous or {}).get('refs', []), *refs]))})
+    revisions.update(revision)
+    _SESSIONS.set({'revision': revisions, 'refs': list(dict.fromkeys([*(previous or {}).get('refs', []), *refs]))})
 
 
 async def finish_turn(llm=None):
     request, snapshot = _REQUEST.get(), _SNAPSHOT.get()
     if not request or not snapshot or snapshot.get('stale') or not snapshot['enabled'] or not snapshot.get('advanced_enabled'):
         return
-    query, session, excluded, source_id = request
+    query, session, excluded, source_id, _ = request
     if not session or excluded:
         return
     from .store import get_store
     from .advanced_store import digest
     store = get_store()
-    await asyncio.to_thread(store.enqueue_auto, session, source_id or digest(session + '\n' + query), query)
+    queued = await asyncio.to_thread(store.enqueue_auto, session, source_id or digest(session + '\n' + query), query,
+                                    expected_source=(snapshot.get('_source') or {}).get('guard'))
+    if queued is None:
+        return
     from .automatic import wake
     wake(llm)
 
@@ -83,15 +97,16 @@ async def still_current(extra_records=()):
     if snapshot.get("stale"):
         return False
     from .store import get_store
-    latest = await asyncio.to_thread(lambda: get_store().settings())
-    from .store import now
-    instant = now()
-    expired = any(r.get('expires_at') and r['expires_at'] <= instant for r in [*snapshot.get('provided', snapshot.get('records', [])), *extra_records])
+    store = get_store()
+    records = [*snapshot.get('provided', snapshot.get('records', [])), *extra_records]
+    request = _REQUEST.get()
+    current = await asyncio.to_thread(store.context_current, snapshot, records, request[1] if request else None)
     sessions = _SESSIONS.get()
-    from .sessions import stamp
-    sessions_changed = sessions is not None and await asyncio.to_thread(stamp) != sessions['revision']
-    if not expired and not sessions_changed and latest['revision'] == snapshot['revision'] and latest['enabled'] == snapshot['enabled']:
+    from .sessions import still_current as sessions_current
+    sessions_changed = sessions is not None and not await asyncio.to_thread(sessions_current, sessions['revision'])
+    if current and not sessions_changed:
         return True
+    latest = await asyncio.to_thread(store.context_settings)
     _SNAPSHOT.set({**latest, 'records':[], 'refs':[], 'stale':True})
     return False
 

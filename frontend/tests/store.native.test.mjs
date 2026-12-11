@@ -103,5 +103,55 @@ ok(vault.has("kimi"), "新增条目后密钥库里有它");
 m4.store.removeLlmEntry("kimi");
 ok(!vault.has("kimi"), "删除条目后密钥库里的副本也删了");
 
+// 新桥按修改键合并；WebView 的旧缓存不能覆盖原生端随后写入的会话和未知字段。
+const patches = [];
+window.RailNative.applyStatePatch = raw => {
+  const patch = JSON.parse(raw);
+  patches.push(patch);
+  const latest = JSON.parse(bridgeState.json || "{}");
+  for (const [key, value] of Object.entries(patch)) {
+    if (value === null) delete latest[key]; else latest[key] = value;
+  }
+  bridgeState.json = JSON.stringify(latest);
+  return true;
+};
+const patched = await import(STORE_URL + "?patched=1");
+patched.store.load();
+const nativeUpdate = JSON.parse(bridgeState.json);
+nativeUpdate.railfan_conversations_v1 = JSON.stringify([{ id: "native-conversation", messages: [{role: "user", content: "原生新消息"}] }]);
+nativeUpdate.native_unknown = "keep";
+bridgeState.json = JSON.stringify(nativeUpdate);
+patched.store.setTheme("dark");
+patched.persistence.flushNow();
+const merged = JSON.parse(bridgeState.json);
+ok(merged.railfan_conversations_v1.includes("原生新消息") && merged.native_unknown === "keep", "WebView主题补丁保留原生并发会话与未知字段");
+ok(patches.length === 1 && Object.keys(patches[0]).join() === "railfan_theme", "新桥只提交实际修改的状态键");
+patched.store.clearLlm();
+patched.persistence.flushNow();
+ok(!Object.hasOwn(JSON.parse(bridgeState.json), "railfan_llm_v1"), "补丁 null 删除指定状态键");
+const applyPatch = window.RailNative.applyStatePatch;
+window.RailNative.applyStatePatch = () => false;
+patched.store.setTheme("light");
+const warn = console.warn;
+try {
+  console.warn = () => {};
+  patched.persistence.flushNow();
+} finally { console.warn = warn; }
+ok(JSON.parse(bridgeState.json).railfan_theme === "dark", "失败的原生补丁保留已提交状态");
+window.RailNative.applyStatePatch = applyPatch;
+patched.persistence.flushNow();
+ok(JSON.parse(bridgeState.json).railfan_theme === "light", "原生合并失败后仍保留待写数据供重试");
+
+// 旧桥兼容也先读取最新文档，合并本次修改键后再提交。
+delete window.RailNative.applyStatePatch;
+const legacy = await import(STORE_URL + "?legacy-merge=1");
+legacy.store.load();
+const latestLegacy = JSON.parse(bridgeState.json);
+latestLegacy.external_setting = "new";
+bridgeState.json = JSON.stringify(latestLegacy);
+legacy.store.setTheme("light");
+legacy.persistence.flushNow();
+ok(JSON.parse(bridgeState.json).external_setting === "new", "旧桥兼容写入保留缓存读取后的无关字段");
+
 console.log("结果：" + pass + " 通过 / " + fail + " 失败");
 process.exit(fail ? 1 : 0);

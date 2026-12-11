@@ -469,10 +469,8 @@ public class MainActivity extends Activity implements BackendService.Listener {
 
         @JavascriptInterface
         public String readState() {
-            File f = stateFile();
-            if (!f.isFile()) return "";
-            try (FileInputStream in = new FileInputStream(f)) {
-                return new String(readAll(in), StandardCharsets.UTF_8);
+            try {
+                return LocalStateFiles.INSTANCE.read(stateFile());
             } catch (Exception e) {
                 Log.w(TAG, "读取本机状态失败", e);
                 return "";
@@ -482,21 +480,21 @@ public class MainActivity extends Activity implements BackendService.Listener {
         @JavascriptInterface
         public void writeState(String json) {
             if (json == null) return;
-            File f = stateFile();
-            File tmp = new File(f.getParentFile(), f.getName() + ".tmp");
-            try (FileOutputStream out = new FileOutputStream(tmp)) {
-                out.write(json.getBytes(StandardCharsets.UTF_8));
-                out.getFD().sync();
+            try {
+                LocalStateFiles.INSTANCE.replace(stateFile(), json);
             } catch (Exception e) {
                 Log.w(TAG, "写入本机状态失败", e);
-                return;
             }
-            // 先写临时文件、刷盘、再改名：应用在写到一半被系统杀掉时不会留下半个 JSON
-            // ——那会让下次启动读到损坏状态，用户看到的是"数据全没了"。
-            if (!tmp.renameTo(f)) {
-                //noinspection ResultOfMethodCallIgnored
-                f.delete();
-                if (!tmp.renameTo(f)) Log.w(TAG, "状态文件改名失败：" + f);
+        }
+
+        @JavascriptInterface
+        public boolean applyStatePatch(String changes) {
+            try {
+                LocalStateFiles.INSTANCE.applyPatch(stateFile(), changes);
+                return true;
+            } catch (Exception e) {
+                Log.w(TAG, "合并本机状态失败", e);
+                return false;
             }
         }
 
@@ -535,6 +533,7 @@ public class MainActivity extends Activity implements BackendService.Listener {
 
         @JavascriptInterface
         public void securePut(String id, String value) {
+            synchronized (LocalStateFiles.INSTANCE.lockFor(stateFile())) {
             try {
                 JSONObject all = readSecrets();
                 if (value == null || value.isEmpty()) {
@@ -554,16 +553,19 @@ public class MainActivity extends Activity implements BackendService.Listener {
             } catch (Exception e) {
                 Log.w(TAG, "保存密钥失败", e);
             }
+            }
         }
 
         @JavascriptInterface
         public void secureRemove(String id) {
+            synchronized (LocalStateFiles.INSTANCE.lockFor(stateFile())) {
             try {
                 JSONObject all = readSecrets();
                 all.remove(id);
                 writeSecrets(all);
             } catch (Exception e) {
                 Log.w(TAG, "删除密钥失败", e);
+            }
             }
         }
 
@@ -785,19 +787,10 @@ public class MainActivity extends Activity implements BackendService.Listener {
     }
 
     private void writeSecrets(JSONObject all) {
-        File f = secretsFile();
-        File tmp = new File(f.getParentFile(), f.getName() + ".tmp");
-        try (FileOutputStream out = new FileOutputStream(tmp)) {
-            out.write(all.toString().getBytes(StandardCharsets.UTF_8));
-            out.getFD().sync();
+        try {
+            LocalStateFiles.INSTANCE.writeAtomically(secretsFile(), all.toString());
         } catch (Exception e) {
             Log.w(TAG, "写入密钥文件失败", e);
-            return;
-        }
-        if (!tmp.renameTo(f)) {
-            //noinspection ResultOfMethodCallIgnored
-            f.delete();
-            if (!tmp.renameTo(f)) Log.w(TAG, "密钥文件改名失败：" + f);
         }
     }
 

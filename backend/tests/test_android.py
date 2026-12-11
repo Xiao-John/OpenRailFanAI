@@ -691,10 +691,20 @@ def test_native_state_write_is_atomic():
     最坏情况也只是丢掉最后一次改动。
     """
     java = _main_java()
-    assert "renameTo(" in java, "状态落盘没有用 renameTo 做原子替换"
-    assert 'f.getName() + ".tmp"' in java, "没有先写临时文件"
-    assert "out.getFD().sync()" in java, "临时文件没有 fsync：改名成功但数据可能还在页缓存里"
-    print("[PASS] 状态落盘为原子写（tmp + fsync + rename），进程被杀不会留下半个 JSON")
+    kotlin = ANDROID_DIR / "app/src/main/java/org/openrailfanai/app"
+    shared = (kotlin / "LocalStateFiles.kt").read_text(encoding="utf-8")
+    assert "LocalStateFiles.INSTANCE.replace(stateFile(), json)" in java
+    assert "LocalStateFiles.INSTANCE.applyPatch(stateFile(), changes)" in java
+    for name in ("ConversationStore.kt", "MainSettingsRepository.kt"):
+        source = (kotlin / name).read_text(encoding="utf-8")
+        assert "LocalStateFiles.lockFor(" in source, f"{name} 未使用共享事务锁"
+        assert "LocalStateFiles.writeAtomically(" in source, f"{name} 未使用共享原子写"
+    assert "file.canonicalPath" in shared, "同一物理文件的路径别名没有共享锁"
+    assert "File.createTempFile(" in shared, "没有使用唯一临时文件"
+    assert "output.fd.sync()" in shared, "临时文件没有 fsync"
+    assert "temp.renameTo(file)" in shared, "状态落盘没有原子替换"
+    assert "file.delete()" not in shared, "替换失败不得删除已提交文件"
+    print("[PASS] 状态存储共用路径锁与唯一临时文件，fsync + rename；失败保留已提交文件")
 
 
 def test_theme_declares_no_actionbar():

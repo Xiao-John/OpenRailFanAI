@@ -638,6 +638,9 @@ class MainComposeActivity : ComponentActivity(), BackendService.Listener {
             }
             // Old plain-text replies must never borrow the current attachment draft.
             val legacy = org.json.JSONObject().put("message", query).put("attachments", org.json.JSONArray())
+            truncateAt?.let { messages.getOrNull(it) }?.takeIf { it.role == "user" }?.let {
+                legacy.put("memory_source_id", memorySourceIdentity(conversationId, it))
+            }
             submitQuery(replay = legacy, truncateFromIndex = truncateAt)
         }
     }
@@ -650,8 +653,9 @@ class MainComposeActivity : ComponentActivity(), BackendService.Listener {
         if (messageIndex !in messages.indices || messages[messageIndex].role != "user") return
         val target = messages[messageIndex]
         val ref = target.meta?.optString("request_ref").orEmpty()
+        val original = if (ref.isNotBlank()) runCatching { attachmentStore.request(conversationId, ref) }.getOrNull() else null
         val attachments = if (ref.isNotBlank()) {
-            runCatching { attachmentStore.request(conversationId, ref).optJSONArray("attachments") }.getOrNull()
+            original?.optJSONArray("attachments")
                 ?: target.meta?.optJSONArray("attachments")
                 ?: org.json.JSONArray()
         } else {
@@ -660,6 +664,7 @@ class MainComposeActivity : ComponentActivity(), BackendService.Listener {
         val editReplay = org.json.JSONObject()
             .put("message", clean)
             .put("attachments", attachments)
+            .put("memory_source_id", memorySourceIdentity(conversationId, target, original))
         submitQuery(replay = editReplay, truncateFromIndex = messageIndex)
     }
 
@@ -729,6 +734,7 @@ class MainComposeActivity : ComponentActivity(), BackendService.Listener {
             if (query == "移除附件") { agentFiles.remove(conversationId); conversationStore.saveDraftAttachment(conversationId, null); input = ""; saveCurrentDraft(); status = "附件已移除"; return }
         }
         val client = repository ?: return
+        val requestBackendUrl = "http://127.0.0.1:$connectedPort"
         if (query.isEmpty() || busy) return
         val requestConversationId = conversationId
         val effectiveAction = displayAction ?: replay?.optJSONObject("display_action")
@@ -757,6 +763,9 @@ class MainComposeActivity : ComponentActivity(), BackendService.Listener {
         val requestThinking = thinkingEnabled
         val memorySourceId = replay?.optString("memory_source_id")?.takeIf(String::isNotBlank)
             ?: java.util.UUID.randomUUID().toString()
+        val retractedSources = retractedMemorySources(requestConversationId,
+            conversationStore.all().firstOrNull { it.id == requestConversationId }?.messages.orEmpty(),
+            truncateFromIndex, memorySourceId, query)
         val snapshot = org.json.JSONObject().put("version", 1).put("message", query)
             .put("memory_source_id", memorySourceId)
             .put("history", org.json.JSONArray().also { rows -> requestHistory.forEach { rows.put(it.toJson()) } })
@@ -821,6 +830,9 @@ class MainComposeActivity : ComponentActivity(), BackendService.Listener {
         }
         streamIo.execute {
             val response = runCatching {
+                // The visible edit has already committed, so retract obsolete
+                // sources even if attachment loading or the new model request fails.
+                MemoryV2Repository(requestBackendUrl).retractSources(requestConversationId, retractedSources)
                 val files = runCatching { org.json.JSONArray().also { rows ->
                     for (index in 0 until attachmentRefs.length()) rows.put(attachmentStore.load(requestConversationId, attachmentRefs.getJSONObject(index)))
                 } }.getOrElse { throw AttachmentInputException(it) }

@@ -7,6 +7,7 @@ const KINDS = new Set([
   "rail_code_alias",
   "station_screen",
   "rail_route",
+  "data_export",
   "raillog_summary",
   "raillog_draft",
   "spotting_window",
@@ -130,7 +131,14 @@ export function normalizeStationScreen(result) {
 
 export function normalizeRailRoute(result) {
   if (!result || typeof result !== "object") return null;
-  const rawSegments = Array.isArray(result.segments) ? result.segments : [];
+  const nodes = Array.isArray(result.nodes) ? result.nodes.filter(node => node && typeof node.station === "string" && node.station.trim()) : [];
+  const rawSegments = Array.isArray(result.segments) && result.segments.length ? result.segments : nodes.slice(1).map((node, index) => ({
+    line_name: node.line || result.line_name || "未命名线路",
+    from_station: nodes[index].station,
+    to_station: node.station,
+    distance_km: node.segment_km,
+    stations: [nodes[index].station, node.station],
+  }));
   const segments = [];
   for (const seg of rawSegments) {
     if (!seg || typeof seg !== "object") continue;
@@ -145,24 +153,24 @@ export function normalizeRailRoute(result) {
       stations: Array.isArray(seg.stations) ? seg.stations.filter(Boolean).map(String) : [],
     });
   }
-  const stations = Array.isArray(result.stations) ? result.stations.filter(Boolean).map(String) : [];
+  const stations = Array.isArray(result.stations) && result.stations.length ? result.stations.filter(Boolean).map(String) : nodes.map(node => node.station);
   const mode = result.mode || "shortest";
   const isDesignated = mode === "designated" || mode === "designated_line";
-  const rawTotal = result.total_distance_km != null ? result.total_distance_km : result.distance_km;
+  const rawTotal = result.total_km ?? result.total_distance_km ?? result.distance_km;
   const totalKm = rawTotal != null && rawTotal !== "" ? Number(rawTotal) : null;
   return {
     status: result.status || (segments.length || stations.length ? "success" : "empty"),
     from_station: result.from_station || result.origin || "",
     to_station: result.to_station || result.destination || "",
     mode,
-    mode_label: result.mode_label || (isDesignated ? "既有线指定径路" : "高铁最短径路"),
+    mode_label: result.mode_label || (isDesignated ? "指定线路径路" : "铁路最短径路"),
     line_name: result.line_name || "",
     total_distance_km: totalKm != null && Number.isFinite(totalKm) ? totalKm : null,
     segments,
     stations,
     sources: Array.isArray(result.sources) ? result.sources : [],
     note: result.note || "",
-    error: result.error || "",
+    error: result.error || (Array.isArray(result.errors) ? result.errors.filter(Boolean).join("；") : ""),
   };
 }
 

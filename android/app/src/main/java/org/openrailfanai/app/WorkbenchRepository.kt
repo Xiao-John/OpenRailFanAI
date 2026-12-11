@@ -177,7 +177,13 @@ class WorkbenchRepository(private val baseUrl: String) {
         format: String = "csv",
         limit: Int = 500,
     ): ExportDownloadResult {
-        val payload = buildExportRequestBody(dataset, keyword, filters, format, limit)
+        return downloadExport(buildExportRequestBody(dataset, keyword, filters, format, limit))
+    }
+
+    /** Replay the exact tool query, including chosen columns and sort order. */
+    fun downloadExport(payload: JSONObject): ExportDownloadResult {
+        val dataset = payload.getString("dataset")
+        val format = payload.optString("format", "csv")
         val connection = (URL("$baseUrl/api/data-export/download").openConnection() as HttpURLConnection).apply {
             requestMethod = "POST"
             connectTimeout = 8_000

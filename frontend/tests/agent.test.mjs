@@ -10,6 +10,11 @@ for (const [input, expected] of [
 assert.equal(fileCommand("查询G1和G3明天的票价"), false);
 assert.equal(fileCommand("把这段行程生成日历"), true);
 assert.equal(fileCommand("请将已导入文件整理成 CSV 表格"), true);
+assert.equal(fileCommand("导出上海局 CR400BF 动车组档案为CSV"), false);
+assert.equal(fileCommand("导出本地数据库的车站档案"), false);
+assert.equal(fileCommand("生成全国线路数据CSV文件"), false);
+assert.equal(fileCommand("将上面的动车组档案整理导出CSV"), true);
+assert.equal(fileCommand("导出这次聊天记录为Markdown文件"), true);
 assert.throws(() => downloadArtifact({ name: "../bad.csv" }));
 const history = fileHistory([
   {role: "assistant", content: "", meta: {displayResults: [{train: "G1"}], sources: ["12306"]}},
@@ -47,4 +52,4 @@ try {
   downloadArtifact({name: "railfan-draft.csv", content_base64: btoa("train\nG1"), mime: "text/csv"});
   assert.equal(downloaded, "railfan-draft.csv");
 } finally { globalThis.setTimeout = timer; }
-console.log("Agent Web checks: 23 passed (commands, input types, picker, history and download adapter)");
+console.log("Agent Web checks passed (commands, input types, picker, history and download adapter)");

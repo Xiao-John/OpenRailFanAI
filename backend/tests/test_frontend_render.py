@@ -44,6 +44,11 @@ def test_markdown_tables_render():
                            capture_output=True, text=True, timeout=30, cwd=str(REPO_ROOT))
     assert links.returncode == 0, links.stdout + links.stderr
     print(links.stdout.strip())
+    for name in ('rail-route', 'data-export'):
+        result = subprocess.run([node, str(REPO_ROOT / f"frontend/tests/{name}.test.mjs")],
+                                capture_output=True, text=True, timeout=30, cwd=str(REPO_ROOT))
+        assert result.returncode == 0, result.stdout + result.stderr
+        print(result.stdout.strip())
 
 
 def test_renderer_is_a_separate_module():

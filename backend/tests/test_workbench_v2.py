@@ -1,7 +1,10 @@
 """Workbench and Agent share normalized inputs, cards and zero-model execution."""
 from __future__ import annotations
 import asyncio
+import sqlite3
+import tempfile
 import unittest
+from pathlib import Path
 import httpx
 from unittest.mock import AsyncMock, patch
 from fastapi import FastAPI
@@ -88,6 +91,17 @@ class Projection(unittest.TestCase):
             self.assertIsNone(card['total_km'])
             self.assertIsNone(card['nodes'][0]['settlement_station'])
 
+    def test_local_graph_geometry_is_preserved_in_route_card(self):
+        data = {'source': 'local_osm_graph', 'from_station': '北京南', 'to_station': '上海虹桥',
+                'total_km': 1303.2, 'total_km_confident': True,
+                'route': [{'station': '北京南', 'km': 0, 'cum_km': 0},
+                          {'station': '上海虹桥', 'line': '京沪高铁', 'km': 1303.2, 'cum_km': 1303.2, 'cum_from_total': True}]}
+        card = projection.project('rail_route_mileage', [self.receipt('rail.line', data, query_context={'mode': 'high_speed_shortest'})])[0]
+        self.assertEqual(card['mileage_basis'], 'osm_track_geometry')
+        self.assertEqual(card['mode_label'], '铁路最短径路')
+        self.assertEqual(card['total_km'], 1303.2)
+        self.assertEqual(card['nodes'][-1]['station'], '上海虹桥')
+
 
 class Execution(unittest.IsolatedAsyncioTestCase):
     async def asyncTearDown(self):
@@ -158,6 +172,29 @@ class HttpContract(unittest.TestCase):
             response = self.client.get('/api/rail-route', params={'mode': 'shortest', 'from_station': '北京'})
         self.assertEqual(response.status_code, 422)
         execute.assert_not_awaited()
+
+    def test_rail_route_runs_offline_graph_through_http_and_v2_projection(self):
+        from app.data import rail_graph
+        with tempfile.TemporaryDirectory() as td:
+            db = Path(td) / 'dict.db'
+            with sqlite3.connect(db) as connection:
+                connection.executescript(rail_graph.SCHEMA)
+                connection.executemany('INSERT INTO rail_graph_node VALUES (?, 0, 0, ?, ?)',
+                                       [(1, '北京南', 'VNP'), (2, '济南西', 'JGK'), (3, '上海虹桥', 'AOH')])
+                connection.executemany('INSERT INTO rail_graph_edge VALUES (?, ?, ?, ?, 1, 350, 0)',
+                                       [(1, 2, 406.2, '京沪高铁'), (2, 3, 897.0, '京沪高铁')])
+            rail_graph.invalidate_cache()
+            try:
+                with patch.object(rail_graph, '_db_path', return_value=db), patch('app.tools.rail_line.RailLineTool._fetch', side_effect=AssertionError('offline route must not fetch')):
+                    response = self.client.get('/api/rail-route', params={'from_station': '北京南', 'to_station': '上海虹桥', 'mode': 'shortest'})
+                self.assertEqual(response.status_code, 200)
+                card = response.json()['cards'][0]
+                self.assertEqual(card['status'], 'success')
+                self.assertEqual(card['mileage_basis'], 'osm_track_geometry')
+                self.assertEqual(card['total_km'], 1303.2)
+                self.assertEqual([node['station'] for node in card['nodes']], ['北京南', '济南西', '上海虹桥'])
+            finally:
+                rail_graph.invalidate_cache()
 
     def test_generic_capability_only_dispatches_registered_tools(self):
         with patch.object(tools, 'execute', new=AsyncMock(return_value=tools.failure('暂无数据'))) as execute:

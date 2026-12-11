@@ -88,6 +88,25 @@ class MemoryStoreTests(unittest.TestCase):
         self.assertEqual(settings['revision'], 9)
         self.assertEqual(settings['schema_version'], 3)
 
+    def test_concurrent_v3_upgrade_preserves_public_contract_and_source_guards(self):
+        self.store.set_settings(enabled=True, advanced_enabled=True)
+        saved = self.save('保留已有手动记忆')
+        # Internal v3 has the same public export contract, without source epochs.
+        with sqlite3.connect(self.path) as db:
+            db.execute('DROP TABLE memory_source_epochs')
+            db.execute('PRAGMA user_version=3')
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            snapshots = list(pool.map(lambda _: Store(self.path).source_guard('chat', 'message'), range(8)))
+        self.assertTrue(all(snapshot == {'generation': 0, 'epoch': 0} for snapshot in snapshots))
+        upgraded = Store(self.path)
+        self.assertEqual(upgraded.get(saved['id'])['text'], '保留已有手动记忆')
+        self.assertEqual(upgraded.export()['schema_version'], 3)
+        self.assertEqual(upgraded.settings()['schema_version'], 3)
+        with upgraded.connection() as db:
+            self.assertEqual(db.execute('PRAGMA user_version').fetchone()[0], 4)
+        upgraded.retract_sources('chat', ['message'])
+        self.assertEqual(upgraded.source_guard('chat', 'message'), {'generation': 0, 'epoch': 1})
+
     def test_agent_proposal_revision_guard_and_plan_expiry(self):
         self.store.set_enabled(True)
         revision = self.store.settings()['revision']

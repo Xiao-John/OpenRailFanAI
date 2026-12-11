@@ -17,6 +17,9 @@ class TicketLatency(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         self.args = {'from_station':'北京南','to_station':'上海虹桥',
                      'date':railway_today().isoformat(),'operation':'both','refresh':True}
+        # Initialize configuration/provider scope before timing IO/cancellation.
+        # Cold synchronous provider imports can consume the one-second IO gate.
+        tools.query_scope()
         await tools._CACHE.close()
         self.addAsyncCleanup(tools._CACHE.close)
 

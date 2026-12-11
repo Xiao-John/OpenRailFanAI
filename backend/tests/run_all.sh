@@ -30,6 +30,7 @@ SUITES=(
   test_memory_v2_summary
   test_memory_advanced
   test_memory_sessions
+  test_memory_source_edits
   test_interaction_latency
   test_agent_v2_tool_latency
   test_raillog_performance

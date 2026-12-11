@@ -10,7 +10,10 @@ export function themeCommand(message) {
 }
 
 export function fileCommand(text) {
-  return /导出|生成.{0,12}(文件|日历|日程|表格|csv|ics)|整理.{0,12}(表格|文件)|读取.{0,8}文件/i.test(text);
+  const operation = /导出|生成.{0,12}(文件|日历|日程|表格|csv|ics)|整理.{0,12}(表格|文件)|读取.{0,8}文件/i.test(text);
+  const suppliedMaterial = /刚才|上面|上述|以上|前面|这段|这些|这份|已导入|上传|聊天记录|对话记录|附件/.test(text);
+  const databaseQuery = /数据库|本地数据|离线数据|档案|配属|动车组|车组|车站|线路|机位|热梗|知识库|GTFS|CR[0-9]/i.test(text);
+  return operation && (!databaseQuery || suppliedMaterial);
 }
 
 export function fileHistory(messages, upto = messages.length) {

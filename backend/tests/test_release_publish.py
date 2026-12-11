@@ -30,6 +30,7 @@ class ReleaseVersionCommitTests(unittest.TestCase):
             calls.append(args)
             return {
                 ('status', '--porcelain'): '',
+                ('add', '--', 'VERSION'): '',
                 ('diff', '--cached', '--name-only', '-z'): 'VERSION\0',
                 ('show', ':VERSION'): self.VERSION,
                 ('diff', '--cached', '--check'): '',

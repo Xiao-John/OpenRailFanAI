@@ -38,7 +38,10 @@ class FuckCR(unittest.TestCase):
     def test_snapshot_keeps_direction_and_excludes_unchanged_numbers(self):
         from app.fuck_cr.phase1 import ALIASES, REUSED_CODES, candidates
         with patch.dict(os.environ, APP_VARIANT="main"), patch("app.config.get_settings", return_value=self.settings("phase1")):
-            self.assertEqual(len(ALIASES), 1518)
+            from app.fuck_cr.phase1 import _snapshot
+            expected = {(old, new, origin, destination) for old, origin, destination, new in _snapshot['rows'] if old != new}
+            self.assertEqual({(r.old, r.new, r.origin, r.destination) for r in ALIASES}, expected)
+            self.assertEqual(len(ALIASES), len(expected))
             self.assertIn("Z61", REUSED_CODES)
             reverse, = candidates("K286", "2026-11-26")
             self.assertEqual((reverse.new, reverse.origin, reverse.destination), ("V26", "烟台", "北京"))

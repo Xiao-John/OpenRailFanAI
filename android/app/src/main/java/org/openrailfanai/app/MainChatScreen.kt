@@ -1321,6 +1321,7 @@ private fun replyClipboardText(result: DisplayResult): String = when (result) {
         result.value.items.forEach { item -> append("\n- ").append(item.text) }
     }
     is PhotoSpotsDisplay -> photoClipboardText(runCatching { JSONObject(result.snapshotJson) }.getOrNull())
+    is DataExportDisplay -> JSONObject(result.snapshotJson).let { "${it.optString("label")}：${it.optInt("exported_rows")} 条，${it.optString("filename")}" }
     is EmptyDisplay -> "${result.value.query.orEmpty()} ${result.value.date.orEmpty()}：未查到记录，不能据此判断停运。"
     is ErrorDisplay -> result.value.message.orEmpty()
     is UnsupportedDisplay -> "当前客户端暂不支持该结果格式。"

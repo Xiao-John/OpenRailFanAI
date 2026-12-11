@@ -16,6 +16,7 @@
 import { safeHttpSource, routingSourceUrl } from "./source-links.js";
 import { store } from "./store.js";
 import { themeCommand, fileCommand, fileHistory, inputTypes, pickTextFile, downloadArtifact } from "./agent.js";
+import { renderDataExportCard } from "./data-export.js";
 const agentFiles = new Map();
 let previousAgentTheme = null;
 import { renderMarkdown } from "./markdown.js";
@@ -1139,6 +1140,10 @@ function renderTrainScheduleCards(container, results, requestMeta = {}) {
       container.appendChild(renderRailRouteCard(result));
       continue;
     }
+    if (result.kind === "data_export") {
+      container.appendChild(renderDataExportCard(result, { apiBase: API_BASE }));
+      continue;
+    }
     if (result.kind === "raillog_summary") {
       container.appendChild(renderRailLogSummaryCard(result));
       continue;
@@ -1585,7 +1590,7 @@ function renderStationScreenCard(result) {
 
 function renderRailRouteCard(result) {
   const data = normalizeRailRoute(result) || {
-    from_station: "", to_station: "", mode: "shortest", mode_label: "高铁最短径路",
+    from_station: "", to_station: "", mode: "shortest", mode_label: "铁路最短径路",
     line_name: "", total_distance_km: null, segments: [], stations: [], sources: [], note: "", error: "",
   };
   const card = el("section", "schedule-card rail-route-card");
@@ -2930,6 +2935,7 @@ async function runAssistant(convId, userIndex, displayAction = null) {
         }
       }
     }
+    if (!finished) throw new Error("回复传输提前结束，已保留收到的内容，请重试。");
   } catch (e) {
     if (e && e.name === "AbortError") {
       assistant.meta = { ...assistant.meta, stopped: true };

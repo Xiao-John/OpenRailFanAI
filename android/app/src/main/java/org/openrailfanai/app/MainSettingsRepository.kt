@@ -8,7 +8,6 @@ import android.util.Log
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
-import java.io.FileOutputStream
 import java.nio.charset.StandardCharsets
 import java.security.KeyStore
 import javax.crypto.Cipher
@@ -40,8 +39,8 @@ data class ProviderConfig(
 class MainSettingsRepository private constructor(private val files: File) {
     constructor(context: Context) : this(context.applicationContext.filesDir)
     internal constructor(files: File, isolated: Boolean) : this(files)
-    private val lock = sessionLock
-    private val sessionNamespace = files.absolutePath
+    private val lock = LocalStateFiles.lockFor(File(files, "state.json"))
+    private val sessionNamespace = files.canonicalPath
 
     fun entries(): List<ProviderConfig> = synchronized(lock) {
         val saved = loadOrMigrateLlm()
@@ -257,15 +256,7 @@ class MainSettingsRepository private constructor(private val files: File) {
         return migrated
     }
     private fun writeAtomically(file: File, value: String) {
-        val temp = File(file.parentFile, file.name + ".tmp")
-        FileOutputStream(temp).use { output ->
-            output.write(value.toByteArray(StandardCharsets.UTF_8))
-            output.fd.sync()
-        }
-        if (!temp.renameTo(file)) {
-            if (file.exists()) file.delete()
-            check(temp.renameTo(file)) { "Unable to atomically update ${file.name}" }
-        }
+        LocalStateFiles.writeAtomically(file, value)
     }
 
     private fun secureGet(id: String): String = runCatching {
@@ -297,8 +288,7 @@ class MainSettingsRepository private constructor(private val files: File) {
     }
 
     companion object {
-        private val sessionLock = Any()
-        private val sessionKeys = mutableMapOf<String, Map<String, String>>()
+        private val sessionKeys = java.util.concurrent.ConcurrentHashMap<String, Map<String, String>>()
         private const val WIZARD_SECRET_PREFIX = "__setup_provider_v1_"
         private const val LEGACY_WIZARD_SECRET = "__setup_siliconflow_v1"
         private const val LLM_KEY = "railfan_llm_v1"

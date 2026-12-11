@@ -130,13 +130,14 @@ fresh.store.removeLlmEntry("custom-1");
 ok(fresh.store.llmEntries().length === 1 && fresh.store.llm().activeId === "deepseek",
    "删除当前条目后自动回退到剩余条目");
 
-// 勾选后允许落盘，并可跨会话恢复
+// 无原生密钥库时，勾选仍只在当前进程使用密钥。
 fresh.store.setLlmRemember(true);
 fresh.store.upsertLlmEntry({ id: "deepseek", key: "sk-remembered" });
-ok(String(mem.get(LS_LLM)).includes("sk-remembered"), "勾选「记住 Key」后才落盘");
+ok(!String(mem.get(LS_LLM)).includes("sk-remembered"), "无密钥库时即使勾选也不明文落盘");
+ok(fresh.store.llmKey("deepseek") === "sk-remembered", "当前会话内仍可使用密钥");
 const fresh2 = await import(STORE_URL + "?fresh=2");
 ok(fresh2.store.activeLlmEntry().id === "deepseek", "当前供应商可跨会话恢复");
-ok(fresh2.store.llmKey("deepseek") === "sk-remembered", "记住的 Key 可跨会话恢复");
+ok(fresh2.store.llmKey("deepseek") === "", "无密钥库时重载不恢复明文密钥");
 ok(fresh2.store.llm().rememberKey === true, "记住标记被保留");
 
 // 旧结构迁移：不能因为改结构就把用户已填的配置丢掉

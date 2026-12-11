@@ -152,6 +152,33 @@ class AdvancedMemory(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(row['session_id'], 'one')
         self.assertTrue(row['expires_at'])
 
+    def test_same_text_plan_extension_updates_dates_and_supports_undo(self):
+        initial = (datetime.now(timezone.utc) + timedelta(days=1)).isoformat()
+        extended = (datetime.now(timezone.utc) + timedelta(days=7)).isoformat()
+        first = self.job('我明天打算去北京南拍车')
+        plan = {'kind': 'plan', 'text': '去北京南拍车', 'semantic_key': 'plan.photography',
+                'evidence': '我明天打算去北京南拍车', 'scope': 'session', 'expires_at': initial}
+        self.apply(first, [plan])
+        quote = '我现在把去北京南拍车的计划延期一周'
+        next_job = self.job(quote, 'message-2')
+        result = self.apply(next_job, [{**plan, 'evidence': quote, 'expires_at': extended, 'replace': True}])
+        updated = self.store.list_records(session_id='one')['records'][0]
+        self.assertEqual(updated['expires_at'], extended)
+        self.assertEqual(updated['revision'], 2)
+        self.assertEqual(result['saved'], [{'id': updated['id'], 'revision': 2}])
+        undone = self.store.undo_auto(updated['id'], 2, session_id='one')['record']
+        self.assertEqual(undone['expires_at'], initial)
+        self.assertEqual(undone['revision'], 3)
+
+    def test_same_text_metadata_change_without_correction_remains_a_draft(self):
+        first = self.job()
+        self.apply(first)
+        next_job = self.job('我通常喜欢靠窗座位', 'message-2')
+        result = self.apply(next_job, [self.value(tags=['长途'])])
+        self.assertEqual(result['saved'], [])
+        self.assertEqual(len(result['drafts']), 1)
+        self.assertEqual(self.store.list_records()['records'][0]['tags'], [])
+
     def test_evidence_does_not_exhaust_the_retrieval_budget(self):
         quote = '我通常喜欢靠窗座位。' + '这是我的长期偏好。' * 100
         for index in range(4):

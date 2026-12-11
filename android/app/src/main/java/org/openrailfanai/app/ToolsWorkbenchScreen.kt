@@ -59,7 +59,7 @@ private enum class WorkbenchTool {
 private val QUICK_STATIONS = listOf("北京南", "上海虹桥", "南京南", "广州南")
 private val QUICK_ROUTE_PAIRS = listOf(
     "北京" to "上海",
-    "广州" to "成都",
+    "广州南" to "成都东",
     "杭州" to "西安",
 )
 
@@ -349,7 +349,7 @@ private fun ToolsWorkbenchHome(
             ) {
                 WorkbenchToolGridCard(
                     title = "径路里程",
-                    description = "高铁最短 / 既有线对比",
+                    description = "铁路最短 / 指定线路",
                     icon = "route",
                     tone = RailTone.POSITIVE,
                     tag = "tool-card-rail-route",
@@ -727,7 +727,7 @@ private fun RailRouteToolView(
                 val from = res.fromStation?.takeIf(String::isNotBlank) ?: fromStation.trim()
                 val to = res.toStation?.takeIf(String::isNotBlank) ?: toStation.trim()
                 val modeLabel = res.modeLabel?.takeIf(String::isNotBlank)
-                    ?: if (res.mode == "designated") "既有线指定径路" else "高铁最短径路"
+                    ?: if (res.mode == "designated") "指定线路径路" else "铁路最短径路"
                 val payload = JSONObject()
                     .put("from_station", from)
                     .put("to_station", to)
@@ -871,7 +871,7 @@ private fun RailRouteToolView(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 RailChip(
-                    label = "高铁最短",
+                    label = "铁路最短",
                     selected = mode == "shortest",
                     icon = "zap",
                     onClick = {
@@ -882,7 +882,7 @@ private fun RailRouteToolView(
                     },
                 )
                 RailChip(
-                    label = "既有线指定",
+                    label = "指定线路",
                     selected = mode == "designated",
                     icon = "track",
                     onClick = {
@@ -958,7 +958,7 @@ private fun RailRouteToolView(
                     RailEmptyState(
                         icon = "route",
                         title = "径路与里程对比",
-                        body = "输入起终点站，或选择上方常用区间，即可对比高铁最短径路与既有线指定径路的分段线路和里程。",
+                        body = "输入起终点站，或选择上方常用区间，即可对比铁路最短径路与指定线路径路的分段线路和里程。",
                         tone = RailTone.POSITIVE,
                     )
                 }

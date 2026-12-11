@@ -1,0 +1,2551 @@
+{
+  "date": "2026-12-11",
+  "timezone": "Asia/Tokyo",
+  "baseline": "216ee13a4f303b28d2880fa0feaaec96e995c291",
+  "version": "2.2.1",
+  "findings": {
+    "fixed": [
+      "A01",
+      "A02",
+      "A03",
+      "A04",
+      "A05",
+      "A06"
+    ],
+    "R01": "shared per-path transactions and atomic writes, validated on emulator"
+  },
+  "verification": {
+    "offline": {
+      "command": "LLM_MOCK=true bash backend/tests/run_all.sh --offline",
+      "raw_exit_code": 1,
+      "raw_counts": {
+        "suites": 103,
+        "passed": 100,
+        "contains_skips": 2,
+        "environment_skips": 0,
+        "failed": 1
+      },
+      "failed_suites": [
+        "test_android"
+      ],
+      "rerun": {
+        "test_android": {
+          "command": "LLM_MOCK=true PYTHONPATH=. .venv/bin/python tests/test_android.py",
+          "exit_code": 0,
+          "reason": "Structural assertion updated to follow shared atomic-write implementation"
+        }
+      },
+      "final_counts_after_rerun": {
+        "suites": 103,
+        "passed": 101,
+        "contains_skips": 2,
+        "remaining_failures": 0
+      },
+      "contains_skips": [
+        "test_train_stops",
+        "test_station_screen"
+      ]
+    },
+    "memory_final": {
+      "tests": 94,
+      "exit_code": 0,
+      "suites": [
+        "test_memory_v2_store",
+        "test_memory_v2_api",
+        "test_memory_v2_chat",
+        "test_memory_v2_summary",
+        "test_memory_advanced",
+        "test_memory_sessions",
+        "test_memory_source_edits"
+      ],
+      "note": "Re-run after the final generation replay and request-validation fixes"
+    },
+    "android_instrumentation": {
+      "suites": [
+        {
+          "name": "org.openrailfanai.app.AuditFixRegressionTest",
+          "tests": "11",
+          "failures": "0",
+          "errors": "0",
+          "skipped": "0",
+          "time": "22.218",
+          "timestamp": "2026-12-11T13:09:21",
+          "hostname": "localhost"
+        }
+      ],
+      "test_cases": [
+        {
+          "name": "prematureEofFailsAndRetainsPartialAnswerAndCards",
+          "classname": "org.openrailfanai.app.AuditFixRegressionTest",
+          "time": "0.041"
+        },
+        {
+          "name": "doneCompletesAndDatabaseExportsUseTheMainToolLoop",
+          "classname": "org.openrailfanai.app.AuditFixRegressionTest",
+          "time": "0.022"
+        },
+        {
+          "name": "multipleConversationInstancesAndSettingsPreserveAllWrites",
+          "classname": "org.openrailfanai.app.SharedStateConcurrencyTest",
+          "time": "2.309"
+        },
+        {
+          "name": "legacyProviderMigrationAndMessageWritesShareTheTransaction",
+          "classname": "org.openrailfanai.app.SharedStateConcurrencyTest",
+          "time": "0.811"
+        },
+        {
+          "name": "canonicalAliasesShareSessionCredentials",
+          "classname": "org.openrailfanai.app.SharedStateConcurrencyTest",
+          "time": "0.003"
+        },
+        {
+          "name": "failedAtomicReplacementPreservesTheCommittedTarget",
+          "classname": "org.openrailfanai.app.SharedStateConcurrencyTest",
+          "time": "0.003"
+        },
+        {
+          "name": "oldRequestsReuseSavedSourceOrBackendFallbackIdentity",
+          "classname": "org.openrailfanai.app.MemorySourceEditsTest",
+          "time": "0.002"
+        },
+        {
+          "name": "editKeepsIdentityAndTruncatesLaterSourcesWhileRegenerationKeepsOriginal",
+          "classname": "org.openrailfanai.app.MemorySourceEditsTest",
+          "time": "0.03"
+        },
+        {
+          "name": "legacyRouteCardsAndV2FailuresRemainReadable",
+          "classname": "org.openrailfanai.app.ComposeRailRouteQueryTest",
+          "time": "3.557"
+        },
+        {
+          "name": "workbenchQueryDisplaysV2NodesAndDecimalKilometers",
+          "classname": "org.openrailfanai.app.ComposeRailRouteQueryTest",
+          "time": "7.274"
+        },
+        {
+          "name": "curatedExportKeepsTheOriginalFilterColumnsAndSortForDownload",
+          "classname": "org.openrailfanai.app.DataExportDownloadTest",
+          "time": "5.1"
+        }
+      ]
+    },
+    "android_build": {
+      "command": "bash scripts/android/build.sh --offline -PincludeDict=true :app:assembleDebug",
+      "exit_code": 0,
+      "includeDict": true,
+      "apk": {
+        "path": "dist/android/OpenRailFanAI-2.2.1-arm64-debug.apk",
+        "sha256": "bf74cf70cb7cb3c5b55b5c44b260160d30bb54ee886d662ecfb0bbc6e1ffd442",
+        "bytes": 100340474
+      },
+      "bundled_dictionary": {
+        "entries": [
+          {
+            "name": "assets/dict/dict.db",
+            "size": 35500032
+          }
+        ]
+      }
+    },
+    "embedded_backend": {
+      "package": "org.openrailfanai.app.debug",
+      "includeDict": true,
+      "health": {
+        "http_status": 200,
+        "elapsed_ms": 115.8,
+        "response": {
+          "status": "ok",
+          "version": "dev",
+          "llm_ready": false,
+          "model": "deepseek-chat",
+          "auth": "disabled"
+        }
+      },
+      "memory_settings": {
+        "http_status": 200,
+        "elapsed_ms": 62.7,
+        "response": {
+          "enabled": false,
+          "advanced_enabled": false,
+          "cross_session_enabled": false,
+          "revision": 0,
+          "schema_version": 3
+        }
+      },
+      "source_retraction": {
+        "http_status": 200,
+        "elapsed_ms": 49.6,
+        "response": {
+          "status": "unchanged",
+          "revision": 0
+        }
+      },
+      "北京南→上海虹桥": {
+        "http_status": 200,
+        "elapsed_ms": 5086.4,
+        "response": {
+          "status": "ok",
+          "summary": "按本地轨网公里最短计算，排除标记为仅货运的轨道；可经过普速及高速线。OpenStreetMap + GTFS 几何里程含站场连接估算，受轨网覆盖限制；途经节点不代表列车停站或可售乘车方案",
+          "sources": [
+            "local://dict.db/rail_graph"
+          ],
+          "cards": [
+            {
+              "schema_version": 2,
+              "kind": "rail_route",
+              "status": "success",
+              "sources": [
+                "local://dict.db/rail_graph"
+              ],
+              "fetched_at": null,
+              "note": "按本地轨网公里最短计算，排除标记为仅货运的轨道；可经过普速及高速线。OpenStreetMap + GTFS 几何里程含站场连接估算，受轨网覆盖限制；途经节点不代表列车停站或可售乘车方案",
+              "errors": [],
+              "mode": "shortest",
+              "mileage_basis": "osm_track_geometry",
+              "mode_label": "铁路最短径路",
+              "from_station": "北京南",
+              "to_station": "上海虹桥",
+              "line_name": null,
+              "total_km": 1295.5,
+              "total_km_confident": true,
+              "nodes": [
+                {
+                  "index": 0,
+                  "station": "北京南",
+                  "telecode": "",
+                  "line": null,
+                  "segment_km": 0.0,
+                  "cumulative_km": 0.0,
+                  "cumulative_confirmed": true,
+                  "settlement_station": null,
+                  "raw_mileage": "0km"
+                },
+                {
+                  "index": 1,
+                  "station": "黄土坡",
+                  "telecode": "HTP",
+                  "line": "京沪高铁",
+                  "segment_km": 11.5,
+                  "cumulative_km": 11.5,
+                  "cumulative_confirmed": true,
+                  "settlement_station": null,
+                  "raw_mileage": "12km/总12km"
+                },
+                {
+                  "index": 2,
+                  "station": "北京大兴",
+                  "telecode": "IPP",
+                  "line": "京雄城际线",
+                  "segment_km": 6.5,
+                  "cumulative_km": 17.9,
+                  "cumulative_confirmed": true,
+                  "settlement_station": null,
+                  "raw_mileage": "6km/总18km"
+                },
+                {
+                  "index": 3,
+                  "station": "魏善庄",
+                  "telecode": "WSP",
+                  "line": "京沪高铁",
+                  "segment_km": 8.8,
+                  "cumulative_km": 26.7,
+                  "cumulative_confirmed": true,
+                  "settlement_station": null,
+                  "raw_mileage": "9km/总27km"
+                },
+                {
+                  "index": 4,
+                  "station": "安定",
+                  "telecode": "ADP",
+                  "line": "京沪线",
+                  "segment_km": 8.4,
+                  "cumulative_km": 35.1,
+                  "cumulative_confirmed": true,
+                  "settlement_station": null,
+                  "raw_mileage": "8km/总35km"
+                },
+                {
+                  "index": 5,
+                  "station": "万庄",
+                  "telecode": "WZP",
+                  "line": "京沪线",
+                  "segment_km": 10.2,
+                  "cumulative_km": 45.4,
+                  "cumulative_confirmed": true,
+                  "settlement_station": null,
+                  "raw_mileage": "10km/总45km"
+                },
+                {
+                  "index": 6,
+                  "station": "广阳",
+                  "telecode": "",
+                  "line": "京沪高铁",
+                  "segment_km": 11.3,
+                  "cumulative_km": 56.7,
+                  "cumulative_confirmed": true,
+                  "settlement_station": null,
+                  "raw_mileage": "11km/总57km"
+                },
+                {
+                  "index": 7,
+                  "station": "天津南",
+                  "telecode": "TIP",
+                  "line": "京沪高铁",
+                  "segment_km": 62.5,
+                  "cumulative_km": 119.2,
+                  "cumulative_confirmed": true,
+                  "settlement_station": null,
+                  "raw_mileage": "62km/总119km"
+                },
+                {
+                  "index": 8,
+                  "station": "德州东",
+                  "telecode": "DIP",
+                  "line": "京沪高铁",
+                  "segment_km": 191.5,
+                  "cumulative_km": 310.7,
+                  "cumulative_confirmed": true,
+                  "settlement_station": null,
+                  "raw_mileage": "192km/总311km"
+                },
+                {
+                  "index": 9,
+                  "station": "平原东",
+                  "telecode": "PUK",
+                  "line": "京沪高铁",
+                  "segment_km": 23.7,
+                  "cumulative_km": 334.4,
+                  "cumulative_confirmed": true,
+                  "settlement_station": null,
+                  "raw_mileage": "24km/总334km"
+                },
+                {
+                  "index": 10,
+                  "station": "禹城东",
+                  "telecode": "YSK",
+                  "line": "石济客专线",
+                  "segment_km": 19.4,
+                  "cumulative_km": 353.8,
+                  "cumulative_confirmed": true,
+                  "settlement_station": null,
+                  "raw_mileage": "19km/总354km"
+                },
+                {
+                  "index": 11,
+                  "station": "齐河",
+                  "telecode": "QIK",
+                  "line": "石济客专线",
+                  "segment_km": 28.0,
+                  "cumulative_km": 381.8,
+                  "cumulative_confirmed": true,
+                  "settlement_station": null,
+                  "raw_mileage": "28km/总382km"
+                },
+                {
+                  "index": 12,
+                  "station": "大漠刘所",
+                  "telecode": "RMK",
+                  "line": "齐河联络线",
+                  "segment_km": 4.1,
+                  "cumulative_km": 385.9,
+                  "cumulative_confirmed": true,
+                  "settlement_station": null,
+                  "raw_mileage": "4km/总386km"
+                },
+                {
+                  "index": 13,
+                  "station": "济南西",
+                  "telecode": "JGK",
+                  "line": "齐河联络线",
+                  "segment_km": 15.4,
+                  "cumulative_km": 401.3,
+                  "cumulative_confirmed": true,
+                  "settlement_station": null,
+                  "raw_mileage": "15km/总401km"
+                },
+                {
+                  "index": 14,
+                  "station": "泰安",
+                  "telecode": "TMK",
+                  "line": "京沪高铁",
+                  "segment_km": 58.4,
+                  "cumulative_km": 459.6,
+                  "cumulative_confirmed": true,
+                  "settlement_station": null,
+                  "raw_mileage": "58km/总460km"
+                },
+                {
+                  "index": 15,
+                  "station": "曲阜东",
+                  "telecode": "QAK",
+                  "line": "京沪高铁",
+                  "segment_km": 69.9,
+                  "cumulative_km": 529.6,
+                  "cumulative_confirmed": true,
+                  "settlement_station": null,
+                  "raw_mileage": "70km/总530km"
+                },
+                {
+                  "index": 16,
+                  "station": "滕州东",
+                  "telecode": "TEK",
+                  "line": "京沪高铁",
+                  "segment_km": 55.3,
+                  "cumulative_km": 584.9,
+                  "cumulative_confirmed": true,
+                  "settlement_station": null,
+                  "raw_mileage": "55km/总585km"
+                },
+                {
+                  "index": 17,
+                  "station": "枣庄",
+                  "telecode": "ZEK",
+                  "line": "京沪高铁",
+                  "segment_km": 36.2,
+                  "cumulative_km": 621.1,
+                  "cumulative_confirmed": true,
+                  "settlement_station": null,
+                  "raw_mileage": "36km/总621km"
+                },
+                {
+                  "index": 18,
+                  "station": "徐州东",
+                  "telecode": "UUH",
+                  "line": "京沪高铁",
+                  "segment_km": 65.0,
+                  "cumulative_km": 686.1,
+                  "cumulative_confirmed": true,
+                  "settlement_station": null,
+                  "raw_mileage": "65km/总686km"
+                },
+                {
+                  "index": 19,
+                  "station": "后马庄",
+                  "telecode": "",
+                  "line": "徐盐客专线",
+                  "segment_km": 5.3,
+                  "cumulative_km": 691.4,
+                  "cumulative_confirmed": true,
+                  "settlement_station": null,
+                  "raw_mileage": "5km/总691km"
+                },
+                {
+                  "index": 20,
+                  "station": "观音机场",
+                  "telecode": "GCU",
+                  "line": "徐盐客专线",
+                  "segment_km": 30.7,
+                  "cumulative_km": 722.1,
+                  "cumulative_confirmed": true,
+                  "settlement_station": null,
+                  "raw_mileage": "31km/总722km"
+                },
+                {
+                  "index": 21,
+                  "station": "睢宁",
+                  "telecode": "SNU",
+                  "line": "徐盐客专线",
+                  "segment_km": 36.5,
+                  "cumulative_km": 758.5,
+                  "cumulative_confirmed": true,
+                  "settlement_station": null,
+                  "raw_mileage": "36km/总758km"
+                },
+                {
+                  "index": 22,
+                  "station": "宿迁",
+                  "telecode": "SQU",
+                  "line": "徐盐客专线",
+                  "segment_km": 33.1,
+                  "cumulative_km": 791.6,
+                  "cumulative_confirmed": true,
+                  "settlement_station": null,
+                  "raw_mileage": "33km/总792km"
+                },
+                {
+                  "index": 23,
+                  "station": "泗阳",
+                  "telecode": "MPH",
+                  "line": "徐盐客专线",
+                  "segment_km": 42.9,
+                  "cumulative_km": 834.5,
+                  "cumulative_confirmed": true,
+                  "settlement_station": null,
+                  "raw_mileage": "43km/总834km"
+                },
+                {
+                  "index": 24,
+                  "station": "淮安南",
+                  "telecode": "AMH",
+                  "line": "宿淮线",
+                  "segment_km": 43.5,
+                  "cumulative_km": 877.9,
+                  "cumulative_confirmed": true,
+                  "settlement_station": null,
+                  "raw_mileage": "44km/总878km"
+                },
+                {
+                  "index": 25,
+                  "station": "建湖",
+                  "telecode": "AJH",
+                  "line": "新长线",
+                  "segment_km": 72.2,
+                  "cumulative_km": 950.1,
+                  "cumulative_confirmed": true,
+                  "settlement_station": null,
+                  "raw_mileage": "72km/总950km"
+                },
+                {
+                  "index": 26,
+                  "station": "圩洋所",
+                  "telecode": "",
+                  "line": "徐盐客专线",
+                  "segment_km": 29.7,
+                  "cumulative_km": 979.9,
+                  "cumulative_confirmed": true,
+                  "settlement_station": null,
+                  "raw_mileage": "30km/总980km"
+                },
+                {
+                  "index": 27,
+                  "station": "盐城",
+                  "telecode": "AFH",
+                  "line": "新长线",
+                  "segment_km": 10.2,
+                  "cumulative_km": 990.1,
+                  "cumulative_confirmed": true,
+                  "settlement_station": null,
+                  "raw_mileage": "10km/总990km"
+                },
+                {
+                  "index": 28,
+                  "station": "盐城大丰",
+                  "telecode": "YFU",
+                  "line": "盐通高速线",
+                  "segment_km": 25.2,
+                  "cumulative_km": 1015.3,
+                  "cumulative_confirmed": true,
+                  "settlement_station": null,
+                  "raw_mileage": "25km/总1015km"
+                },
+                {
+                  "index": 29,
+                  "station": "东台",
+                  "telecode": "DBH",
+                  "line": "盐通高速线",
+                  "segment_km": 34.7,
+                  "cumulative_km": 1050.0,
+                  "cumulative_confirmed": true,
+                  "settlement_station": null,
+                  "raw_mileage": "35km/总1050km"
+                },
+                {
+                  "index": 30,
+                  "station": "海安",
+                  "telecode": "HIH",
+                  "line": "新长线",
+                  "segment_km": 39.6,
+                  "cumulative_km": 1089.6,
+                  "cumulative_confirmed": true,
+                  "settlement_station": null,
+                  "raw_mileage": "40km/总1090km"
+                },
+                {
+                  "index": 31,
+                  "station": "如皋",
+                  "telecode": "RBH",
+                  "line": "宁启线",
+                  "segment_km": 20.4,
+                  "cumulative_km": 1109.9,
+                  "cumulative_confirmed": true,
+                  "settlement_station": null,
+                  "raw_mileage": "20km/总1110km"
+                },
+                {
+                  "index": 32,
+                  "station": "如皋南",
+                  "telecode": "RNU",
+                  "line": "盐通高速线",
+                  "segment_km": 4.6,
+                  "cumulative_km": 1114.5,
+                  "cumulative_confirmed": true,
+                  "settlement_station": null,
+                  "raw_mileage": "5km/总1114km"
+                },
+                {
+                  "index": 33,
+                  "station": "南通西",
+                  "telecode": "NXU",
+                  "line": "盐通高速线",
+                  "segment_km": 30.9,
+                  "cumulative_km": 1145.4,
+                  "cumulative_confirmed": true,
+                  "settlement_station": null,
+                  "raw_mileage": "31km/总1145km"
+                },
+                {
+                  "index": 34,
+                  "station": "张家港",
+                  "telecode": "ZAU",
+                  "line": "沪苏通线",
+                  "segment_km": 34.0,
+                  "cumulative_km": 1179.4,
+                  "cumulative_confirmed": true,
+                  "settlement_station": null,
+                  "raw_mileage": "34km/总1179km"
+                },
+                {
+                  "index": 35,
+                  "station": "常熟",
+                  "telecode": "CAU",
+                  "line": "沪苏通线",
+                  "segment_km": 17.2,
+                  "cumulative_km": 1196.6,
+                  "cumulative_confirmed": true,
+                  "settlement_station": null,
+                  "raw_mileage": "17km/总1197km"
+                },
+                {
+                  "index": 36,
+                  "station": "安亭西",
+                  "telecode": "AXU",
+                  "line": "沪宁沿江高速线",
+                  "segment_km": 76.7,
+                  "cumulative_km": 1273.3,
+                  "cumulative_confirmed": true,
+                  "settlement_station": null,
+                  "raw_mileage": "77km/总1273km"
+                },
+                {
+                  "index": 37,
+                  "station": "南翔北所",
+                  "telecode": "UNH",
+                  "line": "沪苏通线",
+                  "segment_km": 10.1,
+                  "cumulative_km": 1283.4,
+                  "cumulative_confirmed": true,
+                  "settlement_station": null,
+                  "raw_mileage": "10km/总1283km"
+                },
+                {
+                  "index": 38,
+                  "station": "封浜",
+                  "telecode": "FPH",
+                  "line": "沪宁城际虹桥联络线",
+                  "segment_km": 4.3,
+                  "cumulative_km": 1287.7,
+                  "cumulative_confirmed": true,
+                  "settlement_station": null,
+                  "raw_mileage": "4km/总1288km"
+                },
+                {
+                  "index": 39,
+                  "station": "上海虹桥",
+                  "telecode": "AOH",
+                  "line": "沪宁城际虹桥联络线",
+                  "segment_km": 7.8,
+                  "cumulative_km": 1295.5,
+                  "cumulative_confirmed": true,
+                  "settlement_station": null,
+                  "raw_mileage": "8km/总1296km"
+                }
+              ],
+              "lines": [
+                "京沪线",
+                "京南至动车段B线",
+                "京沪高铁",
+                "京雄城际线",
+                "京沪高铁",
+                "京沪线",
+                "京沪高铁",
+                "石济客专线",
+                "齐河联络线",
+                "济南西立折线",
+                "齐河联络线",
+                "济南动车走行A线",
+                "京济联络线",
+                "京沪高铁",
+                "南夏宋联络线",
+                "京沪高铁",
+                "徐州联络线",
+                "徐盐客专线",
+                "宿淮线",
+                "新长线",
+                "徐盐客专线",
+                "盐城北联络线",
+                "新长线",
+                "盐通高速线",
+                "新长线",
+                "宁启线",
+                "盐通高速线",
+                "沪苏通线",
+                "沪宁沿江高速线",
+                "太陆联络线",
+                "沪苏通线",
+                "京沪线",
+                "黄封联络线",
+                "沪宁城际虹桥联络线"
+              ],
+              "total": null,
+              "shown": 40,
+              "truncated": false
+            }
+          ],
+          "observation": {
+            "status": "ok",
+            "partial": false,
+            "results": [
+              {
+                "ok": true,
+                "data": {
+                  "from_station": "北京南",
+                  "to_station": "上海虹桥",
+                  "query_from": "北京南",
+                  "query_to": "上海虹桥",
+                  "used_from": "北京南",
+                  "used_to": "上海虹桥",
+                  "total_km": 1295.5,
+                  "total_km_confident": true,
+                  "line_count": 34,
+                  "station_count": 40,
+                  "lines": [
+                    "京沪线",
+                    "京南至动车段B线",
+                    "京沪高铁",
+                    "京雄城际线",
+                    "京沪高铁",
+                    "京沪线",
+                    "京沪高铁",
+                    "石济客专线",
+                    "齐河联络线",
+                    "济南西立折线",
+                    "齐河联络线",
+                    "济南动车走行A线",
+                    "京济联络线",
+                    "京沪高铁",
+                    "南夏宋联络线",
+                    "京沪高铁",
+                    "徐州联络线",
+                    "徐盐客专线",
+                    "宿淮线",
+                    "新长线",
+                    "徐盐客专线",
+                    "盐城北联络线",
+                    "新长线",
+                    "盐通高速线",
+                    "新长线",
+                    "宁启线",
+                    "盐通高速线",
+                    "沪苏通线",
+                    "沪宁沿江高速线",
+                    "太陆联络线",
+                    "沪苏通线",
+                    "京沪线",
+                    "黄封联络线",
+                    "沪宁城际虹桥联络线"
+                  ],
+                  "route": [
+                    {
+                      "line": "",
+                      "station": "北京南",
+                      "short": "北",
+                      "telecode": "",
+                      "km": 0.0,
+                      "cum_km": 0.0,
+                      "cum_from_total": true,
+                      "raw_mileage": "0km"
+                    },
+                    {
+                      "line": "京沪高铁",
+                      "station": "黄土坡",
+                      "short": "黄",
+                      "telecode": "HTP",
+                      "km": 11.5,
+                      "cum_km": 11.5,
+                      "cum_from_total": true,
+                      "raw_mileage": "12km/总12km"
+                    },
+                    {
+                      "line": "京雄城际线",
+                      "station": "北京大兴",
+                      "short": "北",
+                      "telecode": "IPP",
+                      "km": 6.5,
+                      "cum_km": 17.9,
+                      "cum_from_total": true,
+                      "raw_mileage": "6km/总18km"
+                    },
+                    {
+                      "line": "京沪高铁",
+                      "station": "魏善庄",
+                      "short": "魏",
+                      "telecode": "WSP",
+                      "km": 8.8,
+                      "cum_km": 26.7,
+                      "cum_from_total": true,
+                      "raw_mileage": "9km/总27km"
+                    },
+                    {
+                      "line": "京沪线",
+                      "station": "安定",
+                      "short": "安",
+                      "telecode": "ADP",
+                      "km": 8.4,
+                      "cum_km": 35.1,
+                      "cum_from_total": true,
+                      "raw_mileage": "8km/总35km"
+                    },
+                    {
+                      "line": "京沪线",
+                      "station": "万庄",
+                      "short": "万",
+                      "telecode": "WZP",
+                      "km": 10.2,
+                      "cum_km": 45.4,
+                      "cum_from_total": true,
+                      "raw_mileage": "10km/总45km"
+                    },
+                    {
+                      "line": "京沪高铁",
+                      "station": "广阳",
+                      "short": "广",
+                      "telecode": "",
+                      "km": 11.3,
+                      "cum_km": 56.7,
+                      "cum_from_total": true,
+                      "raw_mileage": "11km/总57km"
+                    },
+                    {
+                      "line": "京沪高铁",
+                      "station": "天津南",
+                      "short": "天",
+                      "telecode": "TIP",
+                      "km": 62.5,
+                      "cum_km": 119.2,
+                      "cum_from_total": true,
+                      "raw_mileage": "62km/总119km"
+                    },
+                    {
+                      "line": "京沪高铁",
+                      "station": "德州东",
+                      "short": "德",
+                      "telecode": "DIP",
+                      "km": 191.5,
+                      "cum_km": 310.7,
+                      "cum_from_total": true,
+                      "raw_mileage": "192km/总311km"
+                    },
+                    {
+                      "line": "京沪高铁",
+                      "station": "平原东",
+                      "short": "平",
+                      "telecode": "PUK",
+                      "km": 23.7,
+                      "cum_km": 334.4,
+                      "cum_from_total": true,
+                      "raw_mileage": "24km/总334km"
+                    },
+                    {
+                      "line": "石济客专线",
+                      "station": "禹城东",
+                      "short": "禹",
+                      "telecode": "YSK",
+                      "km": 19.4,
+                      "cum_km": 353.8,
+                      "cum_from_total": true,
+                      "raw_mileage": "19km/总354km"
+                    },
+                    {
+                      "line": "石济客专线",
+                      "station": "齐河",
+                      "short": "齐",
+                      "telecode": "QIK",
+                      "km": 28.0,
+                      "cum_km": 381.8,
+                      "cum_from_total": true,
+                      "raw_mileage": "28km/总382km"
+                    },
+                    {
+                      "line": "齐河联络线",
+                      "station": "大漠刘所",
+                      "short": "大",
+                      "telecode": "RMK",
+                      "km": 4.1,
+                      "cum_km": 385.9,
+                      "cum_from_total": true,
+                      "raw_mileage": "4km/总386km"
+                    },
+                    {
+                      "line": "齐河联络线",
+                      "station": "济南西",
+                      "short": "济",
+                      "telecode": "JGK",
+                      "km": 15.4,
+                      "cum_km": 401.3,
+                      "cum_from_total": true,
+                      "raw_mileage": "15km/总401km"
+                    },
+                    {
+                      "line": "京沪高铁",
+                      "station": "泰安",
+                      "short": "泰",
+                      "telecode": "TMK",
+                      "km": 58.4,
+                      "cum_km": 459.6,
+                      "cum_from_total": true,
+                      "raw_mileage": "58km/总460km"
+                    },
+                    {
+                      "line": "京沪高铁",
+                      "station": "曲阜东",
+                      "short": "曲",
+                      "telecode": "QAK",
+                      "km": 69.9,
+                      "cum_km": 529.6,
+                      "cum_from_total": true,
+                      "raw_mileage": "70km/总530km"
+                    },
+                    {
+                      "line": "京沪高铁",
+                      "station": "滕州东",
+                      "short": "滕",
+                      "telecode": "TEK",
+                      "km": 55.3,
+                      "cum_km": 584.9,
+                      "cum_from_total": true,
+                      "raw_mileage": "55km/总585km"
+                    },
+                    {
+                      "line": "京沪高铁",
+                      "station": "枣庄",
+                      "short": "枣",
+                      "telecode": "ZEK",
+                      "km": 36.2,
+                      "cum_km": 621.1,
+                      "cum_from_total": true,
+                      "raw_mileage": "36km/总621km"
+                    },
+                    {
+                      "line": "京沪高铁",
+                      "station": "徐州东",
+                      "short": "徐",
+                      "telecode": "UUH",
+                      "km": 65.0,
+                      "cum_km": 686.1,
+                      "cum_from_total": true,
+                      "raw_mileage": "65km/总686km"
+                    },
+                    {
+                      "line": "徐盐客专线",
+                      "station": "后马庄",
+                      "short": "后",
+                      "telecode": "",
+                      "km": 5.3,
+                      "cum_km": 691.4,
+                      "cum_from_total": true,
+                      "raw_mileage": "5km/总691km"
+                    },
+                    {
+                      "line": "徐盐客专线",
+                      "station": "观音机场",
+                      "short": "观",
+                      "telecode": "GCU",
+                      "km": 30.7,
+                      "cum_km": 722.1,
+                      "cum_from_total": true,
+                      "raw_mileage": "31km/总722km"
+                    },
+                    {
+                      "line": "徐盐客专线",
+                      "station": "睢宁",
+                      "short": "睢",
+                      "telecode": "SNU",
+                      "km": 36.5,
+                      "cum_km": 758.5,
+                      "cum_from_total": true,
+                      "raw_mileage": "36km/总758km"
+                    },
+                    {
+                      "line": "徐盐客专线",
+                      "station": "宿迁",
+                      "short": "宿",
+                      "telecode": "SQU",
+                      "km": 33.1,
+                      "cum_km": 791.6,
+                      "cum_from_total": true,
+                      "raw_mileage": "33km/总792km"
+                    },
+                    {
+                      "line": "徐盐客专线",
+                      "station": "泗阳",
+                      "short": "泗",
+                      "telecode": "MPH",
+                      "km": 42.9,
+                      "cum_km": 834.5,
+                      "cum_from_total": true,
+                      "raw_mileage": "43km/总834km"
+                    },
+                    {
+                      "line": "宿淮线",
+                      "station": "淮安南",
+                      "short": "淮",
+                      "telecode": "AMH",
+                      "km": 43.5,
+                      "cum_km": 877.9,
+                      "cum_from_total": true,
+                      "raw_mileage": "44km/总878km"
+                    },
+                    {
+                      "line": "新长线",
+                      "station": "建湖",
+                      "short": "建",
+                      "telecode": "AJH",
+                      "km": 72.2,
+                      "cum_km": 950.1,
+                      "cum_from_total": true,
+                      "raw_mileage": "72km/总950km"
+                    },
+                    {
+                      "line": "徐盐客专线",
+                      "station": "圩洋所",
+                      "short": "圩",
+                      "telecode": "",
+                      "km": 29.7,
+                      "cum_km": 979.9,
+                      "cum_from_total": true,
+                      "raw_mileage": "30km/总980km"
+                    },
+                    {
+                      "line": "新长线",
+                      "station": "盐城",
+                      "short": "盐",
+                      "telecode": "AFH",
+                      "km": 10.2,
+                      "cum_km": 990.1,
+                      "cum_from_total": true,
+                      "raw_mileage": "10km/总990km"
+                    },
+                    {
+                      "line": "盐通高速线",
+                      "station": "盐城大丰",
+                      "short": "盐",
+                      "telecode": "YFU",
+                      "km": 25.2,
+                      "cum_km": 1015.3,
+                      "cum_from_total": true,
+                      "raw_mileage": "25km/总1015km"
+                    },
+                    {
+                      "line": "盐通高速线",
+                      "station": "东台",
+                      "short": "东",
+                      "telecode": "DBH",
+                      "km": 34.7,
+                      "cum_km": 1050.0,
+                      "cum_from_total": true,
+                      "raw_mileage": "35km/总1050km"
+                    },
+                    {
+                      "line": "新长线",
+                      "station": "海安",
+                      "short": "海",
+                      "telecode": "HIH",
+                      "km": 39.6,
+                      "cum_km": 1089.6,
+                      "cum_from_total": true,
+                      "raw_mileage": "40km/总1090km"
+                    },
+                    {
+                      "line": "宁启线",
+                      "station": "如皋",
+                      "short": "如",
+                      "telecode": "RBH",
+                      "km": 20.4,
+                      "cum_km": 1109.9,
+                      "cum_from_total": true,
+                      "raw_mileage": "20km/总1110km"
+                    },
+                    {
+                      "line": "盐通高速线",
+                      "station": "如皋南",
+                      "short": "如",
+                      "telecode": "RNU",
+                      "km": 4.6,
+                      "cum_km": 1114.5,
+                      "cum_from_total": true,
+                      "raw_mileage": "5km/总1114km"
+                    },
+                    {
+                      "line": "盐通高速线",
+                      "station": "南通西",
+                      "short": "南",
+                      "telecode": "NXU",
+                      "km": 30.9,
+                      "cum_km": 1145.4,
+                      "cum_from_total": true,
+                      "raw_mileage": "31km/总1145km"
+                    },
+                    {
+                      "line": "沪苏通线",
+                      "station": "张家港",
+                      "short": "张",
+                      "telecode": "ZAU",
+                      "km": 34.0,
+                      "cum_km": 1179.4,
+                      "cum_from_total": true,
+                      "raw_mileage": "34km/总1179km"
+                    },
+                    {
+                      "line": "沪苏通线",
+                      "station": "常熟",
+                      "short": "常",
+                      "telecode": "CAU",
+                      "km": 17.2,
+                      "cum_km": 1196.6,
+                      "cum_from_total": true,
+                      "raw_mileage": "17km/总1197km"
+                    },
+                    {
+                      "line": "沪宁沿江高速线",
+                      "station": "安亭西",
+                      "short": "安",
+                      "telecode": "AXU",
+                      "km": 76.7,
+                      "cum_km": 1273.3,
+                      "cum_from_total": true,
+                      "raw_mileage": "77km/总1273km"
+                    },
+                    {
+                      "line": "沪苏通线",
+                      "station": "南翔北所",
+                      "short": "南",
+                      "telecode": "UNH",
+                      "km": 10.1,
+                      "cum_km": 1283.4,
+                      "cum_from_total": true,
+                      "raw_mileage": "10km/总1283km"
+                    },
+                    {
+                      "line": "沪宁城际虹桥联络线",
+                      "station": "封浜",
+                      "short": "封",
+                      "telecode": "FPH",
+                      "km": 4.3,
+                      "cum_km": 1287.7,
+                      "cum_from_total": true,
+                      "raw_mileage": "4km/总1288km"
+                    },
+                    {
+                      "line": "沪宁城际虹桥联络线",
+                      "station": "上海虹桥",
+                      "short": "上",
+                      "telecode": "AOH",
+                      "km": 7.8,
+                      "cum_km": 1295.5,
+                      "cum_from_total": true,
+                      "raw_mileage": "8km/总1296km"
+                    }
+                  ],
+                  "source": "local_osm_graph",
+                  "mileage_basis": "osm_track_geometry"
+                },
+                "text": "北京南 → 上海虹桥：全程 1295.5 km，途经 34 条线路、40 个车站。\n线路序列：京沪线 → 京南至动车段B线 → 京沪高铁 → 京雄城际线 → 京沪高铁 → 京沪线 → 京沪高铁 → 石济客专线 → 齐河联络线 → 济南西立折线 → 齐河联络线 → 济南动车走行A线 → 京济联络线 → 京沪高铁 → 南夏宋联络线 → 京沪高铁 → 徐州联络线 → 徐盐客专线 → 宿淮线 → 新长线 → 徐盐客专线 → 盐城北联络线 → 新长线 → 盐通高速线 → 新长线 → 宁启线 → 盐通高速线 → 沪苏通线 → 沪宁沿江高速线 → 太陆联络线 → 沪苏通线 → 京沪线 → 黄封联络线 → 沪宁城际虹桥联络线\n径路：北京南 → [京沪高铁] → 黄土坡 → [京雄城际线] → 北京大兴 → [京沪高铁] → 魏善庄 → [京沪线] → 安定 → 万庄 → [京沪高铁] → 广阳 → 天津南 → 德州东 → 平原东 → [石济客专线] → 禹城东 → 齐河 → [齐河联络线] → 大漠刘所 → 济南西 → [京沪高铁] → 泰安 → 曲阜东 → 滕州东 → 枣庄 → 徐州东 → [徐盐客专线] → 后马庄 → 观音机场 → 睢宁 → 宿迁 → 泗阳 → [宿淮线] → 淮安南 → [新长线] → 建湖 → [徐盐客专线] → 圩洋所 → [新长线] → 盐城 → [盐通高速线] → 盐城大丰 → 东台 → [新长线] → 海安 → [宁启线] → 如皋 → [盐通高速线] → 如皋南 → 南通西 → [沪苏通线] → 张家港 → 常熟 → [沪宁沿江高速线] → 安亭西 → [沪苏通线] → 南翔北所 → [沪宁城际虹桥联络线] → 封浜…\n\n里程明细：\n1. [起点] 北京南0km\n2. [京沪高铁] 黄土坡（HTP）12km/总12km\n3. [京雄城际线] 北京大兴（IPP）6km/总18km\n4. [京沪高铁] 魏善庄（WSP）9km/总27km\n5. [京沪线] 安定（ADP）8km/总35km\n6. [京沪线] 万庄（WZP）10km/总45km\n7. [京沪高铁] 广阳11km/总57km\n8. [京沪高铁] 天津南（TIP）62km/总119km\n9. [京沪高铁] 德州东（DIP）192km/总311km\n10. [京沪高铁] 平原东（PUK）24km/总334km\n11. [石济客专线] 禹城东（YSK）19km/总354km\n12. [石济客专线] 齐河（QIK）28km/总382km\n13. [齐河联络线] 大漠刘所（RMK）4km/总386km\n14. [齐河联络线] 济南西（JGK）15km/总401km\n15. [京沪高铁] 泰安（TMK）58km/总460km\n16. [京沪高铁] 曲阜东（QAK）70km/总530km\n17. [京沪高铁] 滕州东（TEK）55km/总585km\n18. [京沪高铁] 枣庄（ZEK）36km/总621km\n19. [京沪高铁] 徐州东（UUH）65km/总686km\n20. [徐盐客专线] 后马庄5km/总691km\n21. [徐盐客专线] 观音机场（GCU）31km/总722km\n22. [徐盐客专线] 睢宁（SNU）36km/总758km\n23. [徐盐客专线] 宿迁（SQU）33km/总792km\n24. [徐盐客专线] 泗阳（MPH）43km/总834km\n25. [宿淮线] 淮安南（AMH）44km/总878km\n26. [新长线] 建湖（AJH）72km/总950km\n27. [徐盐客专线] 圩洋所30km/总980km\n28. [新长线] 盐城（AFH）10km/总990km\n29. [盐通高速线] 盐城大丰（YFU）25km/总1015km\n30. [盐通高速线] 东台（DBH）35km/总1050km\n31. [新长线] 海安（HIH）40km/总1090km\n32. [宁启线] 如皋（RBH）20km/总1110km\n33. [盐通高速线] 如皋南（RNU）5km/总1114km\n34. [盐通高速线] 南通西（NXU）31km/总1145km\n35. [沪苏通线] 张家港（ZAU）34km/总1179km\n36. [沪苏通线] 常熟（CAU）17km/总1197km\n37. [沪宁沿江高速线] 安亭西（AXU）77km/总1273km\n38. [沪苏通线] 南翔北所（UNH）10km/总1283km\n39. [沪宁城际虹桥联络线] 封浜（FPH）4km/总1288km\n40. [沪宁城际虹桥联络线] 上海虹桥（AOH）8km/总1296km",
+                "sources": [
+                  "local://dict.db/rail_graph"
+                ],
+                "error": "",
+                "note": "按本地轨网公里最短计算，排除标记为仅货运的轨道；可经过普速及高速线。OpenStreetMap + GTFS 几何里程含站场连接估算，受轨网覆盖限制；途经节点不代表列车停站或可售乘车方案",
+                "total": null,
+                "shown": null,
+                "truncated": false,
+                "filters": {},
+                "fetched_at": "",
+                "status": "ok",
+                "tool": "rail.line",
+                "query_context": {
+                  "from_station": "北京南",
+                  "to_station": "上海虹桥",
+                  "mode": "high_speed_shortest"
+                },
+                "query_date": null
+              }
+            ]
+          }
+        }
+      },
+      "广州南→成都东": {
+        "http_status": 200,
+        "elapsed_ms": 561.3,
+        "response": {
+          "status": "ok",
+          "summary": "按本地轨网公里最短计算，排除标记为仅货运的轨道；可经过普速及高速线。OpenStreetMap + GTFS 几何里程含站场连接估算，受轨网覆盖限制；途经节点不代表列车停站或可售乘车方案",
+          "sources": [
+            "local://dict.db/rail_graph"
+          ],
+          "cards": [
+            {
+              "schema_version": 2,
+              "kind": "rail_route",
+              "status": "success",
+              "sources": [
+                "local://dict.db/rail_graph"
+              ],
+              "fetched_at": null,
+              "note": "按本地轨网公里最短计算，排除标记为仅货运的轨道；可经过普速及高速线。OpenStreetMap + GTFS 几何里程含站场连接估算，受轨网覆盖限制；途经节点不代表列车停站或可售乘车方案",
+              "errors": [],
+              "mode": "shortest",
+              "mileage_basis": "osm_track_geometry",
+              "mode_label": "铁路最短径路",
+              "from_station": "广州南",
+              "to_station": "成都东",
+              "line_name": null,
+              "total_km": 1472.3,
+              "total_km_confident": true,
+              "nodes": [
+                {
+                  "index": 0,
+                  "station": "广州南",
+                  "telecode": "IZQ",
+                  "line": null,
+                  "segment_km": 0.0,
+                  "cumulative_km": 0.0,
+                  "cumulative_confirmed": true,
+                  "settlement_station": null,
+                  "raw_mileage": "0km"
+                },
+                {
+                  "index": 1,
+                  "station": "盐步所",
+                  "telecode": "AMQ",
+                  "line": "南广线",
+                  "segment_km": 14.0,
+                  "cumulative_km": 14.0,
+                  "cumulative_confirmed": true,
+                  "settlement_station": null,
+                  "raw_mileage": "14km/总14km"
+                },
+                {
+                  "index": 2,
+                  "station": "三水南",
+                  "telecode": "RNQ",
+                  "line": "南广线",
+                  "segment_km": 35.2,
+                  "cumulative_km": 49.2,
+                  "cumulative_confirmed": true,
+                  "settlement_station": null,
+                  "raw_mileage": "35km/总49km"
+                },
+                {
+                  "index": 3,
+                  "station": "广宁",
+                  "telecode": "FBQ",
+                  "line": "贵广客专线",
+                  "segment_km": 73.6,
+                  "cumulative_km": 122.8,
+                  "cumulative_confirmed": true,
+                  "settlement_station": null,
+                  "raw_mileage": "74km/总123km"
+                },
+                {
+                  "index": 4,
+                  "station": "钟山西",
+                  "telecode": "ZAZ",
+                  "line": "贵广客专线",
+                  "segment_km": 160.2,
+                  "cumulative_km": 283.0,
+                  "cumulative_confirmed": true,
+                  "settlement_station": null,
+                  "raw_mileage": "160km/总283km"
+                },
+                {
+                  "index": 5,
+                  "station": "阳朔",
+                  "telecode": "YCZ",
+                  "line": "贵广客专线",
+                  "segment_km": 93.7,
+                  "cumulative_km": 376.7,
+                  "cumulative_confirmed": true,
+                  "settlement_station": null,
+                  "raw_mileage": "94km/总377km"
+                },
+                {
+                  "index": 6,
+                  "station": "三江南",
+                  "telecode": "SWZ",
+                  "line": "贵广客专线",
+                  "segment_km": 151.7,
+                  "cumulative_km": 528.3,
+                  "cumulative_confirmed": true,
+                  "settlement_station": null,
+                  "raw_mileage": "152km/总528km"
+                },
+                {
+                  "index": 7,
+                  "station": "从江",
+                  "telecode": "KNW",
+                  "line": "贵广客专线",
+                  "segment_km": 50.6,
+                  "cumulative_km": 578.9,
+                  "cumulative_confirmed": true,
+                  "settlement_station": null,
+                  "raw_mileage": "51km/总579km"
+                },
+                {
+                  "index": 8,
+                  "station": "榕江",
+                  "telecode": "RVW",
+                  "line": "贵广客专线",
+                  "segment_km": 56.8,
+                  "cumulative_km": 635.7,
+                  "cumulative_confirmed": true,
+                  "settlement_station": null,
+                  "raw_mileage": "57km/总636km"
+                },
+                {
+                  "index": 9,
+                  "station": "三都县",
+                  "telecode": "KKW",
+                  "line": "贵广客专线",
+                  "segment_km": 75.2,
+                  "cumulative_km": 711.0,
+                  "cumulative_confirmed": true,
+                  "settlement_station": null,
+                  "raw_mileage": "75km/总711km"
+                },
+                {
+                  "index": 10,
+                  "station": "贵定县",
+                  "telecode": "KIW",
+                  "line": "贵广客专线",
+                  "segment_km": 72.3,
+                  "cumulative_km": 783.3,
+                  "cumulative_confirmed": true,
+                  "settlement_station": null,
+                  "raw_mileage": "72km/总783km"
+                },
+                {
+                  "index": 11,
+                  "station": "龙里",
+                  "telecode": "LLW",
+                  "line": "黔桂线",
+                  "segment_km": 24.7,
+                  "cumulative_km": 808.0,
+                  "cumulative_confirmed": true,
+                  "settlement_station": null,
+                  "raw_mileage": "25km/总808km"
+                },
+                {
+                  "index": 12,
+                  "station": "秦祺村所",
+                  "telecode": "",
+                  "line": "贵阳客车外绕线",
+                  "segment_km": 18.9,
+                  "cumulative_km": 826.8,
+                  "cumulative_confirmed": true,
+                  "settlement_station": null,
+                  "raw_mileage": "19km/总827km"
+                },
+                {
+                  "index": 13,
+                  "station": "贵阳东",
+                  "telecode": "KEW",
+                  "line": "贵广客专线",
+                  "segment_km": 24.5,
+                  "cumulative_km": 851.4,
+                  "cumulative_confirmed": true,
+                  "settlement_station": null,
+                  "raw_mileage": "24km/总851km"
+                },
+                {
+                  "index": 14,
+                  "station": "清镇西",
+                  "telecode": "QUE",
+                  "line": "成贵客专线",
+                  "segment_km": 40.1,
+                  "cumulative_km": 891.5,
+                  "cumulative_confirmed": true,
+                  "settlement_station": null,
+                  "raw_mileage": "40km/总892km"
+                },
+                {
+                  "index": 15,
+                  "station": "黔西",
+                  "telecode": "QXE",
+                  "line": "成贵客专线",
+                  "segment_km": 38.9,
+                  "cumulative_km": 930.3,
+                  "cumulative_confirmed": true,
+                  "settlement_station": null,
+                  "raw_mileage": "39km/总930km"
+                },
+                {
+                  "index": 16,
+                  "station": "毕节东",
+                  "telecode": "BJE",
+                  "line": "成贵客专线",
+                  "segment_km": 58.3,
+                  "cumulative_km": 988.7,
+                  "cumulative_confirmed": true,
+                  "settlement_station": null,
+                  "raw_mileage": "58km/总989km"
+                },
+                {
+                  "index": 17,
+                  "station": "镇雄",
+                  "telecode": "ZXE",
+                  "line": "成贵客专线",
+                  "segment_km": 60.9,
+                  "cumulative_km": 1049.5,
+                  "cumulative_confirmed": true,
+                  "settlement_station": null,
+                  "raw_mileage": "61km/总1050km"
+                },
+                {
+                  "index": 18,
+                  "station": "威信",
+                  "telecode": "WXE",
+                  "line": "成贵客专线",
+                  "segment_km": 26.4,
+                  "cumulative_km": 1076.0,
+                  "cumulative_confirmed": true,
+                  "settlement_station": null,
+                  "raw_mileage": "26km/总1076km"
+                },
+                {
+                  "index": 19,
+                  "station": "长宁",
+                  "telecode": "CNE",
+                  "line": "成贵客专线",
+                  "segment_km": 108.7,
+                  "cumulative_km": 1184.7,
+                  "cumulative_confirmed": true,
+                  "settlement_station": null,
+                  "raw_mileage": "109km/总1185km"
+                },
+                {
+                  "index": 20,
+                  "station": "皂桷磅所",
+                  "telecode": "",
+                  "line": "成贵客专线",
+                  "segment_km": 33.5,
+                  "cumulative_km": 1218.2,
+                  "cumulative_confirmed": true,
+                  "settlement_station": null,
+                  "raw_mileage": "34km/总1218km"
+                },
+                {
+                  "index": 21,
+                  "station": "宜宾",
+                  "telecode": "YBW",
+                  "line": "宜宾西联络线",
+                  "segment_km": 0.9,
+                  "cumulative_km": 1219.1,
+                  "cumulative_confirmed": true,
+                  "settlement_station": null,
+                  "raw_mileage": "1km/总1219km"
+                },
+                {
+                  "index": 22,
+                  "station": "南溪北",
+                  "telecode": "",
+                  "line": "成宜高速线",
+                  "segment_km": 37.2,
+                  "cumulative_km": 1256.3,
+                  "cumulative_confirmed": true,
+                  "settlement_station": null,
+                  "raw_mileage": "37km/总1256km"
+                },
+                {
+                  "index": 23,
+                  "station": "沿滩",
+                  "telecode": "",
+                  "line": "成宜高速线",
+                  "segment_km": 24.0,
+                  "cumulative_km": 1280.3,
+                  "cumulative_confirmed": true,
+                  "settlement_station": null,
+                  "raw_mileage": "24km/总1280km"
+                },
+                {
+                  "index": 24,
+                  "station": "威远",
+                  "telecode": "",
+                  "line": "成宜高速线",
+                  "segment_km": 46.2,
+                  "cumulative_km": 1326.6,
+                  "cumulative_confirmed": true,
+                  "settlement_station": null,
+                  "raw_mileage": "46km/总1327km"
+                },
+                {
+                  "index": 25,
+                  "station": "资中西",
+                  "telecode": "",
+                  "line": "成宜高速线",
+                  "segment_km": 39.8,
+                  "cumulative_km": 1366.3,
+                  "cumulative_confirmed": true,
+                  "settlement_station": null,
+                  "raw_mileage": "40km/总1366km"
+                },
+                {
+                  "index": 26,
+                  "station": "资阳西",
+                  "telecode": "",
+                  "line": "成宜高速线",
+                  "segment_km": 27.2,
+                  "cumulative_km": 1393.6,
+                  "cumulative_confirmed": true,
+                  "settlement_station": null,
+                  "raw_mileage": "27km/总1394km"
+                },
+                {
+                  "index": 27,
+                  "station": "三岔湖",
+                  "telecode": "",
+                  "line": "成宜高速线",
+                  "segment_km": 35.3,
+                  "cumulative_km": 1428.9,
+                  "cumulative_confirmed": true,
+                  "settlement_station": null,
+                  "raw_mileage": "35km/总1429km"
+                },
+                {
+                  "index": 28,
+                  "station": "天府",
+                  "telecode": "",
+                  "line": "成宜高速线",
+                  "segment_km": 17.3,
+                  "cumulative_km": 1446.2,
+                  "cumulative_confirmed": true,
+                  "settlement_station": null,
+                  "raw_mileage": "17km/总1446km"
+                },
+                {
+                  "index": 29,
+                  "station": "金锐所",
+                  "telecode": "",
+                  "line": "成宜高速线",
+                  "segment_km": 22.0,
+                  "cumulative_km": 1468.2,
+                  "cumulative_confirmed": true,
+                  "settlement_station": null,
+                  "raw_mileage": "22km/总1468km"
+                },
+                {
+                  "index": 30,
+                  "station": "华兴村所",
+                  "telecode": "HXE",
+                  "line": "华金联络线",
+                  "segment_km": 1.0,
+                  "cumulative_km": 1469.2,
+                  "cumulative_confirmed": true,
+                  "settlement_station": null,
+                  "raw_mileage": "1km/总1469km"
+                },
+                {
+                  "index": 31,
+                  "station": "成都东",
+                  "telecode": "ICW",
+                  "line": "成都东环线",
+                  "segment_km": 3.2,
+                  "cumulative_km": 1472.3,
+                  "cumulative_confirmed": true,
+                  "settlement_station": null,
+                  "raw_mileage": "3km/总1472km"
+                }
+              ],
+              "lines": [
+                "南广线",
+                "盐五联络线",
+                "南广线",
+                "贵广客专线",
+                "黔桂线",
+                "贵阳客车外绕线",
+                "贵广客专线",
+                "贵阳环线",
+                "成贵客专线",
+                "宜皂联络线",
+                "宜宾西联络线",
+                "渝昆高速线",
+                "川南城际铁路",
+                "成宜高速线",
+                "华金联络线",
+                "成都东环线"
+              ],
+              "total": null,
+              "shown": 32,
+              "truncated": false
+            }
+          ],
+          "observation": {
+            "status": "ok",
+            "partial": false,
+            "results": [
+              {
+                "ok": true,
+                "data": {
+                  "from_station": "广州南",
+                  "to_station": "成都东",
+                  "query_from": "广州南",
+                  "query_to": "成都东",
+                  "used_from": "广州南",
+                  "used_to": "成都东",
+                  "total_km": 1472.3,
+                  "total_km_confident": true,
+                  "line_count": 16,
+                  "station_count": 32,
+                  "lines": [
+                    "南广线",
+                    "盐五联络线",
+                    "南广线",
+                    "贵广客专线",
+                    "黔桂线",
+                    "贵阳客车外绕线",
+                    "贵广客专线",
+                    "贵阳环线",
+                    "成贵客专线",
+                    "宜皂联络线",
+                    "宜宾西联络线",
+                    "渝昆高速线",
+                    "川南城际铁路",
+                    "成宜高速线",
+                    "华金联络线",
+                    "成都东环线"
+                  ],
+                  "route": [
+                    {
+                      "line": "",
+                      "station": "广州南",
+                      "short": "广",
+                      "telecode": "IZQ",
+                      "km": 0.0,
+                      "cum_km": 0.0,
+                      "cum_from_total": true,
+                      "raw_mileage": "0km"
+                    },
+                    {
+                      "line": "南广线",
+                      "station": "盐步所",
+                      "short": "盐",
+                      "telecode": "AMQ",
+                      "km": 14.0,
+                      "cum_km": 14.0,
+                      "cum_from_total": true,
+                      "raw_mileage": "14km/总14km"
+                    },
+                    {
+                      "line": "南广线",
+                      "station": "三水南",
+                      "short": "三",
+                      "telecode": "RNQ",
+                      "km": 35.2,
+                      "cum_km": 49.2,
+                      "cum_from_total": true,
+                      "raw_mileage": "35km/总49km"
+                    },
+                    {
+                      "line": "贵广客专线",
+                      "station": "广宁",
+                      "short": "广",
+                      "telecode": "FBQ",
+                      "km": 73.6,
+                      "cum_km": 122.8,
+                      "cum_from_total": true,
+                      "raw_mileage": "74km/总123km"
+                    },
+                    {
+                      "line": "贵广客专线",
+                      "station": "钟山西",
+                      "short": "钟",
+                      "telecode": "ZAZ",
+                      "km": 160.2,
+                      "cum_km": 283.0,
+                      "cum_from_total": true,
+                      "raw_mileage": "160km/总283km"
+                    },
+                    {
+                      "line": "贵广客专线",
+                      "station": "阳朔",
+                      "short": "阳",
+                      "telecode": "YCZ",
+                      "km": 93.7,
+                      "cum_km": 376.7,
+                      "cum_from_total": true,
+                      "raw_mileage": "94km/总377km"
+                    },
+                    {
+                      "line": "贵广客专线",
+                      "station": "三江南",
+                      "short": "三",
+                      "telecode": "SWZ",
+                      "km": 151.7,
+                      "cum_km": 528.3,
+                      "cum_from_total": true,
+                      "raw_mileage": "152km/总528km"
+                    },
+                    {
+                      "line": "贵广客专线",
+                      "station": "从江",
+                      "short": "从",
+                      "telecode": "KNW",
+                      "km": 50.6,
+                      "cum_km": 578.9,
+                      "cum_from_total": true,
+                      "raw_mileage": "51km/总579km"
+                    },
+                    {
+                      "line": "贵广客专线",
+                      "station": "榕江",
+                      "short": "榕",
+                      "telecode": "RVW",
+                      "km": 56.8,
+                      "cum_km": 635.7,
+                      "cum_from_total": true,
+                      "raw_mileage": "57km/总636km"
+                    },
+                    {
+                      "line": "贵广客专线",
+                      "station": "三都县",
+                      "short": "三",
+                      "telecode": "KKW",
+                      "km": 75.2,
+                      "cum_km": 711.0,
+                      "cum_from_total": true,
+                      "raw_mileage": "75km/总711km"
+                    },
+                    {
+                      "line": "贵广客专线",
+                      "station": "贵定县",
+                      "short": "贵",
+                      "telecode": "KIW",
+                      "km": 72.3,
+                      "cum_km": 783.3,
+                      "cum_from_total": true,
+                      "raw_mileage": "72km/总783km"
+                    },
+                    {
+                      "line": "黔桂线",
+                      "station": "龙里",
+                      "short": "龙",
+                      "telecode": "LLW",
+                      "km": 24.7,
+                      "cum_km": 808.0,
+                      "cum_from_total": true,
+                      "raw_mileage": "25km/总808km"
+                    },
+                    {
+                      "line": "贵阳客车外绕线",
+                      "station": "秦祺村所",
+                      "short": "秦",
+                      "telecode": "",
+                      "km": 18.9,
+                      "cum_km": 826.8,
+                      "cum_from_total": true,
+                      "raw_mileage": "19km/总827km"
+                    },
+                    {
+                      "line": "贵广客专线",
+                      "station": "贵阳东",
+                      "short": "贵",
+                      "telecode": "KEW",
+                      "km": 24.5,
+                      "cum_km": 851.4,
+                      "cum_from_total": true,
+                      "raw_mileage": "24km/总851km"
+                    },
+                    {
+                      "line": "成贵客专线",
+                      "station": "清镇西",
+                      "short": "清",
+                      "telecode": "QUE",
+                      "km": 40.1,
+                      "cum_km": 891.5,
+                      "cum_from_total": true,
+                      "raw_mileage": "40km/总892km"
+                    },
+                    {
+                      "line": "成贵客专线",
+                      "station": "黔西",
+                      "short": "黔",
+                      "telecode": "QXE",
+                      "km": 38.9,
+                      "cum_km": 930.3,
+                      "cum_from_total": true,
+                      "raw_mileage": "39km/总930km"
+                    },
+                    {
+                      "line": "成贵客专线",
+                      "station": "毕节东",
+                      "short": "毕",
+                      "telecode": "BJE",
+                      "km": 58.3,
+                      "cum_km": 988.7,
+                      "cum_from_total": true,
+                      "raw_mileage": "58km/总989km"
+                    },
+                    {
+                      "line": "成贵客专线",
+                      "station": "镇雄",
+                      "short": "镇",
+                      "telecode": "ZXE",
+                      "km": 60.9,
+                      "cum_km": 1049.5,
+                      "cum_from_total": true,
+                      "raw_mileage": "61km/总1050km"
+                    },
+                    {
+                      "line": "成贵客专线",
+                      "station": "威信",
+                      "short": "威",
+                      "telecode": "WXE",
+                      "km": 26.4,
+                      "cum_km": 1076.0,
+                      "cum_from_total": true,
+                      "raw_mileage": "26km/总1076km"
+                    },
+                    {
+                      "line": "成贵客专线",
+                      "station": "长宁",
+                      "short": "长",
+                      "telecode": "CNE",
+                      "km": 108.7,
+                      "cum_km": 1184.7,
+                      "cum_from_total": true,
+                      "raw_mileage": "109km/总1185km"
+                    },
+                    {
+                      "line": "成贵客专线",
+                      "station": "皂桷磅所",
+                      "short": "皂",
+                      "telecode": "",
+                      "km": 33.5,
+                      "cum_km": 1218.2,
+                      "cum_from_total": true,
+                      "raw_mileage": "34km/总1218km"
+                    },
+                    {
+                      "line": "宜宾西联络线",
+                      "station": "宜宾",
+                      "short": "宜",
+                      "telecode": "YBW",
+                      "km": 0.9,
+                      "cum_km": 1219.1,
+                      "cum_from_total": true,
+                      "raw_mileage": "1km/总1219km"
+                    },
+                    {
+                      "line": "成宜高速线",
+                      "station": "南溪北",
+                      "short": "南",
+                      "telecode": "",
+                      "km": 37.2,
+                      "cum_km": 1256.3,
+                      "cum_from_total": true,
+                      "raw_mileage": "37km/总1256km"
+                    },
+                    {
+                      "line": "成宜高速线",
+                      "station": "沿滩",
+                      "short": "沿",
+                      "telecode": "",
+                      "km": 24.0,
+                      "cum_km": 1280.3,
+                      "cum_from_total": true,
+                      "raw_mileage": "24km/总1280km"
+                    },
+                    {
+                      "line": "成宜高速线",
+                      "station": "威远",
+                      "short": "威",
+                      "telecode": "",
+                      "km": 46.2,
+                      "cum_km": 1326.6,
+                      "cum_from_total": true,
+                      "raw_mileage": "46km/总1327km"
+                    },
+                    {
+                      "line": "成宜高速线",
+                      "station": "资中西",
+                      "short": "资",
+                      "telecode": "",
+                      "km": 39.8,
+                      "cum_km": 1366.3,
+                      "cum_from_total": true,
+                      "raw_mileage": "40km/总1366km"
+                    },
+                    {
+                      "line": "成宜高速线",
+                      "station": "资阳西",
+                      "short": "资",
+                      "telecode": "",
+                      "km": 27.2,
+                      "cum_km": 1393.6,
+                      "cum_from_total": true,
+                      "raw_mileage": "27km/总1394km"
+                    },
+                    {
+                      "line": "成宜高速线",
+                      "station": "三岔湖",
+                      "short": "三",
+                      "telecode": "",
+                      "km": 35.3,
+                      "cum_km": 1428.9,
+                      "cum_from_total": true,
+                      "raw_mileage": "35km/总1429km"
+                    },
+                    {
+                      "line": "成宜高速线",
+                      "station": "天府",
+                      "short": "天",
+                      "telecode": "",
+                      "km": 17.3,
+                      "cum_km": 1446.2,
+                      "cum_from_total": true,
+                      "raw_mileage": "17km/总1446km"
+                    },
+                    {
+                      "line": "成宜高速线",
+                      "station": "金锐所",
+                      "short": "金",
+                      "telecode": "",
+                      "km": 22.0,
+                      "cum_km": 1468.2,
+                      "cum_from_total": true,
+                      "raw_mileage": "22km/总1468km"
+                    },
+                    {
+                      "line": "华金联络线",
+                      "station": "华兴村所",
+                      "short": "华",
+                      "telecode": "HXE",
+                      "km": 1.0,
+                      "cum_km": 1469.2,
+                      "cum_from_total": true,
+                      "raw_mileage": "1km/总1469km"
+                    },
+                    {
+                      "line": "成都东环线",
+                      "station": "成都东",
+                      "short": "成",
+                      "telecode": "ICW",
+                      "km": 3.2,
+                      "cum_km": 1472.3,
+                      "cum_from_total": true,
+                      "raw_mileage": "3km/总1472km"
+                    }
+                  ],
+                  "source": "local_osm_graph",
+                  "mileage_basis": "osm_track_geometry"
+                },
+                "text": "广州南 → 成都东：全程 1472.3 km，途经 16 条线路、32 个车站。\n线路序列：南广线 → 盐五联络线 → 南广线 → 贵广客专线 → 黔桂线 → 贵阳客车外绕线 → 贵广客专线 → 贵阳环线 → 成贵客专线 → 宜皂联络线 → 宜宾西联络线 → 渝昆高速线 → 川南城际铁路 → 成宜高速线 → 华金联络线 → 成都东环线\n径路：广州南 → [南广线] → 盐步所 → 三水南 → [贵广客专线] → 广宁 → 钟山西 → 阳朔 → 三江南 → 从江 → 榕江 → 三都县 → 贵定县 → [黔桂线] → 龙里 → [贵阳客车外绕线] → 秦祺村所 → [贵广客专线] → 贵阳东 → [成贵客专线] → 清镇西 → 黔西 → 毕节东 → 镇雄 → 威信 → 长宁 → 皂桷磅所 → [宜宾西联络线] → 宜宾 → [成宜高速线] → 南溪北 → 沿滩 → 威远 → 资中西 → 资阳西 → 三岔湖 → 天府 → 金锐所 → [华金联络线] → 华兴村所 → [成都东环线] → 成都东\n\n里程明细：\n1. [起点] 广州南（IZQ）0km\n2. [南广线] 盐步所（AMQ）14km/总14km\n3. [南广线] 三水南（RNQ）35km/总49km\n4. [贵广客专线] 广宁（FBQ）74km/总123km\n5. [贵广客专线] 钟山西（ZAZ）160km/总283km\n6. [贵广客专线] 阳朔（YCZ）94km/总377km\n7. [贵广客专线] 三江南（SWZ）152km/总528km\n8. [贵广客专线] 从江（KNW）51km/总579km\n9. [贵广客专线] 榕江（RVW）57km/总636km\n10. [贵广客专线] 三都县（KKW）75km/总711km\n11. [贵广客专线] 贵定县（KIW）72km/总783km\n12. [黔桂线] 龙里（LLW）25km/总808km\n13. [贵阳客车外绕线] 秦祺村所19km/总827km\n14. [贵广客专线] 贵阳东（KEW）24km/总851km\n15. [成贵客专线] 清镇西（QUE）40km/总892km\n16. [成贵客专线] 黔西（QXE）39km/总930km\n17. [成贵客专线] 毕节东（BJE）58km/总989km\n18. [成贵客专线] 镇雄（ZXE）61km/总1050km\n19. [成贵客专线] 威信（WXE）26km/总1076km\n20. [成贵客专线] 长宁（CNE）109km/总1185km\n21. [成贵客专线] 皂桷磅所34km/总1218km\n22. [宜宾西联络线] 宜宾（YBW）1km/总1219km\n23. [成宜高速线] 南溪北37km/总1256km\n24. [成宜高速线] 沿滩24km/总1280km\n25. [成宜高速线] 威远46km/总1327km\n26. [成宜高速线] 资中西40km/总1366km\n27. [成宜高速线] 资阳西27km/总1394km\n28. [成宜高速线] 三岔湖35km/总1429km\n29. [成宜高速线] 天府17km/总1446km\n30. [成宜高速线] 金锐所22km/总1468km\n31. [华金联络线] 华兴村所（HXE）1km/总1469km\n32. [成都东环线] 成都东（ICW）3km/总1472km",
+                "sources": [
+                  "local://dict.db/rail_graph"
+                ],
+                "error": "",
+                "note": "按本地轨网公里最短计算，排除标记为仅货运的轨道；可经过普速及高速线。OpenStreetMap + GTFS 几何里程含站场连接估算，受轨网覆盖限制；途经节点不代表列车停站或可售乘车方案",
+                "total": null,
+                "shown": null,
+                "truncated": false,
+                "filters": {},
+                "fetched_at": "",
+                "status": "ok",
+                "tool": "rail.line",
+                "query_context": {
+                  "from_station": "广州南",
+                  "to_station": "成都东",
+                  "mode": "high_speed_shortest"
+                },
+                "query_date": null
+              }
+            ]
+          }
+        }
+      }
+    },
+    "embedded_graph": {
+      "rail_graph_node": 71845,
+      "rail_graph_edge": 101228,
+      "built_at": "2026-12-07T05:27:27+00:00"
+    },
+    "embedded_memory_schema": {
+      "user_version": 4,
+      "has_source_epochs": true,
+      "record_count": 0
+    },
+    "staged_memory_sources": {
+      "memory_v2/source_edits.py": "33c7b780ddc65d9e0d8ee4d88210417f803859f20d5a082fb2d6ede9ee015ca1",
+      "memory_v2/advanced_store.py": "8ca6740348c6aa91e94dadc3165dacee185a343c3f7f2275dd0abec7abe49cea",
+      "memory_v2/store.py": "1df16566f16dedb3cb3bb90c0e5f62bbba95bb7137089d8d25ddbc895b035482",
+      "memory_v2/context.py": "4aadd782c2ccec67bbe6c645934c151b07b676b79a0ec6f4c7a81eba3ffeee3f",
+      "api/chat.py": "f6d87658ed6e11438f81e52aca51eab2af2c025e9d2d297215325d5d453169fe"
+    },
+    "native_ui_fixture_capture": {
+      "path": ".ai/fixes-20261211/rail-route-workbench-v2.png",
+      "sha256": "6a16399f9b6faef91078c9cf46d728026730cdcea276521deb523433eb8cf112",
+      "bytes": 53438,
+      "meaning": "Compose workbench with fixed local HTTP response; real database API results recorded separately"
+    },
+    "git_diff_check": "passed"
+  },
+  "real_local_od": {
+    "date": "2026-12-11",
+    "db_snapshot": {
+      "nodes": 71845,
+      "station_nodes": 5182,
+      "edges": 101228,
+      "sha256": "d73e22efba434d71f4d4e056e75e80a11b56bccd5eeb21ac5df36851feaf2869",
+      "metadata": {
+        "osm_rail_graph_built_at": "2026-12-07T05:27:27+00:00",
+        "osm_rail_graph_source": "china-latest.osm.pbf"
+      }
+    },
+    "cases": [
+      {
+        "from": "北京南",
+        "to": "上海虹桥",
+        "http_status": 200,
+        "status": "success",
+        "total_km": 1295.5,
+        "mileage_basis": "osm_track_geometry",
+        "node_count": 40,
+        "lines": [
+          "京沪线",
+          "京南至动车段B线",
+          "京沪高铁",
+          "京雄城际线",
+          "京沪高铁",
+          "京沪线",
+          "京沪高铁",
+          "石济客专线",
+          "齐河联络线",
+          "济南西立折线",
+          "齐河联络线",
+          "济南动车走行A线",
+          "京济联络线",
+          "京沪高铁",
+          "南夏宋联络线",
+          "京沪高铁",
+          "徐州联络线",
+          "徐盐客专线",
+          "宿淮线",
+          "新长线",
+          "徐盐客专线",
+          "盐城北联络线",
+          "新长线",
+          "盐通高速线",
+          "新长线",
+          "宁启线",
+          "盐通高速线",
+          "沪苏通线",
+          "沪宁沿江高速线",
+          "太陆联络线",
+          "沪苏通线",
+          "京沪线",
+          "黄封联络线",
+          "沪宁城际虹桥联络线"
+        ],
+        "elapsed_s": 2.814
+      },
+      {
+        "from": "杭州东",
+        "to": "南京南",
+        "http_status": 200,
+        "status": "success",
+        "total_km": 250.8,
+        "mileage_basis": "osm_track_geometry",
+        "node_count": 8,
+        "lines": [
+          "宁杭高速线",
+          "江宁联络线",
+          "宁杭高速线"
+        ],
+        "elapsed_s": 0.025
+      },
+      {
+        "from": "北京",
+        "to": "上海",
+        "http_status": 200,
+        "status": "success",
+        "total_km": 1310.1,
+        "mileage_basis": "osm_track_geometry",
+        "node_count": 41,
+        "lines": [
+          "京沪线",
+          "京沪高铁",
+          "京南至动车段A线",
+          "京沪线",
+          "京南至动车段B线",
+          "京沪高铁",
+          "京雄城际线",
+          "京沪高铁",
+          "京沪线",
+          "京沪高铁",
+          "石济客专线",
+          "齐河联络线",
+          "济南西立折线",
+          "齐河联络线",
+          "济南动车走行A线",
+          "京济联络线",
+          "京沪高铁",
+          "南夏宋联络线",
+          "京沪高铁",
+          "徐州联络线",
+          "徐盐客专线",
+          "宿淮线",
+          "新长线",
+          "徐盐客专线",
+          "盐城北联络线",
+          "新长线",
+          "盐通高速线",
+          "新长线",
+          "宁启线",
+          "盐通高速线",
+          "沪苏通线",
+          "沪宁沿江高速线",
+          "太陆联络线",
+          "沪苏通线",
+          "京沪线",
+          "沪宁城际线",
+          "京沪线",
+          "沪宁城际线",
+          "京沪线"
+        ],
+        "elapsed_s": 0.172
+      },
+      {
+        "from": "广州",
+        "to": "成都",
+        "http_status": 200,
+        "status": "failed",
+        "total_km": null,
+        "mileage_basis": "passenger_tariff_route",
+        "node_count": 0,
+        "lines": [],
+        "elapsed_s": 0.266,
+        "errors": [
+          "径路查询失败：RuntimeError: offline audit: graph miss"
+        ]
+      },
+      {
+        "from": "杭州",
+        "to": "西安",
+        "http_status": 200,
+        "status": "success",
+        "total_km": 1356.0,
+        "mileage_basis": "osm_track_geometry",
+        "node_count": 33,
+        "lines": [
+          "笕杭线",
+          "宁杭艮山门联络线",
+          "宁杭高速线",
+          "合杭高速线",
+          "宁宣城际铁路",
+          "皖赣线",
+          "宁芜线",
+          "合杭高速线",
+          "巢湖东南联络线",
+          "合福高速线",
+          "沪蓉线",
+          "六安联络线",
+          "沪蓉线",
+          "六安联络线",
+          "宁西线",
+          "京九线",
+          "宁西线",
+          "京广线",
+          "宁西线",
+          "陇海线",
+          "宁西线",
+          "陇海线",
+          "郑西客专西安联络线",
+          "陇海线",
+          "田灞联络线",
+          "陇海线"
+        ],
+        "elapsed_s": 0.115
+      },
+      {
+        "from": "成都东",
+        "to": "重庆北",
+        "http_status": 200,
+        "status": "success",
+        "total_km": 294.9,
+        "mileage_basis": "osm_track_geometry",
+        "node_count": 13,
+        "lines": [
+          "成都东环线",
+          "成宜高速线",
+          "沪蓉线",
+          "成渝线",
+          "沪蓉线",
+          "渭井线",
+          "沪蓉线",
+          "渝怀线",
+          "渝怀郑渝联络线"
+        ],
+        "elapsed_s": 0.017
+      },
+      {
+        "from": "吉林",
+        "to": "长春",
+        "http_status": 200,
+        "status": "success",
+        "total_km": 108.5,
+        "mileage_basis": "osm_track_geometry",
+        "node_count": 6,
+        "lines": [
+          "长图线",
+          "长珲城际线"
+        ],
+        "elapsed_s": 0.008
+      },
+      {
+        "from": "拉萨",
+        "to": "日喀则",
+        "http_status": 200,
+        "status": "success",
+        "total_km": 246.6,
+        "mileage_basis": "osm_track_geometry",
+        "node_count": 4,
+        "lines": [
+          "拉日线"
+        ],
+        "elapsed_s": 0.006
+      },
+      {
+        "from": "牡丹江",
+        "to": "喀什",
+        "http_status": 200,
+        "status": "success",
+        "total_km": 5353.5,
+        "mileage_basis": "osm_track_geometry",
+        "node_count": 85,
+        "lines": [
+          "哈牡客专线",
+          "滨江线",
+          "哈牡客专线",
+          "京哈高速线",
+          "京哈线",
+          "沈山北道线",
+          "于马三线",
+          "沈山线",
+          "京哈高速线",
+          "怀兴城际线",
+          "京哈高速线",
+          "茶高线",
+          "大秦线",
+          "京包客专线",
+          "京包线",
+          "京包客专线",
+          "呼鄂线",
+          "瓜房子联络线",
+          "唐包线",
+          "京包客专线",
+          "唐包线",
+          "京包客专线",
+          "包兰线",
+          "京包客专线",
+          "包包联络线",
+          "包兰线",
+          "包银高速线",
+          "包兰线",
+          "公锡线",
+          "包银高速线",
+          "包兰线",
+          "包银高速线",
+          "包兰线",
+          "巴新联络线",
+          "临哈线",
+          "哈密联络线",
+          "兰新线",
+          "哈密联络线",
+          "哈密西联络线",
+          "兰新线",
+          "兰新客专线",
+          "大河沿联络线",
+          "南疆线"
+        ],
+        "elapsed_s": 0.246
+      },
+      {
+        "from": "大理",
+        "to": "丽江",
+        "http_status": 200,
+        "status": "success",
+        "total_km": 157.3,
+        "mileage_basis": "osm_track_geometry",
+        "node_count": 5,
+        "lines": [
+          "楚大线",
+          "大理北线",
+          "滇藏线"
+        ],
+        "elapsed_s": 0.006
+      },
+      {
+        "from": "宝鸡",
+        "to": "中卫",
+        "http_status": 200,
+        "status": "success",
+        "total_km": 489.5,
+        "mileage_basis": "osm_track_geometry",
+        "node_count": 33,
+        "lines": [
+          "陇海线",
+          "宝中联络线",
+          "宝中疏解线",
+          "宝中线",
+          "西平线",
+          "宝中线",
+          "包兰线"
+        ],
+        "elapsed_s": 0.019
+      },
+      {
+        "from": "呼和浩特",
+        "to": "包头",
+        "http_status": 200,
+        "status": "success",
+        "total_km": 160.7,
+        "mileage_basis": "osm_track_geometry",
+        "node_count": 10,
+        "lines": [
+          "京包客专线",
+          "呼鄂线",
+          "瓜房子联络线",
+          "唐包线",
+          "京包客专线",
+          "唐包线",
+          "京包客专线",
+          "包兰线"
+        ],
+        "elapsed_s": 0.009
+      }
+    ],
+    "verification_method": {
+      "transport": "FastAPI TestClient → GET /api/rail-route → shared capability → local graph → v2 card",
+      "source_database": "backend/data/dict.db (read-only)",
+      "fallback": "RailLineTool._fetch replaced with raising RuntimeError(\"offline audit: graph miss\"); no online fallback was exercised",
+      "distance_definition": "Strict minimum of installed graph edge kilometers, excluding explicitly freight-only edges, including pre-existing estimated station-hub connectors; not a passenger ticket itinerary or official tariff mileage",
+      "android_validation": "ComposeRailRouteQueryTest added; parent runs native instrumentation",
+      "original_user_visible_blocker": "Android parser read only v1 segments/stations/total_distance_km, while API returns v2 nodes/total_km",
+      "tests_passed": {
+        "test_rail_graph": 8,
+        "test_workbench_v2": 16,
+        "test_agent_v2_workflows": 13,
+        "test_rail_line_stations": "all executable cases",
+        "frontend_rail_route": "node frontend/tests/rail-route.test.mjs"
+      }
+    },
+    "first_data_blocker": {
+      "od": [
+        "广州",
+        "成都"
+      ],
+      "station": "成都",
+      "station_node": -2284,
+      "component_nodes": 21,
+      "component_total_edges_km": 4.2342,
+      "named_lines": [
+        "沪渝蓉高速线"
+      ],
+      "connected_even_with_freight": false,
+      "diagnosis": "Installed station hub is in an isolated track component; no real connecting edge exists in this DB. Requires verified upstream topology/station-map rebuild; runtime must preserve unknown route.",
+      "working_nearby_named_stations": [
+        {
+          "from": "广州",
+          "to": "成都东",
+          "total_km": 1466.6,
+          "station_nodes": 33
+        },
+        {
+          "from": "广州南",
+          "to": "成都东",
+          "total_km": 1472.3,
+          "station_nodes": 32
+        }
+      ]
+    },
+    "regressions": [
+      "Physical 2 km route wins despite line switch over former penalty-biased 3 km route",
+      "Freight-only and invalid negative edges cannot supply a passenger-capable route",
+      "Invalid telecodes rejected and local 12306 dictionary used as fallback",
+      "Short line changes between station nodes retained in full line sequence",
+      "HTTP zero-model route produces ordered v2 nodes and decimal total",
+      "Android and retained WebUI parse both v2 and legacy cards"
+    ],
+    "graph_coverage": {
+      "non_freight_components": 1867,
+      "largest_component": {
+        "nodes": 64966,
+        "station_count": 5077,
+        "sample_stations": [
+          "哈密东",
+          "哈密",
+          "火石泉",
+          "山口",
+          "额济纳"
+        ]
+      },
+      "largest_component_station_coverage": 0.97974,
+      "next_components": [
+        {
+          "nodes": 257,
+          "station_count": 34,
+          "sample_stations": [
+            "棋子湾",
+            "海头",
+            "东方",
+            "尖峰北",
+            "金月湾"
+          ]
+        },
+        {
+          "nodes": 240,
+          "station_count": 0,
+          "sample_stations": []
+        },
+        {
+          "nodes": 83,
+          "station_count": 5,
+          "sample_stations": [
+            "莱芜北",
+            "雪野",
+            "钢城",
+            "章丘南",
+            "历城"
+          ]
+        },
+        {
+          "nodes": 70,
+          "station_count": 13,
+          "sample_stations": [
+            "五营",
+            "红星",
+            "红山",
+            "新青",
+            "友好"
+          ]
+        },
+        {
+          "nodes": 60,
+          "station_count": 0,
+          "sample_stations": []
+        }
+      ]
+    }
+  },
+  "limitations": [
+    "Guangzhou to Chengdu ordinary station remains disconnected in the installed graph; no synthetic connectivity was added. Real-OD audit disabled online fallback.",
+    "Shared storage locks cover the current Android process. Explicit WebView fallback and Compose editing the same conversation collection still require domain-level conflict merging.",
+    "No real-model accuracy assessment was performed."
+  ],
+  "logs": [
+    {
+      "path": ".ai/fixes-20261211/offline-tests-final.log",
+      "sha256": "65ee2a774a1576f243db5fa39fab5eaff055e445e5e63f527d8b743ae01e8208",
+      "bytes": 129011
+    },
+    {
+      "path": ".ai/fixes-20261211/memory-tests-final.log",
+      "sha256": "7e81d4c1b5d00d4f5862d317e93c1cc38d7c84c71199c7a19376a14cb9325754",
+      "bytes": 9053
+    },
+    {
+      "path": ".ai/fixes-20261211/android-contract-tests-final.log",
+      "sha256": "de54f65701fef71dff13ee4e696defe07c6bb750a091924c1dd0c741439cfaf9",
+      "bytes": 2802
+    },
+    {
+      "path": ".ai/fixes-20261211/android-compile.log",
+      "sha256": "213f783e1f91998b26d164e28c1e02e800421cad58e29b4cc35417c10a81d81b",
+      "bytes": 7325
+    },
+    {
+      "path": ".ai/fixes-20261211/android-instrumentation.log",
+      "sha256": "8d739103df0e89af7c5efcfa3835febbbf0524cea20ea9f32104323213357274",
+      "bytes": 3509551
+    },
+    {
+      "path": ".ai/fixes-20261211/android-build-final.log",
+      "sha256": "5119c4a6be27e04e64e5afff7784440f82e3b57a54510684590239cafd272cce",
+      "bytes": 4195
+    },
+    {
+      "path": ".ai/fixes-20261211/apk-install-final.log",
+      "sha256": "781a31c82430c97897af612ece5e0ca2205e301cb5ff121ce2660541ea5182c7",
+      "bytes": 36
+    },
+    {
+      "path": ".ai/fixes-20261211/apk-launch-final.log",
+      "sha256": "420d5402a9e8e9a5f159260023f9d63b0cffc8ccf1d813532b720f0dbb748f82",
+      "bytes": 88
+    }
+  ],
+  "source_sha256": {
+    "android/app/src/androidTest/java/org/openrailfanai/app/AuditFixRegressionTest.kt": "5d51d16005f337734e72a7a49a25bde27e592ec7cd039f9b4018a3a0d3ad2d86",
+    "android/app/src/androidTest/java/org/openrailfanai/app/ComposeRailRouteQueryTest.kt": "22e47f9ac51d3ea583d40924b6e2c10d8a258ae4d12a4b546b5875b01eaa8534",
+    "android/app/src/androidTest/java/org/openrailfanai/app/DataExportDownloadTest.kt": "9624380b8ee28c452c4e34e64cd634156341836d7fb9c57d529660bac73578e7",
+    "android/app/src/androidTest/java/org/openrailfanai/app/MemorySourceEditsTest.kt": "3ef1408727d34290d2bb4bd48755b63d8a37cee4f925142f14facc5b3f3cea3e",
+    "android/app/src/androidTest/java/org/openrailfanai/app/SharedStateConcurrencyTest.kt": "5a15eab1be7d3959642e4afdab1288c5b202708cf17765f829f8d3d286b30119",
+    "android/app/src/main/java/org/openrailfanai/app/AppAgent.kt": "0c0532092d36b9be2d539afada9e90783846c96103300962f0d1e8bdefc02b50",
+    "android/app/src/main/java/org/openrailfanai/app/ChatModels.kt": "942e577f95ba1355260bda3c46ef6d571daaa820a0a5222dfa308f282f493dcc",
+    "android/app/src/main/java/org/openrailfanai/app/ChatRepository.kt": "b17b72e4b09bff576a656078c362bb9ec3f3279d4b1535b1d79da3af3b3fe3ec",
+    "android/app/src/main/java/org/openrailfanai/app/ConversationStore.kt": "705c7d94de62065bb57712381a47d632bd6031fdf2cfd819f3d19c3c9dca6852",
+    "android/app/src/main/java/org/openrailfanai/app/DataExportCard.kt": "4fe10fe892b644c029b18b40a8821b8130e497eba3320622776c0e179d6efe6d",
+    "android/app/src/main/java/org/openrailfanai/app/LocalStateFiles.kt": "1527ce40e687919541ad62ffab3191ea8a17df203df5fc0991965f3b2c6b022a",
+    "android/app/src/main/java/org/openrailfanai/app/MainActivity.java": "9fc6f1b0847337fadedb0c0eca3b456e61d071f29573770e305bdb0da2941a6c",
+    "android/app/src/main/java/org/openrailfanai/app/MainChatScreen.kt": "b2c12c20fa507336848d5c06c78f25691ccd3574936bc31ce507086da85312d7",
+    "android/app/src/main/java/org/openrailfanai/app/MainComposeActivity.kt": "cd2e138fdb745d0b11f20f9d397ba6082f62ebdec3f6146abe411f0bb6741fa9",
+    "android/app/src/main/java/org/openrailfanai/app/MainSettingsRepository.kt": "0ff5d387a54df1523a4bd022ace4d61081cdac252008880163b1ae19975ea68c",
+    "android/app/src/main/java/org/openrailfanai/app/MemorySourceEdits.kt": "3210e1979b91e1fe4daeab289ccb75683dba5cacb13a06a5dda1dc0a5e9f5daf",
+    "android/app/src/main/java/org/openrailfanai/app/MemoryV2Repository.kt": "204ba2e4490c286c9efab30de37468c81847e15c80d7a79d720395d5608a206d",
+    "android/app/src/main/java/org/openrailfanai/app/RailRouteCard.kt": "25a4716d9bb6ab946ba791ecf600787edfe2340656cba5cad0e4050194dacf3e",
+    "android/app/src/main/java/org/openrailfanai/app/ScheduleCard.kt": "9dfc153a57d60718951ab3c97df7e73d2797da765775e0798fa41cd300117e0d",
+    "android/app/src/main/java/org/openrailfanai/app/ToolsWorkbenchScreen.kt": "e9c073dd61e6a72cda7e14bcb3722f5529b91e0154460849507c4bf384831c0b",
+    "android/app/src/main/java/org/openrailfanai/app/WorkbenchRepository.kt": "b5d8dd685332a11773d2444a99519675965dcc3e36689eac441de6687bf06374",
+    "backend/app/agent_v2/projection.py": "fbda9ee68eabf8a9bac8e67d43a436a1ddb149cb7434b12cdd134fecb2e1eead",
+    "backend/app/api/chat.py": "f6d87658ed6e11438f81e52aca51eab2af2c025e9d2d297215325d5d453169fe",
+    "backend/app/api/memory_v2.py": "6d708a31b3de21cb264afecdab72d99d83458aacc67340df3d6946d1b28ee1f2",
+    "backend/app/data/rail_graph.py": "5a0978280373335db05b428f65fc8f02ed036f0457a5233a96ae57d6bef57a22",
+    "backend/app/memory_v2/advanced_store.py": "8ca6740348c6aa91e94dadc3165dacee185a343c3f7f2275dd0abec7abe49cea",
+    "backend/app/memory_v2/context.py": "4aadd782c2ccec67bbe6c645934c151b07b676b79a0ec6f4c7a81eba3ffeee3f",
+    "backend/app/memory_v2/sessions.py": "d09cba43aeff3cb1e8462e525000d8b38dae46de76b548ec41f7b1cbed51166d",
+    "backend/app/memory_v2/source_edits.py": "33c7b780ddc65d9e0d8ee4d88210417f803859f20d5a082fb2d6ede9ee015ca1",
+    "backend/app/memory_v2/store.py": "1df16566f16dedb3cb3bb90c0e5f62bbba95bb7137089d8d25ddbc895b035482",
+    "backend/app/tools/rail_line.py": "111802fa6d8eff0dfd0d782e09a998e6d2c5955d381caae11f56034356151de0",
+    "backend/tests/run_all.sh": "e51abd487685587150543069f0cec6febc076a274d61dc6ac8007c0dd49108a4",
+    "backend/tests/test_agent_v2_tool_latency.py": "9734acb7abf2912f58f930d51e876ad26f2a737f53baadc22e2039d171341e24",
+    "backend/tests/test_android.py": "96a295672e913617dac5bfc308718feec1b43614ce8b714f1e0f5e4eea160c6f",
+    "backend/tests/test_data_export.py": "803edd6c5708434c226e2221ebcc634e2ac92dd0d3762e46891e192bc7c8b137",
+    "backend/tests/test_frontend_render.py": "5066ac3eff27824930afadbd108455f6813ed26888d4ff0f418ab56e9ac00e97",
+    "backend/tests/test_fuck_cr.py": "475834be43a0faec3b87634b32159e065eaa5e61fa9c78388a086ff5680643ce",
+    "backend/tests/test_memory_advanced.py": "880af2f2c861699e6dbe060f04f7c4bb2c49948f6865d2980b6f23295af80ec5",
+    "backend/tests/test_memory_sessions.py": "d0d2fad9bb52058df2dcce72a6fda5e12ffcb2d2037a428b9bccc0c699150add",
+    "backend/tests/test_memory_source_edits.py": "bb2fcfffede1cf6a18f2d38f5a26324a85e96008b0ea788f7a65a89242090ee5",
+    "backend/tests/test_memory_v2_chat.py": "01ccf7975460cd11c7deefd4445886c3072279488ccb740e279628affc3c5cde",
+    "backend/tests/test_memory_v2_store.py": "6ba2687261b951c09d5a951ad674a5cb19b6dd635ce709ad78b5fb70ff061354",
+    "backend/tests/test_rail_graph.py": "e8d9b8c881b3e9776de646de47204ad31cc01d74327a84a92a86e20aa8251b9f",
+    "backend/tests/test_release_publish.py": "89c882b3103fbe5688ca83e589ec3d26760990051e40ef5ff48644b645249e77",
+    "backend/tests/test_workbench_v2.py": "7cfd9e0a22d3925d44e5a1c5ae318e6f9bfca631a453f0edcbb2bd5449bcf5c0",
+    "frontend/src/agent.js": "babf6b5a5fb7c6257ff078b22140f2ec24d506f8e0b41400755f798244923f55",
+    "frontend/src/data-export.js": "f565dea5f01870e1ffcfc18211beda1d9d0f9e835fd065e731dc12bd5aa7d4c0",
+    "frontend/src/display-result.js": "5a114cafccd3817341352642e2b6f74358efe12ecdeba87bf070b9dba11835e8",
+    "frontend/src/main.js": "d2b24a7458a34a404e00849135bd0d6d14816dafd101c079a32120beb968dac9",
+    "frontend/src/native.js": "c3f85a98ef7a76b944f1dbb2a7d3bfe2518a6ebd0521bde39e518c53d3cd5d8f",
+    "frontend/src/store.js": "e8b83137ac56ff540d52ee2ff38dbcaaf2970958b71658ad4711d84c303631bc",
+    "frontend/tests/agent.test.mjs": "f6b6f345304176132307fb1d3c1979f52ae91612068e05217e112ea84de70dec",
+    "frontend/tests/data-export.test.mjs": "db84c48c1318031255d1c9eaa2902b0e3f5eff9d7875a70d7b2c56076d44e927",
+    "frontend/tests/rail-route.test.mjs": "128b67ddc05e425272309baabb447f5dbe3be364766bc8ab4890e59715ef559f",
+    "frontend/tests/store.native.test.mjs": "7962e4082554f5a9ea5ea564e6c8db4bd7714005b7d9136398dba81848783c4d",
+    "frontend/tests/store.test.mjs": "3389bd69e7aedc32b9ef36ef936e240a49ee09a6295964446dcad2a0f9242c94"
+  },
+  "report": {
+    "path": "docs/fixes-and-shortest-route-20261211.md",
+    "sha256": "c7b1e09775e93c72eefc5e01f158163c973814a376524d6b277be47b1cf5372a",
+    "bytes": 8486
+  }
+}

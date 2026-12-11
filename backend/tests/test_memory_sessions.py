@@ -133,5 +133,65 @@ class MemorySessions(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn('OLD_PRIVATE_RESULT', result['answer'])
         self.assertTrue(result['memory_context']['stale'])
 
+    async def test_unrelated_settings_and_session_save_keep_historical_answer_current(self):
+        rounds = 0
+        async def model(messages, schemas, **kwargs):
+            nonlocal rounds
+            rounds += 1
+            if rounds == 1:
+                yield {'type': 'turn', 'tool_calls': [{'id': 'read', 'name': 'memory_session_read',
+                    'arguments': {'session_id': 'old-session'}}], 'answer': '', 'usage_available': True}
+            else:
+                self.rows[1]['messages'].append({'id': 'other', 'role': 'assistant', 'content': '另一会话的新回复'})
+                self.write()
+                saved = json.loads(self.path.read_text())
+                saved['railfan_theme'] = 'dark'
+                saved['railfan_current_conv_v1'] = 'current'
+                self.path.write_text(json.dumps(saved, ensure_ascii=False))
+                yield {'type': 'turn', 'tool_calls': [], 'answer': '你以前提到过北京南。', 'usage_available': True}
+        with patch.object(runtime.client, 'stream_agent_turn', side_effect=model):
+            result = await chat.chat(ChatRequest(message='回顾原对话', session_id='current', memory_mode='local'), Request())
+        self.assertIsNone(result['error'])
+        self.assertFalse(result['memory_context']['stale'])
+        self.assertEqual(result['memory_context']['session_refs'], ['old-session'])
+
+    async def test_multiple_session_read_sets_merge_and_referenced_edit_revokes(self):
+        from app.memory_v2 import context
+        with context.memory_request('北京南', 'current'):
+            await context.prepare()
+            _, first = sessions.read('old-session')
+            context.observed_sessions(first, ['old-session'])
+            _, second = sessions.read('current')
+            context.observed_sessions(second, ['current'])
+            self.assertTrue(await context.still_current())
+            self.assertEqual(context.receipt()['session_refs'], ['old-session', 'current'])
+            self.rows[0]['messages'][0]['content'] = '用户修改了原始消息'
+            self.write()
+            self.assertFalse(await context.still_current())
+
+    def test_search_fingerprints_only_the_returned_sessions(self):
+        result, references = sessions.search('靠窗', current_session='current')
+        self.assertEqual(set(references), {'old-session'})
+        self.rows[1]['messages'].append({'role': 'assistant', 'content': '新增无关内容'})
+        self.write()
+        self.assertTrue(sessions.still_current(references))
+        self.rows = [self.rows[1]]
+        self.write()
+        self.assertFalse(sessions.still_current(references))
+
+    async def test_session_http_read_ignores_unrelated_memory_insert(self):
+        read = sessions.read
+        def insert_while_reading(*args, **kwargs):
+            data = read(*args, **kwargs)
+            draft = self.store.propose('current', fields={'text': '无关的新偏好'})
+            self.store.confirm('current', draft['draft_id'], True)
+            return data
+        app = FastAPI(); app.include_router(api.router, prefix='/api')
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app, client=('127.0.0.1', 1)), base_url='http://local') as client:
+            with patch.object(sessions, 'read', side_effect=insert_while_reading):
+                response = await client.get('/api/memory/v2/sessions/old-session')
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()['messages'][0]['content'], self.original)
+
 
 if __name__ == '__main__': unittest.main()

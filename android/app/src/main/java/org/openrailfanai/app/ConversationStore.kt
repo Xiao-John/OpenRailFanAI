@@ -4,7 +4,6 @@ import android.content.Context
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
-import java.io.FileOutputStream
 import java.nio.charset.StandardCharsets
 import java.util.UUID
 
@@ -24,146 +23,176 @@ class ConversationStore private constructor(private val directory: File) {
     constructor(context: Context) : this(context.applicationContext.filesDir)
     internal constructor(directory: File, isolated: Boolean) : this(directory)
 
-    @Synchronized fun all(): List<StoredConversation> = readState().optString(CONVERSATIONS_KEY).toJSONArray().mapConversations()
-    @Synchronized fun currentId(): String = readState().optString(CURRENT_KEY)
-    @Synchronized fun current(): StoredConversation? = all().firstOrNull { it.id == currentId() }
+    fun all(): List<StoredConversation> = synchronized(lock) { readState().optString(CONVERSATIONS_KEY).toJSONArray().mapConversations() }
+    fun currentId(): String = synchronized(lock) { readState().optString(CURRENT_KEY) }
+    fun current(): StoredConversation? = synchronized(lock) { all().firstOrNull { it.id == currentId() } }
 
-    @Synchronized fun create(): StoredConversation {
-        val now = System.currentTimeMillis()
-        val raw = JSONObject().put("id", UUID.randomUUID().toString()).put("title", "新对话").put("titleAuto", true)
-            .put("createdAt", now).put("updatedAt", now).put("messages", JSONArray())
-        val state = readState()
-        val existing = state.optString(CONVERSATIONS_KEY).toJSONArray()
-        val list = JSONArray().put(raw)
-        for (index in 0 until existing.length()) list.put(existing.opt(index))
-        state.put(CONVERSATIONS_KEY, list.toString()).put(CURRENT_KEY, raw.getString("id"))
-        persist(state)
-        return raw.toConversation()
-    }
-
-    @Synchronized fun pendingOrCreate(): StoredConversation {
-        val pending = all().firstOrNull { it.messages.isEmpty() }
-        if (pending != null) {
-            select(pending.id)
-            return pending
+    fun create(): StoredConversation {
+        return synchronized(lock) {
+            val now = System.currentTimeMillis()
+            val raw = JSONObject().put("id", UUID.randomUUID().toString()).put("title", "新对话").put("titleAuto", true)
+                .put("createdAt", now).put("updatedAt", now).put("messages", JSONArray())
+            val state = readState()
+            val existing = state.optString(CONVERSATIONS_KEY).toJSONArray()
+            val list = JSONArray().put(raw)
+            for (index in 0 until existing.length()) list.put(existing.opt(index))
+            state.put(CONVERSATIONS_KEY, list.toString()).put(CURRENT_KEY, raw.getString("id"))
+            persist(state)
+            return raw.toConversation()
         }
-        return create()
     }
 
-    @Synchronized fun draft(id: String): String {
-        val list = readState().optString(CONVERSATIONS_KEY).toJSONArray()
-        return (0 until list.length()).firstNotNullOfOrNull { index ->
-            list.optJSONObject(index)?.takeIf { it.optString("id") == id }?.optString("draft", "")
-        }.orEmpty()
+    fun pendingOrCreate(): StoredConversation {
+        return synchronized(lock) {
+            val pending = all().firstOrNull { it.messages.isEmpty() }
+            if (pending != null) {
+                select(pending.id)
+                return pending
+            }
+            return create()
+        }
     }
 
-    @Synchronized fun saveDraft(id: String, text: String) {
-        if (draft(id) != text) mutate(id) { it.put("draft", text) }
+    fun draft(id: String): String {
+        return synchronized(lock) {
+            val list = readState().optString(CONVERSATIONS_KEY).toJSONArray()
+            return (0 until list.length()).firstNotNullOfOrNull { index ->
+                list.optJSONObject(index)?.takeIf { it.optString("id") == id }?.optString("draft", "")
+            }.orEmpty()
+        }
     }
 
-    @Synchronized fun draftAttachments(): Map<String, JSONObject> {
-        val rows = readState().optString(CONVERSATIONS_KEY).toJSONArray()
-        return buildMap {
-            for (index in 0 until rows.length()) {
-                val row = rows.optJSONObject(index) ?: continue
-                row.optJSONObject("draftAttachment")?.let { put(row.getString("id"), JSONObject(it.toString())) }
+    fun saveDraft(id: String, text: String) {
+        return synchronized(lock) {
+            if (draft(id) != text) mutate(id) { it.put("draft", text) }
+        }
+    }
+
+    fun draftAttachments(): Map<String, JSONObject> {
+        return synchronized(lock) {
+            val rows = readState().optString(CONVERSATIONS_KEY).toJSONArray()
+            return buildMap {
+                for (index in 0 until rows.length()) {
+                    val row = rows.optJSONObject(index) ?: continue
+                    row.optJSONObject("draftAttachment")?.let { put(row.getString("id"), JSONObject(it.toString())) }
+                }
             }
         }
     }
 
-    @Synchronized fun saveDraftAttachment(id: String, ref: JSONObject?) {
-        mutate(id) { if (ref == null) it.remove("draftAttachment") else it.put("draftAttachment", JSONObject(ref.toString())) }
-    }
-
-    @Synchronized fun requestReferences(id: String): Set<String> = all().firstOrNull { it.id == id }?.messages.orEmpty()
-        .mapNotNull { it.meta?.optString("request_ref")?.takeIf(String::isNotBlank) }.toSet()
-
-    @Synchronized fun select(id: String) {
-        if (all().none { it.id == id }) return
-        persist(readState().put(CURRENT_KEY, id))
-    }
-
-    @Synchronized fun rename(id: String, title: String) {
-        mutate(id) { conversation ->
-            val clean = title.trim()
-            conversation.put("title", clean.ifBlank { "新对话" }).put("titleAuto", clean.isBlank()).put("titleGenerated", false)
-                .put("updatedAt", System.currentTimeMillis())
+    fun saveDraftAttachment(id: String, ref: JSONObject?) {
+        return synchronized(lock) {
+            mutate(id) { if (ref == null) it.remove("draftAttachment") else it.put("draftAttachment", JSONObject(ref.toString())) }
         }
     }
 
-    @Synchronized fun delete(id: String) {
-        val state = readState()
-        val list = state.optString(CONVERSATIONS_KEY).toJSONArray()
-        val next = JSONArray()
-        for (index in 0 until list.length()) {
-            val item = list.optJSONObject(index) ?: continue
-            if (item.optString("id") != id) next.put(item)
-        }
-        state.put(CONVERSATIONS_KEY, next.toString())
-        if (state.optString(CURRENT_KEY) == id) {
-            state.put(CURRENT_KEY, next.optJSONObject(0)?.optString("id") ?: "")
-        }
-        persist(state)
-        if (state.optString(CURRENT_KEY).isBlank()) create()
+    fun requestReferences(id: String): Set<String> = synchronized(lock) {
+        all().firstOrNull { it.id == id }?.messages.orEmpty()
+            .mapNotNull { it.meta?.optString("request_ref")?.takeIf(String::isNotBlank) }.toSet()
     }
 
-    @Synchronized fun addUser(id: String, text: String, meta: JSONObject? = null) {
-        mutate(id) { conversation ->
-            conversation.put("totalTokens", conversation.recordedTokenTotal())
-            val messages = conversation.optJSONArray("messages") ?: JSONArray()
-            messages.put(JSONObject().put("role", "user").put("content", text)
-                .put("id", meta?.optString("message_id")?.takeIf(String::isNotBlank) ?: UUID.randomUUID().toString())
-                .put("createdAt", System.currentTimeMillis()).also { if (meta != null) it.put("meta", meta) })
-            conversation.put("messages", trimMessages(messages)).put("updatedAt", System.currentTimeMillis())
-            if (conversation.optBoolean("titleAuto", true) && !conversation.optBoolean("titleGenerated", false)) {
-                conversation.put("title", "未命名对话")
+    fun select(id: String) {
+        return synchronized(lock) {
+            if (all().none { it.id == id }) return
+            persist(readState().put(CURRENT_KEY, id))
+        }
+    }
+
+    fun rename(id: String, title: String) {
+        return synchronized(lock) {
+            mutate(id) { conversation ->
+                val clean = title.trim()
+                conversation.put("title", clean.ifBlank { "新对话" }).put("titleAuto", clean.isBlank()).put("titleGenerated", false)
+                    .put("updatedAt", System.currentTimeMillis())
             }
         }
     }
 
-    @Synchronized fun addAssistant(id: String, content: String, meta: JSONObject) {
-        mutate(id) { conversation ->
-            val messages = conversation.optJSONArray("messages") ?: JSONArray()
-            val previousTokens = conversation.recordedTokenTotal()
-            conversation.put("totalTokens", previousTokens + (replyTokenUsage(meta) ?: 0L))
-            messages.put(JSONObject().put("role", "assistant").put("content", content).put("meta", meta)
-                .put("id", UUID.randomUUID().toString()).put("createdAt", System.currentTimeMillis()))
-            conversation.put("messages", trimMessages(messages)).put("updatedAt", System.currentTimeMillis())
+    fun delete(id: String) {
+        return synchronized(lock) {
+            val state = readState()
+            val list = state.optString(CONVERSATIONS_KEY).toJSONArray()
+            val next = JSONArray()
+            for (index in 0 until list.length()) {
+                val item = list.optJSONObject(index) ?: continue
+                if (item.optString("id") != id) next.put(item)
+            }
+            state.put(CONVERSATIONS_KEY, next.toString())
+            if (state.optString(CURRENT_KEY) == id) {
+                state.put(CURRENT_KEY, next.optJSONObject(0)?.optString("id") ?: "")
+            }
+            persist(state)
+            if (state.optString(CURRENT_KEY).isBlank()) create()
+        }
+    }
+
+    fun addUser(id: String, text: String, meta: JSONObject? = null) {
+        return synchronized(lock) {
+            mutate(id) { conversation ->
+                conversation.put("totalTokens", conversation.recordedTokenTotal())
+                val messages = conversation.optJSONArray("messages") ?: JSONArray()
+                messages.put(JSONObject().put("role", "user").put("content", text)
+                    .put("id", meta?.optString("message_id")?.takeIf(String::isNotBlank) ?: UUID.randomUUID().toString())
+                    .put("createdAt", System.currentTimeMillis()).also { if (meta != null) it.put("meta", meta) })
+                conversation.put("messages", trimMessages(messages)).put("updatedAt", System.currentTimeMillis())
+                if (conversation.optBoolean("titleAuto", true) && !conversation.optBoolean("titleGenerated", false)) {
+                    conversation.put("title", "未命名对话")
+                }
+            }
+        }
+    }
+
+    fun addAssistant(id: String, content: String, meta: JSONObject) {
+        return synchronized(lock) {
+            mutate(id) { conversation ->
+                val messages = conversation.optJSONArray("messages") ?: JSONArray()
+                val previousTokens = conversation.recordedTokenTotal()
+                conversation.put("totalTokens", previousTokens + (replyTokenUsage(meta) ?: 0L))
+                messages.put(JSONObject().put("role", "assistant").put("content", content).put("meta", meta)
+                    .put("id", UUID.randomUUID().toString()).put("createdAt", System.currentTimeMillis()))
+                conversation.put("messages", trimMessages(messages)).put("updatedAt", System.currentTimeMillis())
+            }
         }
     }
 
     /** Truncate messages from [keepCount] onward (for in-place regenerate / edit overwrite). */
-    @Synchronized fun truncateFrom(id: String, keepCount: Int) {
-        mutate(id) { conversation ->
-            val messages = conversation.optJSONArray("messages") ?: JSONArray()
-            val bound = keepCount.coerceIn(0, messages.length())
-            val kept = JSONArray()
-            var tokenSum = conversation.optLong("titleTokens", 0L).coerceAtLeast(0L)
-            for (i in 0 until bound) {
-                val item = messages.optJSONObject(i) ?: continue
-                kept.put(item)
-                if (item.optString("role") == "assistant") {
-                    tokenSum += replyTokenUsage(item.optJSONObject("meta")) ?: 0L
+    fun truncateFrom(id: String, keepCount: Int) {
+        return synchronized(lock) {
+            mutate(id) { conversation ->
+                val messages = conversation.optJSONArray("messages") ?: JSONArray()
+                val bound = keepCount.coerceIn(0, messages.length())
+                val kept = JSONArray()
+                var tokenSum = conversation.optLong("titleTokens", 0L).coerceAtLeast(0L)
+                for (i in 0 until bound) {
+                    val item = messages.optJSONObject(i) ?: continue
+                    kept.put(item)
+                    if (item.optString("role") == "assistant") {
+                        tokenSum += replyTokenUsage(item.optJSONObject("meta")) ?: 0L
+                    }
                 }
+                conversation.put("messages", kept)
+                conversation.put("totalTokens", tokenSum)
+                conversation.put("updatedAt", System.currentTimeMillis())
             }
-            conversation.put("messages", kept)
-            conversation.put("totalTokens", tokenSum)
-            conversation.put("updatedAt", System.currentTimeMillis())
         }
     }
 
-    @Synchronized fun needsGeneratedTitle(id: String): Boolean {
-        val rows = readState().optString(CONVERSATIONS_KEY).toJSONArray()
-        return (0 until rows.length()).mapNotNull { rows.optJSONObject(it) }.firstOrNull { it.optString("id") == id }
-            ?.let { it.optBoolean("titleAuto", true) && !it.optBoolean("titleGenerated", false) } ?: false
+    fun needsGeneratedTitle(id: String): Boolean {
+        return synchronized(lock) {
+            val rows = readState().optString(CONVERSATIONS_KEY).toJSONArray()
+            return (0 until rows.length()).mapNotNull { rows.optJSONObject(it) }.firstOrNull { it.optString("id") == id }
+                ?.let { it.optBoolean("titleAuto", true) && !it.optBoolean("titleGenerated", false) } ?: false
+        }
     }
 
-    @Synchronized fun applyGeneratedTitle(id: String, title: String, tokens: Long = 0L) {
-        mutate(id) { item ->
-            item.put("totalTokens", item.recordedTokenTotal() + tokens.coerceAtLeast(0L))
-            item.put("titleTokens", item.optLong("titleTokens") + tokens.coerceAtLeast(0L))
-            if (item.optBoolean("titleAuto", true) && !item.optBoolean("titleGenerated", false)) {
-                item.put("title", title.take(24)).put("titleGenerated", true)
+    fun applyGeneratedTitle(id: String, title: String, tokens: Long = 0L) {
+        return synchronized(lock) {
+            mutate(id) { item ->
+                item.put("totalTokens", item.recordedTokenTotal() + tokens.coerceAtLeast(0L))
+                item.put("titleTokens", item.optLong("titleTokens") + tokens.coerceAtLeast(0L))
+                if (item.optBoolean("titleAuto", true) && !item.optBoolean("titleGenerated", false)) {
+                    item.put("title", title.take(24)).put("titleGenerated", true)
+                }
             }
         }
     }
@@ -191,6 +220,8 @@ class ConversationStore private constructor(private val directory: File) {
         return if (text.length > 24) text.take(24) + "…" else text
     }
 
+    private val lock = LocalStateFiles.lockFor(File(directory, STATE_FILE))
+
     private fun mutate(id: String, action: (JSONObject) -> Unit) {
         val state = readState()
         val list = state.optString(CONVERSATIONS_KEY).toJSONArray()
@@ -213,12 +244,7 @@ class ConversationStore private constructor(private val directory: File) {
         val file = File(directory, STATE_FILE)
         val backup = File(directory, BACKUP_FILE)
         if (file.isFile && !backup.exists()) file.copyTo(backup)
-        val temp = File(directory, "$STATE_FILE.tmp")
-        FileOutputStream(temp).use { out -> out.write(state.toString().toByteArray(StandardCharsets.UTF_8)); out.fd.sync() }
-        if (!temp.renameTo(file)) {
-            if (file.exists()) file.delete()
-            check(temp.renameTo(file)) { "Unable to persist session state" }
-        }
+        LocalStateFiles.writeAtomically(file, state.toString())
     }
 
     private fun String.toJSONArray(): JSONArray = runCatching { JSONArray(this) }.getOrDefault(JSONArray())

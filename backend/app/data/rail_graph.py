@@ -8,6 +8,7 @@ from __future__ import annotations
 import collections
 import heapq
 import logging
+import math
 import os
 import sqlite3
 import threading
@@ -143,7 +144,9 @@ def _load_graph(db_path: Path | None = None) -> _LoadedGraph | None:
                     g.station_nodes[station] = node_id
                     norm = _norm_station(station)
                     g.station_nodes.setdefault(norm, node_id)
-                    tc = (telecode or "").strip().upper() or tc_map.get(station) or tc_map.get(norm) or ""
+                    tc = (telecode or "").strip().upper()
+                    if len(tc) != 3 or not tc.isascii() or not tc.isalpha():
+                        tc = tc_map.get(station) or tc_map.get(norm) or ""
                     if tc:
                         g.node_telecode[node_id] = tc
 
@@ -152,6 +155,8 @@ def _load_graph(db_path: Path | None = None) -> _LoadedGraph | None:
             ):
                 g.edge_count += 1
                 d = float(dist_km)
+                if not math.isfinite(d) or d < 0:
+                    continue
                 ln = line_name or ""
                 hs = int(highspeed or 0)
                 fr = int(is_freight or 0)
@@ -203,7 +208,11 @@ def shortest_route(
     prefer_highspeed: bool = False,
     db_path: Path | None = None,
 ) -> dict | None:
-    """Compute offline shortest railway route between two stations.
+    """Minimize kilometers over the local graph excluding known freight-only edges.
+
+    Freight-only edges are excluded. ``prefer_highspeed`` restricts the search
+    to high-speed edges plus short station connectors when explicitly requested.
+    There are no hidden line-change or track-class penalties in the distance.
 
     Returns a dict compatible with `RailLineTool` (`rows`, `lines`, `total_km`,
     `from_station`, `to_station`), or `None` if unavailable/unreachable.
@@ -222,64 +231,42 @@ def shortest_route(
     if src_id == dst_id:
         return None
 
-    # Include the last named line: arrivals on different lines can pay different
-    # penalties on the next edge, even at the same node and track class.
-    # Adding modest penalties prevents jumping onto freight spurs or hopping off trunk lines.
-    State = tuple[int, int, str]  # node, track class (-1=init, 0=conv, 1=hsr), last line
-    start_state: State = (src_id, -1, "")
-    best_cost: dict[State, float] = {start_state: 0.0}
-    prev: dict[State, tuple[State, float, str, int]] = {}
-    pq: list[tuple[float, float, int, int, str]] = [(0.0, 0.0, src_id, -1, "")]
-
-    goal_state: State | None = None
+    best_km: dict[int, float] = {src_id: 0.0}
+    prev: dict[int, tuple[int, float, str]] = {}
+    pq: list[tuple[float, int]] = [(0.0, src_id)]
+    reached = False
 
     while pq:
-        cost, real_km, u, u_cls, u_line = heapq.heappop(pq)
-        state = (u, u_cls, u_line)
-        if cost > best_cost.get(state, 1e18):
+        distance, u = heapq.heappop(pq)
+        if distance > best_km.get(u, math.inf):
             continue
         if u == dst_id:
-            goal_state = state
+            reached = True
             break
 
         for v, dist_km, line_name, hs, is_freight in g.adj.get(u, ()):
             # Virtual station hub connectors have empty line_name and tiny dist_km
             is_connector = (not line_name) and (dist_km <= 0.25) and (u in g.node_station or v in g.node_station)
-            v_cls = u_cls if is_connector else hs
-
-            step_cost = dist_km
             if is_freight:
-                # Strongly avoid freight-only branches unless no passenger track exists
-                step_cost = dist_km * 4.0 + 35.0
-            elif prefer_highspeed and not is_connector and hs == 0:
-                step_cost = dist_km * 1.25
+                continue
+            if prefer_highspeed and not is_connector and not hs:
+                continue
+            candidate = distance + dist_km
+            if candidate < best_km.get(v, math.inf):
+                best_km[v] = candidate
+                prev[v] = (u, dist_km, line_name)
+                heapq.heappush(pq, (candidate, v))
 
-            # Penalize switching between HSR and conventional mid-journey
-            if u_cls != -1 and v_cls != -1 and v_cls != u_cls:
-                step_cost += 12.0
-
-            # Small penalty for line-name switch to keep trunk routes clean
-            if u_line and line_name and line_name != u_line:
-                step_cost += 3.0
-
-            next_line = line_name if line_name else u_line
-            ncost = cost + step_cost
-            nstate = (v, v_cls, next_line)
-            if ncost < best_cost.get(nstate, 1e18):
-                best_cost[nstate] = ncost
-                prev[nstate] = (state, dist_km, line_name, hs)
-                heapq.heappush(pq, (ncost, real_km + dist_km, v, v_cls, next_line))
-
-    if goal_state is None:
+    if not reached:
         return None
 
     # Reconstruct raw edge sequence: list of (u_node, v_node, dist_km, line_name)
     edges: list[tuple[int, int, float, str]] = []
-    cur = goal_state
-    while cur != start_state:
-        p_state, d_km, ln, _hs = prev[cur]
-        edges.append((p_state[0], cur[0], d_km, ln))
-        cur = p_state
+    cur = dst_id
+    while cur != src_id:
+        parent, d_km, ln = prev[cur]
+        edges.append((parent, cur, d_km, ln))
+        cur = parent
     edges.reverse()
 
     # Aggregate into station-to-station rows matching RailLineTool's contract
@@ -342,9 +329,9 @@ def shortest_route(
 
     # Deduplicate consecutive identical line names
     lines: list[str] = []
-    for r in rows:
-        if r["line"] and (not lines or lines[-1] != r["line"]):
-            lines.append(r["line"])
+    for _u, _v, _distance, line in edges:
+        if line and (not lines or lines[-1] != line):
+            lines.append(line)
 
     return {
         "from_station": src_name,

@@ -127,8 +127,9 @@ def _rail_route(receipts: list[dict]) -> dict:
     confidence = bool(data.get('total_km_confident'))
     if total is None and nodes and nodes[-1].get('cumulative_confirmed'):
         total, confidence = nodes[-1]['cumulative_km'], True
-    card.update(mode=mode, mileage_basis='passenger_tariff_route',
-                mode_label='最短径路（可能经过高速线）' if mode == 'shortest' else '指定线路径路',
+    mileage_basis = data.get('mileage_basis') or ('osm_track_geometry' if data.get('source') in {'local_osm_graph', 'local_osm_dict'} else 'passenger_tariff_route')
+    card.update(mode=mode, mileage_basis=mileage_basis,
+                mode_label='铁路最短径路' if mode == 'shortest' else '指定线路径路',
                 from_station=data.get('from_station') or context.get('from_station'),
                 to_station=data.get('to_station') or context.get('to_station'),
                 line_name=data.get('line') or context.get('line'), total_km=total, total_km_confident=confidence,
@@ -198,7 +199,26 @@ def _photo_spots(receipts: list[dict]) -> list[dict]:
     }]
 
 
+def _data_export(receipt: dict) -> dict:
+    data = receipt.get('data')
+    if receipt.get('status') != 'ok' or not isinstance(data, dict):
+        empty = receipt.get('status') == 'empty'
+        card = _receipt_base('empty' if empty else 'error', [receipt])
+        card.update(tool='local_data_export', message=receipt.get('error') or receipt.get('note')
+                    or ('未筛出符合条件的记录' if empty else '本地数据导出失败'))
+        return card
+    card = _receipt_base('data_export', [receipt])
+    for key in ('dataset', 'label', 'format', 'mime', 'filename', 'size_bytes',
+                'total_matched', 'exported_rows', 'truncated', 'columns', 'preview_rows',
+                'query_params', 'inline_content'):
+        if key in data:
+            card[key] = deepcopy(data[key])
+    return card
+
+
 def project(name: str, receipts: list[dict]) -> list[dict]:
+    if name == 'local_data_export':
+        return [_data_export(receipt) for receipt in receipts]
     if name == 'photo_spot_search':
         return _photo_spots(receipts)
     if name == 'station_screen':

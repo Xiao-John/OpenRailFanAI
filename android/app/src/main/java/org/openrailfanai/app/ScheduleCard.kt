@@ -129,6 +129,7 @@ fun DisplayResultCard(
         is RailCodeAliasDisplay -> RailCodeAliasCard(result.value, onQueryTrain = onFollowup, modifier = modifier)
         is StationScreenDisplay -> StationScreenCard(result.value, onTrainTap = onTrainTap, modifier = modifier)
         is RailRouteDisplay -> RailRouteCard(result.value, modifier = modifier)
+        is DataExportDisplay -> DataExportCard(JSONObject(result.snapshotJson), memoryBaseUrl, modifier)
         is RailLogSummaryDisplay -> RailLogSummaryCard(result.value, onTrainTap = onTrainTap, modifier = modifier)
         is RailLogDraftDisplay -> RailLogDraftCard(result.value, onConfirmSave = onSaveRailLogEntry, modifier = modifier)
         is SpottingWindowDisplay -> SpottingWindowCard(result.value, onTrainTap = onTrainTap, modifier = modifier)

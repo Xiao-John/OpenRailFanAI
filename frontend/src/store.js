@@ -47,7 +47,7 @@ const MAX_SOURCES = 20;         // 单条来源数上限
 
 const LS_FALLBACK = typeof localStorage !== "undefined" ? localStorage : null;
 
-/** 原生文件后端：整份状态一个 JSON 文档，读一次、写整份。 */
+/** 原生文件后端：缓存读取，合并本次实际修改的键。 */
 function nativeBackend() {
   let doc = {};
   try {
@@ -62,31 +62,40 @@ function nativeBackend() {
   // 首次启用原生存储时，把当前源里已有的数据搬过来。
   // 这是**最后的机会**：旧版本的数据躺在某个固定端口的 localStorage 里，
   // 升级后想找回它就得靠运气，所以只要原生侧还是空的就搬一次。
+  const changed = new Set();
   if (!Object.keys(doc).length && LS_FALLBACK) {
     for (const k of [LS_CONVS, LS_CURRENT, LS_THEME, LS_LLM]) {
       const v = LS_FALLBACK.getItem(k);
-      if (v != null) doc[k] = v;
+      if (v != null) { doc[k] = v; changed.add(k); }
     }
     LS_FALLBACK.removeItem(LS_TOTAL_STALE);      // 反正是死键，顺手清掉
   }
 
   let timer = null;
-  let dirty = false;
   const flush = () => {
     if (timer) {
       clearTimeout(timer);
       timer = null;
     }
-    if (!dirty) return;
-    dirty = false;
+    if (!changed.size) return;
     try {
-      native.writeState(JSON.stringify(doc));
+      const patch = Object.fromEntries([...changed].map(k => [k, k in doc ? doc[k] : null]));
+      if (native.statePatchAvailable) {
+        if (!native.applyStatePatch(JSON.stringify(patch))) throw new Error("原生状态合并失败");
+      } else {
+        const latest = JSON.parse(native.readState() || "{}");
+        for (const [key, value] of Object.entries(patch)) {
+          if (value === null) delete latest[key]; else latest[key] = value;
+        }
+        native.writeState(JSON.stringify(latest));
+      }
+      changed.clear();
     } catch (e) {
       console.warn("[store] 状态写盘失败", e);
     }
   };
-  const touch = () => {
-    dirty = true;
+  const touch = (key) => {
+    changed.add(key);
     // 桥是同步调用、会阻塞 JS 线程，而一次问答会触发十几次 save()。
     // 所以做合并：250ms 内的多次写入只落一次盘；页面隐藏/卸载时立即补写（见文件末尾）。
     if (!timer) timer = setTimeout(flush, 250);
@@ -97,11 +106,11 @@ function nativeBackend() {
     getItem: (k) => (k in doc ? doc[k] : null),
     setItem: (k, v) => {
       doc[k] = String(v);
-      touch();
+      touch(k);
     },
     removeItem: (k) => {
       delete doc[k];
-      touch();
+      touch(k);
     },
     flushNow: flush,
     /** 供测试用：不经过合并直接落盘。 */

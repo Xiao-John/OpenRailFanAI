@@ -108,14 +108,16 @@ class Store(AdvancedStore):
         self.path.parent.mkdir(parents=True, exist_ok=True)
         with self.connection() as db:
             version = db.execute('PRAGMA user_version').fetchone()[0]
-            if version == 3:
+            if version == 4:
                 return
-            if version not in (0, 1, 2):
+            if version not in (0, 1, 2, 3):
                 raise ValueError('记忆数据库版本不受支持')
             # Recheck after taking the writer lock: requests can open the same
             # older database concurrently during its first use after an upgrade.
             db.execute('BEGIN IMMEDIATE')
             version = db.execute('PRAGMA user_version').fetchone()[0]
+            if version == 4:
+                return
             if version == 0:
                 for statement in (
                     'CREATE TABLE settings (id INTEGER PRIMARY KEY CHECK(id=1), enabled INTEGER NOT NULL, revision INTEGER NOT NULL, advanced_enabled INTEGER NOT NULL DEFAULT 0)',
@@ -135,7 +137,8 @@ class Store(AdvancedStore):
                 db.execute('ALTER TABLE settings ADD COLUMN cross_session_enabled INTEGER NOT NULL DEFAULT 0')
                 db.execute('ALTER TABLE settings ADD COLUMN generation INTEGER NOT NULL DEFAULT 0')
                 install_advanced(db)
-                db.execute('PRAGMA user_version=3')
+            db.execute('CREATE TABLE memory_source_epochs (session_id TEXT NOT NULL, source_id TEXT NOT NULL, epoch INTEGER NOT NULL, PRIMARY KEY(session_id,source_id))')
+            db.execute('PRAGMA user_version=4')
 
     @contextmanager
     def connection(self):
@@ -162,6 +165,50 @@ class Store(AdvancedStore):
     def settings(self):
         with self.connection() as db:
             return self._settings(db)
+
+    def context_settings(self):
+        """Request-only invalidation state; public settings keep their contract."""
+        with self.connection() as db:
+            db.execute('BEGIN')
+            return {**self._settings(db), '_generation': db.execute('SELECT generation FROM settings WHERE id=1').fetchone()[0]}
+
+    @staticmethod
+    def _source_guard(db, session_id, source_id):
+        row = db.execute('SELECT epoch FROM memory_source_epochs WHERE session_id=? AND source_id=?', (session_id, source_id)).fetchone()
+        return {'generation': db.execute('SELECT generation FROM settings WHERE id=1').fetchone()[0],
+                'epoch': row['epoch'] if row else 0}
+
+    def source_guard(self, session_id, source_id):
+        session(session_id)
+        session(source_id)
+        with self.connection() as db:
+            db.execute('BEGIN')
+            return self._source_guard(db, session_id, source_id)
+
+    def context_current(self, snapshot, records, session_id=None):
+        """Check access revocation and only the records actually disclosed."""
+        with self.connection() as db:
+            db.execute('BEGIN')
+            settings = self._settings(db)
+            generation = db.execute('SELECT generation FROM settings WHERE id=1').fetchone()[0]
+            if settings['enabled'] != snapshot['enabled'] or generation != snapshot['_generation']:
+                return False
+            source = snapshot.get('_source')
+            if source and self._source_guard(db, source['session_id'], source['source_id']) != source['guard']:
+                return False
+            if snapshot.get('cross_session_enabled') and not settings['cross_session_enabled']:
+                return False
+            instant = now()
+            for record in records:
+                row = db.execute('SELECT * FROM records WHERE id=?', (record['id'],)).fetchone()
+                if row is None or row['revision'] != record['revision']:
+                    return False
+                current = self._record(row)
+                if (not self._visible(current, session_id) or current['archived']
+                        or (current['valid_from'] and current['valid_from'] > instant)
+                        or (current['expires_at'] and current['expires_at'] <= instant)):
+                    return False
+            return True
 
     def set_enabled(self, enabled):
         return self.set_settings(enabled=enabled)
@@ -215,7 +262,7 @@ class Store(AdvancedStore):
             revision = self._settings(db)['revision']
         return {'records': [r for r in records if self._visible(r, session_id) and (include_archived or not r['archived'])], 'revision': revision}
 
-    def retrieve(self, query, session_id=None, limit=8, char_budget=4000, exclude_ids=None):
+    def retrieve(self, query, session_id=None, limit=8, char_budget=4000, exclude_ids=None, *, context_snapshot=False):
         if exclude_ids is not None and (not isinstance(exclude_ids, list) or len(exclude_ids) > 256 or any(not isinstance(v, str) for v in exclude_ids)):
             raise ValueError('排除记录列表无效')
         excluded = set(exclude_ids or [])
@@ -226,6 +273,8 @@ class Store(AdvancedStore):
             db.execute('BEGIN')
             settings = self._settings(db)
             result = {**settings, 'records': [], 'refs': [], 'matched_reasons': [], 'truncated': False}
+            if context_snapshot:
+                result['_generation'] = db.execute('SELECT generation FROM settings WHERE id=1').fetchone()[0]
             if not settings['enabled'] or not requested:
                 return result
             placeholders = ','.join('?' for _ in requested)

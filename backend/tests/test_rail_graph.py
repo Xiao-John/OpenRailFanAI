@@ -5,6 +5,7 @@ import asyncio
 import sqlite3
 import tempfile
 from pathlib import Path
+from unittest.mock import patch
 
 from app.data import rail_graph
 from app.tools import rail_line as rl
@@ -83,7 +84,7 @@ def test_shortest_route_avoids_freight_and_computes_mileage():
         assert res["route"][-1]["telecode"] == "AOH"
 
 
-def test_shortest_route_keeps_arrivals_on_different_lines():
+def test_shortest_route_minimizes_kilometers_across_line_changes():
     with tempfile.TemporaryDirectory() as td:
         db = Path(td) / "dict.db"
         conn = sqlite3.connect(str(db))
@@ -106,13 +107,47 @@ def test_shortest_route_keeps_arrivals_on_different_lines():
         finally:
             conn.close()
 
-        # Red reaches J more cheaply, but switching to Blue at J adds 3.
-        # Staying on Blue has weighted cost 3 instead of 5.
+        # A line switch must not hide the physically shortest 2 km route.
         result = rail_graph.shortest_route("A", "B", db_path=db)
         assert result is not None
-        assert [row["station"] for row in result["route"]] == ["A", "K", "J", "B"]
-        assert result["lines"] == ["Blue"]
-        assert result["total_km"] == 3.0
+        assert [row["station"] for row in result["route"]] == ["A", "J", "B"]
+        assert result["lines"] == ["Red", "Blue"]
+        assert result["total_km"] == 2.0
+
+
+def test_shortest_route_excludes_freight_only_and_invalid_edges():
+    with tempfile.TemporaryDirectory() as td:
+        db = Path(td) / "dict.db"
+        _build_fixture_db(db)
+        with sqlite3.connect(db) as conn:
+            conn.execute("DELETE FROM rail_graph_edge WHERE v = -3 AND is_freight = 0")
+            conn.execute("INSERT INTO rail_graph_edge VALUES (-1, -3, -1, 'invalid', 0, 0, 0)")
+        assert rail_graph.shortest_route("北京南", "上海虹桥", db_path=db) is None
+
+
+def test_station_telecode_rejects_malformed_source_value():
+    with tempfile.TemporaryDirectory() as td:
+        db = Path(td) / "dict.db"
+        _build_fixture_db(db)
+        with sqlite3.connect(db) as conn:
+            conn.execute("UPDATE rail_graph_node SET telecode = '-VNP' WHERE station = '北京南'")
+        with patch.object(rail_graph, "_telecode_lookup", return_value={"北京南": "VNP"}):
+            result = rail_graph.shortest_route("北京南", "济南西", db_path=db)
+        assert result is not None
+        assert result["route"][0]["telecode"] == "VNP"
+
+
+def test_shortest_route_keeps_line_changes_between_station_nodes():
+    with tempfile.TemporaryDirectory() as td:
+        db = Path(td) / "dict.db"
+        with sqlite3.connect(db) as conn:
+            conn.executescript(rail_graph.SCHEMA)
+            conn.executemany("INSERT INTO rail_graph_node VALUES (?, 0, 0, ?, NULL)", [(1, "A"), (2, None), (3, "B")])
+            conn.executemany("INSERT INTO rail_graph_edge VALUES (?, ?, ?, ?, 0, 0, 0)", [(1, 2, 1, "短联络线"), (2, 3, 9, "干线")])
+        result = rail_graph.shortest_route("A", "B", db_path=db)
+        assert result is not None
+        assert result["lines"] == ["短联络线", "干线"]
+        assert result["total_km"] == 10
 
 
 def test_station_suffix_normalization():
@@ -161,6 +196,7 @@ def test_rail_line_tool_uses_local_graph():
 
         assert res.ok, res.error
         assert res.data["source"] == "local_osm_graph"
+        assert res.data["mileage_basis"] == "osm_track_geometry"
         assert res.data["lines"] == ["京沪高速线"]
         assert abs(res.data["total_km"] - 1318.0) < 0.2
         assert "local://dict.db/rail_graph" in res.sources
@@ -168,7 +204,10 @@ def test_rail_line_tool_uses_local_graph():
 
 if __name__ == "__main__":
     test_shortest_route_avoids_freight_and_computes_mileage()
-    test_shortest_route_keeps_arrivals_on_different_lines()
+    test_shortest_route_minimizes_kilometers_across_line_changes()
+    test_shortest_route_excludes_freight_only_and_invalid_edges()
+    test_station_telecode_rejects_malformed_source_value()
+    test_shortest_route_keeps_line_changes_between_station_nodes()
     test_station_suffix_normalization()
     test_local_line_stations_slice_and_reverse()
     test_rail_line_tool_uses_local_graph()

@@ -286,6 +286,7 @@ class RailLineStationsTool(Tool):
                     "stations": local["stations"],
                     "route": local["route"],
                     "source": "local_osm_dict",
+                    "mileage_basis": "osm_track_geometry",
                 }
                 _LINE_CACHE[cache_key] = (now, payload)
                 return self._to_result(payload, line_raw, cached=False, local=True)
@@ -455,7 +456,7 @@ class RailLineTool(Tool):
                         + f"{r['raw_mileage']}"
                         for i, r in enumerate(rows)
                     ]
-                    note = "本地离线全国铁路拓扑图（OpenStreetMap + GTFS）计算；里程为轨道几何里程，供参考"
+                    note = "按本地轨网公里最短计算，排除标记为仅货运的轨道；可经过普速及高速线。OpenStreetMap + GTFS 几何里程含站场连接估算，受轨网覆盖限制；途经节点不代表列车停站或可售乘车方案"
                     if used != (from_st, to_st):
                         note += f"；站名已规范化为 {used[0]}→{used[1]}"
                     return ToolResult(
@@ -474,6 +475,7 @@ class RailLineTool(Tool):
                             "lines": lines,
                             "route": rows,
                             "source": "local_osm_graph",
+                            "mileage_basis": "osm_track_geometry",
                         },
                         text=summary + "\n\n里程明细：\n" + "\n".join(detail_lines),
                         sources=["local://dict.db/rail_graph"],

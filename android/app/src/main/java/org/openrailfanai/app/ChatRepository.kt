@@ -67,6 +67,7 @@ class ChatRepository(private val baseUrl: String, context: Context? = null) {
         val answer = StringBuilder()
         val thinking = StringBuilder()
         var error: String? = null
+        var receivedDone = false
         var intent: String? = null
         var sources: List<String> = emptyList()
         var results: List<DisplayResult> = emptyList()
@@ -137,6 +138,7 @@ class ChatRepository(private val baseUrl: String, context: Context? = null) {
                         "replace" -> { answer.setLength(0); answer.append(event.optString("text")) }
                         "error" -> error = event.optString("message").takeIf(String::isNotBlank)
                         "done" -> {
+                            receivedDone = true
                             if (event.has("answer") && !event.isNull("answer")) {
                                 answer.setLength(0)
                                 answer.append(event.optString("answer"))
@@ -175,6 +177,11 @@ class ChatRepository(private val baseUrl: String, context: Context? = null) {
                     }
                     onEvent(event)
                 }
+            }
+            if (!receivedDone) {
+                error = error ?: "回复传输提前结束，已保留收到的内容，请重试。"
+                results = streamedResults.map { it.second }
+                displayResultsJson = JSONArray().also { arr -> streamedResultsRaw.forEach { arr.put(it.second) } }.toString()
             }
             val photoSpotJson = if (intent == "photo_spot" && error == null && results.isEmpty() && planner != "agent_v2" && !Thread.currentThread().isInterrupted) {
                 PhotoSpotRepository(baseUrl).snapshot(photoScope(slots), sources).toString()

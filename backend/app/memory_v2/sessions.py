@@ -42,8 +42,8 @@ def snapshot():
             raise ValueError()
     except (OSError, UnicodeError, json.JSONDecodeError, AttributeError, ValueError):
         raise ValueError('无法读取本机已保存的会话记录') from None
-    if stamp() != before:
-        raise Conflict('会话记录已变更，请重新读取')
+    # An atomic replacement may update unrelated settings while this descriptor
+    # is read. Validate only disclosed session contents at publication time.
     result = []
     for row in rows:
         if not isinstance(row, dict) or not isinstance(row.get('id'), str):
@@ -64,6 +64,22 @@ def snapshot():
         result.append({'session_id': row['id'], 'title': str(row.get('title', '未命名对话'))[:160],
                        'created_at': row.get('createdAt'), 'updated_at': row.get('updatedAt'), 'messages': messages})
     return result, before
+
+
+def fingerprints(rows, identifiers):
+    selected = set(identifiers)
+    return {row['session_id']: sha256(json.dumps(row, ensure_ascii=False, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
+            for row in rows if row['session_id'] in selected}
+
+
+def still_current(revisions):
+    if not revisions:
+        return True
+    try:
+        rows, _ = snapshot()
+    except (ValueError, Conflict):
+        return False
+    return fingerprints(rows, revisions) == revisions
 
 
 def search(query, *, current_session=None, limit=5):
@@ -97,7 +113,8 @@ def search(query, *, current_session=None, limit=5):
                 'message_count': len(row['messages']), 'matches': [hit for _, hit in matched[:2]],
             }))
     hits.sort(key=lambda item: (-item[0], item[1]['session_id']))
-    return {'available': revision is not None, 'sessions': [hit for _, hit in hits[:limit]], 'truncated': len(hits) > limit}, revision
+    selected = [hit for _, hit in hits[:limit]]
+    return {'available': revision is not None, 'sessions': selected, 'truncated': len(hits) > limit}, fingerprints(rows, [r['session_id'] for r in selected])
 
 
 def read(session_id, *, offset=0, char_offset=0, limit=8, char_budget=8000):
@@ -133,4 +150,4 @@ def read(session_id, *, offset=0, char_offset=0, limit=8, char_budget=8000):
         'messages': selected, 'message_count': len(messages), 'truncated': index < len(messages),
         'next_offset': index if index < len(messages) else None, 'next_char_offset': position,
         'meaning': 'original_saved_session_text',
-    }, revision
+    }, fingerprints(rows, [session_id])

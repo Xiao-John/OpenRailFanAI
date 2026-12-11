@@ -264,7 +264,7 @@ data class RailRouteSegment(
     val lineName: String,
     val fromStation: String? = null,
     val toStation: String? = null,
-    val distanceKm: Int? = null,
+    val distanceKm: Double? = null,
     val stations: List<String> = emptyList(),
 )
 
@@ -275,7 +275,7 @@ data class RailRouteResult(
     val mode: String, // "shortest" | "designated"
     val modeLabel: String?,
     val lineName: String?,
-    val totalDistanceKm: Int?,
+    val totalDistanceKm: Double?,
     val segments: List<RailRouteSegment>,
     val stations: List<String>,
     val sources: List<String>,
@@ -451,6 +451,7 @@ data class TransferPlanDisplay(val value: TransferPlanResult) : DisplayResult
 data class MemoryCandidatesDisplay(val value: MemoryCandidateResult) : DisplayResult
 data class MemoryResultsDisplay(val value: MemorySearchResult) : DisplayResult
 data class PhotoSpotsDisplay(val snapshotJson: String) : DisplayResult
+data class DataExportDisplay(val snapshotJson: String) : DisplayResult
 
 data class ChatStreamOutcome(
     val answer: String,
@@ -530,6 +531,7 @@ object DisplayResultParser {
             "rail_code_alias" -> RailCodeAliasDisplay(aliasCard(item))
             "station_screen" -> StationScreenDisplay(stationScreen(item))
             "rail_route" -> RailRouteDisplay(railRoute(item))
+            "data_export" -> DataExportDisplay(item.toString())
             "raillog_summary" -> RailLogSummaryDisplay(railLogSummary(item))
             "raillog_draft" -> RailLogDraftDisplay(railLogDraft(item))
             "spotting_window" -> SpottingWindowDisplay(spottingWindow(item))
@@ -636,31 +638,48 @@ object DisplayResultParser {
     }
 
     internal fun railRoute(item: JSONObject): RailRouteResult {
-        val segments = item.optJSONArray("segments").objectArray().mapNotNull { seg ->
+        fun JSONObject.kilometers(vararg keys: String): Double? = keys.firstNotNullOfOrNull { key ->
+            if (has(key) && !isNull(key)) optDouble(key, Double.NaN).takeIf { it.isFinite() && it >= 0 } else null
+        }
+        val nodes = item.optJSONArray("nodes").objectArray().filter { !it.string("station").isNullOrBlank() }
+        val stations = item.stringArray("stations").ifEmpty { nodes.mapNotNull { it.string("station") } }
+        val legacySegments = item.optJSONArray("segments").objectArray().mapNotNull { seg ->
             val name = seg.string("line_name") ?: seg.string("name") ?: return@mapNotNull null
             RailRouteSegment(
                 lineName = name,
                 fromStation = seg.string("from_station") ?: seg.string("start"),
                 toStation = seg.string("to_station") ?: seg.string("end"),
-                distanceKm = if (seg.has("distance_km") && !seg.isNull("distance_km")) seg.optInt("distance_km") else null,
+                distanceKm = seg.kilometers("distance_km"),
                 stations = seg.stringArray("stations"),
             )
         }
+        // V2 cards carry ordered topology nodes; the incoming line and distance
+        // belong to the edge ending at each node. Keep every station visible.
+        val segments = legacySegments.ifEmpty {
+            nodes.zipWithNext { from, to ->
+                RailRouteSegment(
+                    lineName = to.string("line") ?: item.string("line_name") ?: "未命名线路",
+                    fromStation = from.string("station"),
+                    toStation = to.string("station"),
+                    distanceKm = to.kilometers("segment_km"),
+                    stations = listOfNotNull(from.string("station"), to.string("station")),
+                )
+            }
+        }
         val mode = item.string("mode") ?: "shortest"
         return RailRouteResult(
-            status = item.optString("status", if (segments.isNotEmpty() || item.stringArray("stations").isNotEmpty()) "success" else "empty"),
+            status = item.optString("status", if (segments.isNotEmpty() || stations.isNotEmpty()) "success" else "empty"),
             fromStation = item.string("from_station") ?: item.string("origin"),
             toStation = item.string("to_station") ?: item.string("destination"),
             mode = mode,
-            modeLabel = item.string("mode_label") ?: if (mode == "designated") "既有线指定径路" else "高铁最短径路",
+            modeLabel = item.string("mode_label") ?: if (mode == "designated") "指定线路径路" else "铁路最短径路",
             lineName = item.string("line_name"),
-            totalDistanceKm = if (item.has("total_distance_km") && !item.isNull("total_distance_km")) item.optInt("total_distance_km")
-                else if (item.has("distance_km") && !item.isNull("distance_km")) item.optInt("distance_km") else null,
+            totalDistanceKm = item.kilometers("total_km", "total_distance_km", "distance_km"),
             segments = segments,
-            stations = item.stringArray("stations"),
+            stations = stations,
             sources = item.stringArray("sources"),
             note = item.string("note"),
-            error = item.string("error"),
+            error = item.string("error") ?: item.stringArray("errors").joinToString("；").takeIf(String::isNotBlank),
         )
     }
 

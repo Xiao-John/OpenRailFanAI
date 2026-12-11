@@ -55,21 +55,36 @@ def _local_access(request):
     return True
 
 
-def _memory_scope(req, request):
+def _memory_scope(req, request, source_guard=None):
     if req.memory_mode == "off":
         return memory_request(None)
     if os.environ.get("APP_VARIANT", "main").lower() == "lm":
         raise HTTPException(422, "此版本未提供本机记忆服务")
     if not _local_access(request):
         raise HTTPException(403, "本机记忆仅允许本机同源请求")
-    return memory_request(req.message, req.session_id, req.memory_exclude_ids, req.memory_source_id)
+    return memory_request(req.message, req.session_id, req.memory_exclude_ids, req.memory_source_id, source_guard)
+
+
+async def _capture_memory_guard(req, request):
+    _memory_scope(req, request)  # Authorization precedes any local store access.
+    if req.memory_mode == 'off' or not req.session_id:
+        return None
+    def read():
+        from app.memory_v2.store import get_store
+        from app.memory_v2.advanced_store import digest
+        return get_store().source_guard(req.session_id, req.memory_source_id or digest(req.session_id + '\n' + req.message))
+    try:
+        return await asyncio.to_thread(read)
+    except ValueError as exc:
+        raise HTTPException(422, detail=str(exc)) from None
 
 
 @router.post("/chat", response_model=None)
 async def chat(req: ChatRequest, request: Request = None) -> dict:
     """Collect the same runtime used by SSE, retaining the complete done contract."""
     _log.info("chat(block) session=%s", _safe_label(req.session_id))
-    with _memory_scope(req, request), local_capabilities(_local_access(request)), profile_scope(_local_access(request)), personality_scope(_local_access(request)):
+    source_guard = await _capture_memory_guard(req, request)
+    with _memory_scope(req, request, source_guard), local_capabilities(_local_access(request)), profile_scope(_local_access(request)), personality_scope(_local_access(request)):
         result = await _runtime().run(req.message, **_arguments(req))
     return result.dict() if hasattr(result, "dict") else result
 
@@ -81,7 +96,7 @@ def _sse_encode(event: dict) -> str:
 @router.post("/chat/stream")
 async def chat_stream(req: ChatRequest, request: Request) -> StreamingResponse:
     _log.info("chat(stream) session=%s", _safe_label(req.session_id))
-    _memory_scope(req, request)  # Validate local-only selection before starting SSE.
+    source_guard = await _capture_memory_guard(req, request)
 
     async def gen():
         identity_state = {}
@@ -107,7 +122,7 @@ async def chat_stream(req: ChatRequest, request: Request) -> StreamingResponse:
             while True:
                 try:
                     # Context is copied into the runtime's request task on first iteration.
-                    with _memory_scope(req, request), local_capabilities(_local_access(request)), profile_scope(_local_access(request), identity_state), personality_scope(_local_access(request), personality_state):
+                    with _memory_scope(req, request, source_guard), local_capabilities(_local_access(request)), profile_scope(_local_access(request), identity_state), personality_scope(_local_access(request), personality_state):
                         event = await stream.__anext__()
                 except StopAsyncIteration:
                     break

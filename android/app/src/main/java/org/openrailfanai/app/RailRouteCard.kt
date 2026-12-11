@@ -33,6 +33,8 @@ import androidx.compose.ui.unit.dp
 private const val ROUTE_SEGMENTS_COLLAPSE_LIMIT = 8
 private const val ROUTE_STATIONS_COLLAPSE_LIMIT = 10
 
+internal fun formatRailRouteKm(value: Double): String = value.toBigDecimal().stripTrailingZeros().toPlainString()
+
 @Composable
 fun RailRouteCard(
     value: RailRouteResult,
@@ -92,7 +94,7 @@ fun RailRouteCard(
                 }
                 value.totalDistanceKm?.let { km ->
                     RailStat(
-                        value = "$km km",
+                        value = "${formatRailRouteKm(km)} km",
                         label = "总里程",
                         valueColor = trackColor,
                         modifier = Modifier.testTag("rail-route-distance"),
@@ -103,8 +105,8 @@ fun RailRouteCard(
             // Mode switcher as segmented chips
             if (onSwitchMode != null) {
                 val modes = listOf(
-                    Triple("shortest", "高铁最短径路", "zap"),
-                    Triple("designated", "既有线指定径路", "track"),
+                    Triple("shortest", "铁路最短径路", "route"),
+                    Triple("designated", "指定线路径路", "track"),
                 )
                 Row(
                     modifier = Modifier
@@ -304,7 +306,7 @@ private fun RailRouteSegmentRow(
         }
         segment.distanceKm?.let { km ->
             BasicText(
-                text = "$km km",
+                text = "${formatRailRouteKm(km)} km",
                 style = RailTheme.tabularStyle(RailTheme.inkPrimary, sizeSp = 14f, weight = FontWeight.SemiBold),
             )
         }

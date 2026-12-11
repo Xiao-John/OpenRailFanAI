@@ -78,6 +78,11 @@ class Undo(Consent):
     session_id: Optional[StrictStr] = None
 
 
+class SourceRetraction(StrictModel):
+    session_id: constr(strict=True, min_length=1, max_length=128)
+    source_ids: List[constr(strict=True, min_length=1, max_length=128)] = Field(..., max_items=120)
+
+
 class AutomaticRun(ChatRequest):
     message: str = '整理待处理记忆'
 
@@ -154,6 +159,11 @@ async def automatic_status():
     return await invoke('auto_status')
 
 
+@router.post('/sources/retract')
+async def retract_sources(body: SourceRetraction):
+    return await invoke('retract_sources', body.session_id, body.source_ids)
+
+
 @router.post('/automatic/run')
 async def automatic_run(body: AutomaticRun):
     state = await invoke('settings')
@@ -171,14 +181,16 @@ async def undo(record_id: str, body: Undo):
 
 
 async def session_invoke(method, *args, **kwargs):
-    state = await invoke('settings')
+    state = await invoke('context_settings')
     if not state['enabled'] or not state['cross_session_enabled']:
         raise HTTPException(409, '请先开启跨对话记忆和跨对话访问')
     from app.memory_v2 import sessions
     try:
         data, revision = await asyncio.to_thread(getattr(sessions, method), *args, **kwargs)
-        latest = await invoke('settings')
-        if latest['revision'] != state['revision'] or await asyncio.to_thread(sessions.stamp) != revision:
+        latest = await invoke('context_settings')
+        if (not latest['enabled'] or not latest['cross_session_enabled']
+                or latest['_generation'] != state['_generation']
+                or not await asyncio.to_thread(sessions.still_current, revision)):
             raise HTTPException(409, '记忆设置已变更，请重新读取')
         return data
     except KeyError:

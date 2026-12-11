@@ -76,6 +76,10 @@ def candidate(value, source):
 
 
 class AdvancedStore:
+    def retract_sources(self, session_id, source_ids):
+        from .source_edits import retract_sources
+        return retract_sources(self, session_id, source_ids)
+
     @staticmethod
     def _cancel_jobs(db):
         db.execute('UPDATE settings SET generation=generation+1 WHERE id=1')
@@ -87,7 +91,7 @@ class AdvancedStore:
         db.execute('DELETE FROM memory_evidence WHERE record_id=?', (record_id,))
         db.execute('DELETE FROM memory_changes WHERE record_id=?', (record_id,))
 
-    def enqueue_auto(self, session_id, source_id, text):
+    def enqueue_auto(self, session_id, source_id, text, *, expected_source=None):
         from .store import session, now
         session(session_id)
         session(source_id)
@@ -96,42 +100,27 @@ class AdvancedStore:
         accepted = eligible(text)
         with self.connection() as db:
             db.execute('BEGIN IMMEDIATE')
+            if expected_source is not None and self._source_guard(db, session_id, source_id) != expected_source:
+                return None
             state = self._settings(db)
             if not state['enabled'] or not state['advanced_enabled']:
                 return None
             hashed = digest(text)
-            old = db.execute('SELECT id FROM memory_jobs WHERE session_id=? AND source_id=? AND source_hash=?', (session_id, source_id, hashed)).fetchone()
+            generation = db.execute('SELECT generation FROM settings WHERE id=1').fetchone()[0]
+            old = db.execute('SELECT id,state,generation FROM memory_jobs WHERE session_id=? AND source_id=? AND source_hash=?', (session_id, source_id, hashed)).fetchone()
             latest = db.execute('SELECT source_hash FROM memory_jobs WHERE session_id=? AND source_id=? ORDER BY created_at DESC,id DESC LIMIT 1', (session_id, source_id)).fetchone()
             if not accepted and latest is None:
                 return None
-            if old and latest and latest['source_hash'] == hashed:
+            if old and old['generation'] != generation and expected_source is None:
+                return old['id']  # Unguarded callers cannot replay a cleared generation.
+            if old and old['generation'] == generation and old['state'] != 'cancelled' and latest and latest['source_hash'] == hashed:
                 return old['id']
-            # An edited message replaces its old source version. Retract only
-            # untouched automatic records derived from that exact source.
-            stale = db.execute('SELECT e.record_id,e.record_revision FROM memory_evidence e JOIN memory_jobs j ON e.job_id=j.id WHERE j.session_id=? AND j.source_id=?', (session_id, source_id)).fetchall()
-            changed = False
-            for evidence in stale:
-                row = db.execute('SELECT * FROM records WHERE id=?', (evidence['record_id'],)).fetchone()
-                db.execute('DELETE FROM memory_evidence WHERE record_id=? AND job_id IN (SELECT id FROM memory_jobs WHERE session_id=? AND source_id=?)', (evidence['record_id'], session_id, source_id))
-                changed = True
-                if row and row['revision'] == evidence['record_revision'] and json.loads(row['payload'])['source'] == 'auto_memory':
-                    if db.execute('SELECT 1 FROM memory_evidence WHERE record_id=? AND record_revision=?', (row['id'], row['revision'])).fetchone():
-                        continue
-                    previous = db.execute('SELECT * FROM memory_changes WHERE record_id=? AND record_revision=?', (row['id'], row['revision'])).fetchone()
-                    if previous and previous['previous_payload']:
-                        self._write(db, row['id'], json.loads(previous['previous_payload']), row['revision'] + 1, previous['previous_created_at'])
-                        db.execute('DELETE FROM memory_changes WHERE id=?', (previous['id'],))
-                        continue
-                    db.execute('DELETE FROM records WHERE id=?', (row['id'],))
-                    db.execute('DELETE FROM terms WHERE record_id=?', (row['id'],))
-                    self._erase_derived(db, row['id'])
-                    changed = True
-            if changed:
-                self._bump(db)
-            db.execute("UPDATE memory_jobs SET state='cancelled',source_text='',lease=NULL WHERE session_id=? AND source_id=? AND state IN ('pending','running','retry')", (session_id, source_id))
+            # Retraction and replacement are one transaction, including every
+            # source version's drafts, evidence, history and outstanding leases.
+            from .source_edits import retract_in_transaction
+            retract_in_transaction(self, db, session_id, [source_id])
             job = old['id'] if old else uuid4().hex
             instant = now()
-            generation = db.execute('SELECT generation FROM settings WHERE id=1').fetchone()[0]
             if old:
                 db.execute("UPDATE memory_jobs SET source_text=?,generation=?,state=?,attempts=0,lease=NULL,due_at=?,created_at=?,result=NULL WHERE id=?", (text if accepted else '', generation, 'pending' if accepted else 'cancelled', instant, instant, job))
             else:
@@ -204,13 +193,18 @@ class AdvancedStore:
                     continue
                 if row and previous.get('expires_at') and previous['expires_at'] <= now():
                     replace = True
-                if row and previous['text'] != fields['text'] and not replace:
+                # Source labels and tag order do not change the remembered fact;
+                # dates, scope, text and all other business fields do.
+                same = row is not None and all(
+                    (set(previous[key]) == set(fields[key]) if key == 'tags' else previous[key] == fields[key])
+                    for key in FIELDS - {'source'})
+                if row and not same and not replace:
                     draft_id = uuid4().hex
                     db.execute('INSERT INTO drafts VALUES(?,?,?,?,?,?,NULL)', (draft_id, job['session_id'], 'update', row['id'], json.dumps(fields, ensure_ascii=False), row['revision']))
                     result['drafts'].append({'draft_id': draft_id, 'session_id': job['session_id'], 'operation': 'update', 'record_id': row['id'], 'expected_revision': row['revision'], 'fields': fields, 'status': 'pending_confirmation', 'editable_fields': sorted(FIELDS)})
                     continue
                 target = row['id'] if row else uuid4().hex
-                if row and previous['text'] == fields['text']:
+                if same:
                     revision = row['revision']
                     self._bump(db)
                 else:

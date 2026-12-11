@@ -70,13 +70,19 @@ export const native = {
   platform: has("platform") ? String(call("platform") || "") : "web",
 
   // ---------- 稳定持久化（store.js 用）----------
-  // 整份状态是一个 JSON 文档，读取一次、写入整份；键名沿用 store.js 里的 LS_* 常量。
+  // 键名沿用 store.js 里的 LS_* 常量；新桥按变动键合并，旧桥保留整份写入兼容。
   readState() {
     const v = call("readState");
     return typeof v === "string" ? v : "";
   },
   writeState(json) {
     call("writeState", String(json));
+  },
+  get statePatchAvailable() {
+    return has("applyStatePatch");
+  },
+  applyStatePatch(json) {
+    return call("applyStatePatch", String(json)) === true;
   },
 
   // ---------- Key 的静态加密（Android Keystore）----------

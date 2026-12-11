@@ -1,0 +1,119 @@
+{
+  "reviewed_at": "2026-12-11T21:51:58.652559+09:00",
+  "version": "2.2.1",
+  "head": "216ee13a4f303b28d2880fa0feaaec96e995c291",
+  "scope": [
+    "Android Main",
+    "Python 3.12 backend",
+    "retained WebUI source scan"
+  ],
+  "confirmed_product_findings": [
+    "A01",
+    "A02",
+    "A03",
+    "A04",
+    "A05",
+    "A06"
+  ],
+  "conditional_findings": [
+    "R01: shared state.json concurrent component writers; UI interleaving not reproduced on device"
+  ],
+  "backend_reproductions": {
+    "cross_session_theme_change": {
+      "model_rounds": 2,
+      "error": "个人记忆已变更，本次旧记忆结果已停止发布，请重新提问。",
+      "stale": true,
+      "referenced_text_changed": false
+    },
+    "automatic_write_interrupts_chat": {
+      "error": "个人记忆已变更，本次旧记忆结果已停止发布，请重新提问。",
+      "stale": true,
+      "original_provided_records": 0,
+      "concurrent_change": "unrelated automatic preference insert"
+    },
+    "edited_message_loses_source_id": {
+      "after_edit_active_memory": "用户通常喜欢靠窗座位",
+      "visible_message": "我通常喜欢靠过道座位",
+      "conflict_drafts": 1,
+      "old_source_retained": "original-message-id"
+    },
+    "renewed_plan_expiry": {
+      "original_expiry": "2026-12-12T12:49:52.065917+00:00",
+      "requested_expiry": "2026-12-18T12:49:52.065929+00:00",
+      "actual_expiry": "2026-12-12T12:49:52.065917+00:00",
+      "returned_as_saved": true,
+      "record_revision": 1
+    }
+  },
+  "android_jvm_reproductions": {
+    "AndroidStreamAudit": {
+      "partial_sse": {
+        "phase": "COMPLETED",
+        "answer": "PARTIAL_ANSWER_WITHOUT_DONE",
+        "error": null
+      },
+      "database_export_routing": {
+        "answer": "FILE_HANDLER_ONLY",
+        "paths": [
+          "/api/agent/run"
+        ],
+        "intent": "file_tool"
+      }
+    },
+    "AndroidStorageAudit": {
+      "messages_retained": 0,
+      "attempted": 80,
+      "write_exceptions": 3,
+      "message_writes_acknowledged": 78,
+      "exception_types": [
+        "IllegalStateException",
+        "RuntimeException"
+      ]
+    }
+  },
+  "tests": {
+    "command": "LLM_MOCK=true bash backend/tests/run_all.sh --offline",
+    "suites": 102,
+    "complete_pass": 97,
+    "contains_skip": 2,
+    "environment_skip": 0,
+    "failed": 3,
+    "skipped_suites": [
+      "test_train_stops",
+      "test_station_screen"
+    ],
+    "failed_suites": {
+      "test_release_publish": "mock mapping omits git add although implementation and assertion require it",
+      "test_frontend_store": "expects plaintext browser key persistence; current policy explicitly forbids that",
+      "test_fuck_cr": "hardcoded alias count 1518; current fixture contains 1522"
+    },
+    "log": ".ai/review-20261211/offline-tests.log",
+    "log_sha256": "b8b64b5cbae8d01d18c41e3541110e8e48bb616967dc1bad04bd0c91c9ec05e3"
+  },
+  "android_compile": {
+    "command": "bash scripts/android/build.sh --offline :app:compileDebugKotlin",
+    "result": "BUILD SUCCESSFUL",
+    "runtime": "host JVM with real compiled application classes, JSON JVM library and Android API stubs",
+    "device_run": false
+  },
+  "limits": [
+    "No real-provider extraction accuracy or cost measurement",
+    "No physical Android device or emulator UI validation in this audit",
+    "Android edit-memory reproduction exercises backend with source identifiers traced statically from the actual Android edit path",
+    "Concurrent store stress uses two host threads; exact losses depend on thread scheduling",
+    "External live railway data freshness not measured"
+  ],
+  "source_sha256": {
+    "backend/app/memory_v2/context.py": "51955d022dc0e2a31eb4c3f49fa1fdc0cb6d7ae64f50df40df371c99e2fcb3e7",
+    "backend/app/memory_v2/sessions.py": "9506d3ddd2860f5c4da97e595385c90d7d49cfa34f0e4e1ac22939195fe19e8b",
+    "backend/app/memory_v2/advanced_store.py": "c2f6afdde06539ac72e0fce236f9ccf2e702ddb1ddaed39e9e20b68b6b4f3a0a",
+    "backend/app/agent_v2/runtime.py": "c459ab42bedff1c07c13eedc4c751bbdd159786239ff4cc7ecc35f2959f213b1",
+    "backend/app/agent.py": "ae1287c2652281f86b1f1d251f05f0f124636b0de78dbd27b875836ad951e42c",
+    "android/app/src/main/java/org/openrailfanai/app/ChatRepository.kt": "9f3778b800d078eae559e239524a1c4745e34012f5834e2214f045dad2d34d8d",
+    "android/app/src/main/java/org/openrailfanai/app/ChatUiState.kt": "f31d883cc6187ba954557a23259370c8b4ad5f50fb8410ba90f784460263736f",
+    "android/app/src/main/java/org/openrailfanai/app/AppAgent.kt": "7ca661cf187327e000b85373f5ba32017421539a9a5ddb538763c8fe37e2319f",
+    "android/app/src/main/java/org/openrailfanai/app/MainComposeActivity.kt": "acbf83f7513ebca38a88b227a02ea851de126191f1d69e596ef1cdea569d8e5c",
+    "android/app/src/main/java/org/openrailfanai/app/ConversationStore.kt": "c57a838d5c2114ed3b5d878bc6f3ff5ff2c27f36f0f1c390ccc8d1847e3b74fc",
+    "android/app/src/main/java/org/openrailfanai/app/MainSettingsRepository.kt": "42bec8aacf112e58eba49ec07a8d51fe7af472c547a03d7a0547bd6010544458"
+  }
+}
