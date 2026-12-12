@@ -1,6 +1,8 @@
 """Additional public datasets merged under the dictionary's SQLite write transaction."""
 from datetime import datetime, timezone
 import json
+import re
+import sys
 import uuid
 
 from app.updates.github import UpdateError
@@ -29,14 +31,61 @@ def stamp(value):
         if result.tzinfo is None:
             raise ValueError()
         return result.astimezone(timezone.utc)
-    except (ValueError, AttributeError):
+    except (ValueError, AttributeError, OverflowError):
         raise UpdateError('version', '数据集版本时间无效') from None
 
 
 def newer(incoming, existing, key):
     new = stamp(incoming.get(key))
+    if new is None:
+        return False
     old = stamp(existing.get(key))
-    return new is not None and (old is None or new > old)
+    return old is None or new > old
+
+
+MIN_STATIONS = 1000
+MAX_STATIONS = 50000
+
+
+def validate_station_rows(rows):
+    """Use the same record and size constraints for direct and packaged feeds."""
+    names, codes = set(), set()
+    for name, code, pinyin, short, num, city in rows:
+        if (not all(isinstance(field, str) for field in (name, code, pinyin, short, city))
+                or not name.strip() or len(name) > 100 or not re.fullmatch('[A-Z]{3}', code)
+                or not pinyin.isascii() or not pinyin.isalpha()
+                or not short.isascii() or not short.isalpha()
+                or type(num) is not int or not 0 <= num < 2**63
+                or name in names or code in codes):
+            raise UpdateError('feed', '站名表记录或唯一性无效')
+        names.add(name)
+        codes.add(code)
+        if len(names) > MAX_STATIONS:
+            raise UpdateError('empty_feed', '站名表记录数异常')
+    if len(names) < MIN_STATIONS:
+        raise UpdateError('empty_feed', '站名表记录数异常')
+    return len(names)
+
+
+def _station_table_changed(source, conn, incoming, existing):
+    digest = incoming.get('station_lookup_sha256')
+    if not isinstance(digest, str) or not re.fullmatch(r'[0-9a-f]{64}', digest):
+        raise UpdateError('version', '站名表缺少有效的内容版本')
+    columns = ('name', 'code', 'pinyin', 'py_short', 'num', 'city')
+    if not set(columns) <= {r[1] for r in source.execute('PRAGMA table_info(station_lookup)')}:
+        raise UpdateError('schema', '站名表缺少必要数据列')
+    query = 'SELECT ' + ','.join(columns) + ' FROM station_lookup ORDER BY name'
+    count = validate_station_rows(source.execute(query))
+    if digest != existing.get('station_lookup_sha256'):
+        return True
+    installed = conn.execute('SELECT COUNT(*) FROM station_lookup').fetchone()[0]
+    if not MIN_STATIONS <= installed <= MAX_STATIONS:
+        return True
+    # The digest identifies the original JS, which the pack does not contain.
+    # An identical digest must describe the same records at both ends.
+    if installed != count or any(tuple(a) != tuple(b) for a, b in zip(source.execute(query), conn.execute(query))):
+        raise UpdateError('version', '同一版本的站名表内容冲突')
+    return False
 
 
 def plan(source, conn, incoming, existing):
@@ -54,11 +103,27 @@ def plan(source, conn, incoming, existing):
         if newer(incoming, existing, key):
             if not set(names) <= present:
                 raise UpdateError('schema', '数据集缺少必要数据表')
+            # A time stamp alone must not let a half-built snapshot erase a
+            # working national dataset. Photo revisions can explicitly delete rows.
+            if key in ('osm_rail_graph_built_at', 'emu_archive_imported_at'):
+                for table in names:
+                    if not source.execute(f'SELECT 1 FROM {table} LIMIT 1').fetchone():
+                        raise UpdateError('empty_feed', '数据包中的轨网或车组数据集为空')
             if key == 'osm_rail_graph_built_at':
-                if source.execute('SELECT 1 FROM rail_graph_edge e LEFT JOIN rail_graph_node a ON a.node_id=e.u LEFT JOIN rail_graph_node b ON b.node_id=e.v WHERE a.node_id IS NULL OR b.node_id IS NULL OR e.dist_km<=0 LIMIT 1').fetchone():
+                if source.execute("""
+                    SELECT 1 FROM rail_graph_edge e
+                    LEFT JOIN rail_graph_node a ON a.node_id=e.u
+                    LEFT JOIN rail_graph_node b ON b.node_id=e.v
+                    WHERE a.node_id IS NULL OR b.node_id IS NULL
+                       OR typeof(e.dist_km) NOT IN ('integer','real')
+                       OR e.dist_km<=0 OR e.dist_km>? LIMIT 1
+                """, (sys.float_info.max,)).fetchone():
                     raise UpdateError('references', '轨网包含无效端点或里程')
-                if not source.execute('SELECT 1 FROM rail_graph_node LIMIT 1').fetchone():
-                    raise UpdateError('empty_feed', '轨网节点为空')
+                if not source.execute("SELECT 1 FROM rail_graph_node WHERE trim(station)<>'' LIMIT 1").fetchone():
+                    raise UpdateError('empty_feed', '轨网缺少车站节点')
+            if key == 'station_lookup_pulled_at' and not _station_table_changed(source, conn, incoming, existing):
+                meta.append((key, incoming[key]))
+                continue
             tables.extend(names)
             meta.extend((k, incoming[k]) for k in (key, *extras) if k in incoming)
     return tables, meta
@@ -95,7 +160,8 @@ def merge_details(source, conn, incoming, existing):
         if not set(cols) <= {r[1] for r in source.execute('PRAGMA table_info(line_station)')}:
             raise UpdateError('schema', '线路站序缺少必要数据列')
         # A community-sourced line owns its complete sequence.
-        conn.execute("DELETE FROM line_station WHERE region='osm'")
+        if source.execute("SELECT 1 FROM line_station WHERE region='osm' LIMIT 1").fetchone():
+            conn.execute("DELETE FROM line_station WHERE region='osm'")
         for row in source.execute('SELECT '+','.join(cols)+" FROM line_station WHERE region='osm'"):
             line = row[cols.index('line')]
             if conn.execute("SELECT 1 FROM line_station WHERE line=? AND (region IS NULL OR region!='osm') LIMIT 1", (line,)).fetchone():

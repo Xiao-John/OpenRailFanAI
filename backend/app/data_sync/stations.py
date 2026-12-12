@@ -18,7 +18,7 @@ def parse(raw):
     match = re.search(r"(?:var\s+)?station_names\s*=\s*'([^']+)'", text)
     if not match:
         raise github.UpdateError('feed', '站名表格式无效')
-    rows, names, codes = [], set(), set()
+    rows = []
     for value in match[1].split('@'):
         if not value:
             continue
@@ -26,20 +26,18 @@ def parse(raw):
         if len(parts) < 8:
             raise github.UpdateError('feed', '站名表字段不完整')
         name, code, pinyin, short, num, city = parts[1], parts[2], parts[3], parts[4], parts[5], parts[7]
-        if (not name or len(name)>100 or not re.fullmatch('[A-Z]{3}', code)
-                or not pinyin.isascii() or not pinyin.isalpha() or not short.isascii() or not short.isalpha()
-                or not num.isdigit() or name in names or code in codes):
-            raise github.UpdateError('feed', '站名表记录或唯一性无效')
-        names.add(name); codes.add(code)
+        if not re.fullmatch('[0-9]{1,19}', num):
+            raise github.UpdateError('feed', '站名表序号无效')
         rows.append((name, code, pinyin, short, int(num), city))
-    if not 1000 <= len(rows) <= 50000:
-        raise github.UpdateError('empty_feed', '站名表记录数异常')
+    datasets.validate_station_rows(rows)
     return rows
 
 
-def install(raw, path, job_id=None,guard=None):
+def install(raw, path, job_id=None, guard=None, *, fetched_at=None):
     rows = parse(raw)
     digest = hashlib.sha256(raw).hexdigest()
+    fetched_at = fetched_at or datetime.now(timezone.utc).isoformat()
+    timestamp = datasets.stamp(fetched_at)
     if not dictionary.LOCK.acquire(blocking=False):
         raise github.UpdateError('busy', '已有词典更新正在执行')
     try:
@@ -47,17 +45,30 @@ def install(raw, path, job_id=None,guard=None):
         path.parent.mkdir(parents=True, exist_ok=True)
         with closing(sqlite3.connect(path, timeout=10)) as conn, conn:
             conn.executescript('BEGIN IMMEDIATE;\n'+SCHEMA)
-            dictionary.backup(path)
             old = dict(conn.execute('SELECT key,value FROM meta'))
-            changed = old.get('station_lookup_sha256') != digest
+            installed = old.get('station_lookup_sha256')
+            count = conn.execute('SELECT COUNT(*) FROM station_lookup').fetchone()[0]
+            previous = datasets.stamp(old.get('station_lookup_pulled_at'))
+            # A cached retry can outlive an app upgrade which already installed
+            # a newer station snapshot. Preserve that snapshot under the lock.
+            if (installed and datasets.MIN_STATIONS <= count <= datasets.MAX_STATIONS and previous
+                    and (timestamp < previous or (timestamp == previous and installed != digest))):
+                return {'status': 'unchanged', 'installed_version': installed,
+                        'available_version': digest, 'records': count}
+            changed = installed != digest or count != len(rows)
             if changed:
+                dictionary.backup(path)
                 conn.execute('DELETE FROM station_lookup')
                 conn.executemany('INSERT INTO station_lookup VALUES(?,?,?,?,?,?)', rows)
                 conn.executemany('INSERT OR REPLACE INTO meta VALUES(?,?)', [
                     ('station_lookup_sha256', digest),
-                    ('station_lookup_pulled_at', datetime.now(timezone.utc).isoformat()),
+                    ('station_lookup_pulled_at', fetched_at),
                 ])
-            datasets.receipt(conn, job_id, 'stations', digest,changed=changed)
+                datasets.receipt(conn, job_id, 'stations', digest)
+            elif previous is None or timestamp > previous:
+                # Even identical content was observed at a later instant. A
+                # delayed pack or cached retry must not undo this observation.
+                conn.execute("INSERT OR REPLACE INTO meta VALUES('station_lookup_pulled_at',?)", (fetched_at,))
             if guard:
                 guard()
         return {'status': 'updated' if changed else 'unchanged', 'installed_version': digest, 'available_version': digest, 'records': len(rows)}
@@ -88,6 +99,8 @@ def load_into_mcp():
         return False
     try:
         with closing(sqlite3.connect(path.resolve().as_uri()+'?mode=ro', uri=True)) as conn:
+            # The revision and rows must belong to the same committed update.
+            conn.execute('BEGIN')
             if not conn.execute("SELECT 1 FROM sqlite_master WHERE name='station_lookup'").fetchone():
                 _STAMP = current
                 return False

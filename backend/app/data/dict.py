@@ -1,6 +1,6 @@
 """本地数据字典访问层（里程 / 车站档案 / 离线时刻）。
 
-数据来源与构建方式见 `scripts/mirror_dict.py`；本模块只读，**不在导入时联网**。
+数据来源与构建方式见 `scripts/mirror_dict.py`；按需回填缓存，导入模块时无需网络。
 所有"按需抓取"（jprailfan 逐站里程表、车站档案）都会：
 1. 先查本地缓存 → 命中直接返回（离线、毫秒级）；
 2. 未命中才联网，成功后回填本地（下次离线可用）。
@@ -18,6 +18,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import sqlite3
+import sys
 import httpx
 import time
 from contextlib import closing
@@ -27,6 +28,8 @@ _log = logging.getLogger("railfan.dict")
 
 # backend/app/data/dict.py → parents[2] = backend/
 BACKEND = Path(__file__).resolve().parents[2]
+
+
 def _settings():
     from app.config import get_settings
 
@@ -42,74 +45,46 @@ def db_path() -> Path:
 # jprailfan：个人站点，礼貌约束（可识别 UA + 请求间隔下限）
 _UA = "RailFanAI/0.1 (self-hosted railfan assistant; +https://github.com/railfanai)"
 _last_call = 0.0
-_conn: sqlite3.Connection | None = None
 
 
 def available() -> bool:
     return db_path().exists()
 
 
-def _connect() -> sqlite3.Connection | None:
-    global _conn
-    if _conn is not None:
-        return _conn
+def _read(sql: str, params: tuple = ()) -> list[sqlite3.Row]:
+    # A reader owns its connection for one query. A path change or an atomic
+    # replacement cannot leave subsequent reads pinned to the previous inode,
+    # and invalidation never closes a connection in use by another thread.
     path = db_path()
     if not path.exists():
-        return None
-    _conn = sqlite3.connect(f"file:{path}?mode=ro", uri=True, check_same_thread=False)
-    _conn.row_factory = sqlite3.Row
-    return _conn
-
-
-def _read(sql: str, params: tuple = ()) -> list[sqlite3.Row]:
-    conn = _connect()
-    if conn is None:
         return []
-    return conn.execute(sql, params).fetchall()
+    with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)) as conn:
+        conn.row_factory = sqlite3.Row
+        return conn.execute(sql, params).fetchall()
 
 
 def generation() -> str:
-    """Cross-process cache generation; read committed metadata including SQLite WAL."""
-    path=db_path()
-    if not path.exists():
-        return ''
+    """Scope cached results to both the installed file and its committed WAL generation."""
+    path = db_path()
     try:
-        with closing(sqlite3.connect(path.resolve().as_uri()+'?mode=ro',uri=True)) as conn:
-            row=conn.execute("SELECT value FROM meta WHERE key='data_generation'").fetchone()
-            return row[0] if row else ''
+        stat = path.stat()
+    except OSError:
+        return ""
+    identity = f"{stat.st_dev}:{stat.st_ino}"
+    try:
+        with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True, timeout=0)) as conn:
+            row = conn.execute("SELECT value FROM meta WHERE key='data_generation'").fetchone()
+            return f"{identity}:{row[0]}" if row else identity
     except sqlite3.Error:
-        return ''
-
-
-def _write(sql: str, params: tuple = ()) -> None:
-    """按需抓取的回填（只写缓存表；用可写连接）。"""
-    global _conn
-    with sqlite3.connect(db_path()) as c:
-        c.execute(sql, params)
-        if sql.startswith('INSERT OR REPLACE INTO station_profile'):
-            c.execute('CREATE TABLE IF NOT EXISTS data_row_source(table_name TEXT NOT NULL,row_key TEXT NOT NULL,source TEXT NOT NULL,PRIMARY KEY(table_name,row_key))')
-            c.execute("INSERT OR REPLACE INTO data_row_source VALUES('station_profile',?,'jprailfan')", (params[0],))
-        c.commit()
+        # Keep a busy or older database separate from generation-stamped cache entries.
+        return f"{identity}:{stat.st_mtime_ns}"
 
 
 def reset_for_tests() -> None:
-    """测试用：丢弃缓存的连接（切换 DB 文件后调用）。
+    """Test fixtures changing DICT_DB_PATH must discard the cached configuration."""
+    from app.config import get_settings
 
-    ⚠️ 必须同时清掉 `get_settings()` 的缓存：`db_path()` 走 `_settings().dict_db_path`，
-    而 `get_settings` 是 `lru_cache`。只丢连接不清配置的话，测试里改了 `DICT_DB_PATH`
-    仍会读到**切换前**的库路径 —— 表现为"明明指向临时库、查到的却是真实库"，
-    这种静默错位会让测试给出假结论（本次实现机位库时实测踩到）。
-    """
-    global _conn
-    if _conn is not None:
-        _conn.close()
-    _conn = None
-    try:
-        from app.config import get_settings
-
-        get_settings.cache_clear()
-    except Exception:  # noqa: BLE001 —— 清理失败不应影响测试主流程
-        pass
+    get_settings.cache_clear()
 
 
 # ---------- GTFS：离线时刻 / 坐标 / 里程 ----------
@@ -158,18 +133,17 @@ def distance_between(from_station: str, to_station: str) -> dict | None:
     if not a or not b or a == b:
         return None
     rows = _read(
-        "SELECT t.short_name AS train, MIN(t.trip_id) AS trip_id, "
-        "       (sb.dist - sa.dist) AS km, sa.seq AS sa_seq, sb.seq AS sb_seq "
+        "SELECT t.short_name AS train, (sb.dist - sa.dist) AS km "
         "FROM g_trip t "
         "JOIN g_stop_time sa ON sa.trip_id = t.trip_id "
         "JOIN g_stop_time sb ON sb.trip_id = t.trip_id "
         "JOIN g_stop ga ON ga.stop_id = sa.stop_id "
         "JOIN g_stop gb ON gb.stop_id = sb.stop_id "
         "WHERE t.is_dummy = 0 AND ga.name = ? AND gb.name = ? "
-        "  AND sa.dist IS NOT NULL AND sb.dist IS NOT NULL AND sb.seq > sa.seq "
-        "GROUP BY t.short_name "
-        "ORDER BY km ASC LIMIT 5",
-        (a, b),
+        "  AND sb.seq > sa.seq AND sa.dist >= 0 AND sb.dist > sa.dist "
+        "  AND sb.dist <= ? "
+        "ORDER BY km, t.short_name, t.trip_id LIMIT 1",
+        (a, b, sys.float_info.max),
     )
     if not rows:
         return None
@@ -264,10 +238,43 @@ def line_master(line: str) -> dict | None:
 
 
 def search_lines(keyword: str, limit: int = 8) -> list[dict]:
-    rows = _read("SELECT * FROM line_master WHERE line LIKE ? ORDER BY mileage_km DESC LIMIT ?",
-                 (f"%{str(keyword or '').strip()}%", int(limit)))
+    rows = _read("SELECT * FROM line_master WHERE instr(line, ?) > 0 ORDER BY mileage_km DESC LIMIT ?",
+                 (str(keyword or '').strip(), max(0, int(limit))))
     return [{"line": r["line"], "from_station": r["from_station"], "to_station": r["to_station"],
              "mileage_km": r["mileage_km"]} for r in rows]
+
+
+def _store_line(name: str, records: list[tuple], force: bool) -> list[dict]:
+    # Recheck after taking the writer lock. An installation may have filled the
+    # cache while the (potentially slow) HTTP request was in progress.
+    with closing(sqlite3.connect(db_path().resolve().as_uri() + "?mode=rw", uri=True)) as conn, conn:
+        conn.row_factory = sqlite3.Row
+        conn.execute("BEGIN IMMEDIATE")
+        if force or not conn.execute("SELECT 1 FROM line_station WHERE line=? LIMIT 1", (name,)).fetchone():
+            conn.execute("DELETE FROM line_station WHERE line = ?", (name,))
+            conn.executemany(
+                "INSERT INTO line_station(line,seq,station,pinyin,telecode,tmjs_no,bureau,"
+                "region,dist_from_start,dist_adjacent,is_settlement,settlement_lines,restriction,"
+                "is_connector,fetched_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", records)
+        return [dict(row) for row in conn.execute("SELECT * FROM line_station WHERE line=? ORDER BY seq", (name,))]
+
+
+def _store_profile(record: tuple, force: bool) -> dict:
+    with closing(sqlite3.connect(db_path().resolve().as_uri() + "?mode=rw", uri=True)) as conn, conn:
+        conn.row_factory = sqlite3.Row
+        conn.execute("BEGIN IMMEDIATE")
+        name = record[0]
+        cached = conn.execute("SELECT * FROM station_profile WHERE station=?", (name,)).fetchone()
+        if cached and not force:
+            return dict(cached)
+        conn.execute(
+            "INSERT OR REPLACE INTO station_profile(station,pinyin,telecode,tmjs_no,bureau,"
+            "is_settlement,region,restriction,phone_area,raw_json,fetched_at)"
+            " VALUES(?,?,?,?,?,?,?,?,?,?,?)", record)
+        conn.execute("CREATE TABLE IF NOT EXISTS data_row_source(table_name TEXT NOT NULL,row_key TEXT NOT NULL,"
+                     "source TEXT NOT NULL,PRIMARY KEY(table_name,row_key))")
+        conn.execute("INSERT OR REPLACE INTO data_row_source VALUES('station_profile',?,'jprailfan')", (name,))
+        return dict(conn.execute("SELECT * FROM station_profile WHERE station=?", (name,)).fetchone())
 
 
 async def line_stations(line: str, *, force: bool = False) -> list[dict]:
@@ -282,7 +289,7 @@ async def line_stations(line: str, *, force: bool = False) -> list[dict]:
     name = str(line or "").strip()
     if not name:
         return []
-    cached = _read("SELECT * FROM line_station WHERE line = ? ORDER BY seq", (name,))
+    cached = await asyncio.to_thread(_read, "SELECT * FROM line_station WHERE line = ? ORDER BY seq", (name,))
     if cached and not force:
         return [dict(r) for r in cached]
     import datetime as _dt
@@ -306,14 +313,7 @@ async def line_stations(line: str, *, force: bool = False) -> list[dict]:
         ))
     if not records:
         return []
-    with sqlite3.connect(db_path()) as c:
-        c.execute("DELETE FROM line_station WHERE line = ?", (name,))
-        c.executemany(
-            "INSERT OR REPLACE INTO line_station(line,seq,station,pinyin,telecode,tmjs_no,bureau,"
-            "region,dist_from_start,dist_adjacent,is_settlement,settlement_lines,restriction,"
-            "is_connector,fetched_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", records)
-        c.commit()
-    return [dict(r) for r in _read("SELECT * FROM line_station WHERE line = ? ORDER BY seq", (name,))]
+    return await asyncio.to_thread(_store_line, name, records, force)
 
 
 async def station_profile(station: str, *, force: bool = False) -> dict | None:
@@ -324,7 +324,7 @@ async def station_profile(station: str, *, force: bool = False) -> dict | None:
     name = str(station or "").strip()
     if not name:
         return None
-    cached = _read("SELECT * FROM station_profile WHERE station = ? LIMIT 1", (name,))
+    cached = await asyncio.to_thread(_read, "SELECT * FROM station_profile WHERE station = ? LIMIT 1", (name,))
     if cached and not force:
         return dict(cached[0])
     import datetime as _dt
@@ -335,28 +335,16 @@ async def station_profile(station: str, *, force: bool = False) -> dict | None:
     for cells in rows:
         # 表头：车站名称|拼音码|电报码|车站编号|所属路局|是否接算站|所属行政区|营业限制|电话订票区号
         if len(cells) >= 9 and cells[0] == name and cells[1].isalpha():
-            _write(
-                "INSERT OR REPLACE INTO station_profile(station,pinyin,telecode,tmjs_no,bureau,"
-                "is_settlement,region,restriction,phone_area,raw_json,fetched_at)"
-                " VALUES(?,?,?,?,?,?,?,?,?,?,?)",
-                (name, cells[1], cells[2], cells[3], cells[4], cells[5], cells[6], cells[7], cells[8],
-                 "", now))
-            return dict(_read("SELECT * FROM station_profile WHERE station = ? LIMIT 1", (name,))[0])
+            record = (name, *cells[1:9], "", now)
+            return await asyncio.to_thread(_store_profile, record, force)
     return None
 
 
 def stats() -> dict:
-    def n(sql: str) -> int:
-        rows = _read(sql)
-        return int(rows[0][0]) if rows else 0
-
-    return {
-        "available": available(),
-        "path": str(db_path()),
-        "stops": n("SELECT COUNT(*) FROM g_stop"),
-        "trips": n("SELECT COUNT(*) FROM g_trip"),
-        "stop_times": n("SELECT COUNT(*) FROM g_stop_time"),
-        "lines": n("SELECT COUNT(*) FROM line_master"),
-        "line_stations_cached": n("SELECT COUNT(*) FROM line_station"),
-        "station_profiles_cached": n("SELECT COUNT(*) FROM station_profile"),
+    tables = {
+        "stops": "g_stop", "trips": "g_trip", "stop_times": "g_stop_time",
+        "lines": "line_master", "line_stations_cached": "line_station", "station_profiles_cached": "station_profile",
     }
+    rows = _read("SELECT " + ", ".join(f"(SELECT COUNT(*) FROM {table})" for table in tables.values()))
+    counts = dict(zip(tables, rows[0])) if rows else dict.fromkeys(tables, 0)
+    return {"available": bool(rows), "path": str(db_path()), **counts}

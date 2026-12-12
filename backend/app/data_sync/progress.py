@@ -14,16 +14,23 @@ async def events(service, job_id):
             return
         state=job['state']
         if state == 'succeeded':
-            if job['dataset'] not in ('gtfs','pack'):
-                yield {'type':'done','job_id':job_id,'dataset':job['dataset'],**job['result']}
-                return
-            updater=data_pack if job['dataset']=='pack' else dictionary
-            current=await dictionary.run_io(updater.local,service.target)
-            yield {'type':'done','job_id':job_id,'component':'data_pack' if job['dataset']=='pack' else 'dictionary',
-                   'status':job['result']['status'] if job['result']['status'] in ('updated','unchanged') else 'updated','current':current}
+            event = {'type': 'done', 'job_id': job_id, 'dataset': job['dataset'],
+                     'mode': job['mode'], **job['result']}
+            if job['dataset'] in ('gtfs', 'pack'):
+                updater = data_pack if job['dataset'] == 'pack' else dictionary
+                event['component'] = 'data_pack' if job['dataset'] == 'pack' else 'dictionary'
+                event['current'] = await dictionary.run_io(updater.local, service.target)
+                # Legacy Android apply endpoints understand updated/unchanged.
+                # Earlier workers recorded a no-op apply as a check.
+                if job['mode'] == 'apply' and event['status'] == 'checked':
+                    event['status'] = 'unchanged'
+                elif event['status'] == 'recovered':
+                    event.update(status='updated', recovered=True)
+            yield event
             return
         if state in ('failed','retry_wait'):
             yield {'type':'error','job_id':job_id,'code':job['error_code'],
+                   'state':state,'next_run_at':job['next_run_at'] if state=='retry_wait' else None,
                    'message':'更新任务等待重试，可按任务编号查看状态' if state=='retry_wait' else '更新失败，请查看数据任务状态'}
             return
         progress=job['payload'].get('progress') or {'stage':{'queued':'check','checking':'check','downloading':'download','validating':'validate','installing':'commit'}.get(state,state)}

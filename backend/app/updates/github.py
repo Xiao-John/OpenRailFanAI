@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import copy
 import hashlib
+import inspect
 from pathlib import Path
 import re
 import tempfile
@@ -103,13 +104,20 @@ def asset_info(raw: dict, repo: str, tag: str, limit: int) -> dict:
 
 
 async def download(asset: dict, directory: Path, *, progress=None) -> Path:
+    async def report(stage):
+        # Durable clients checkpoint in a worker thread. The legacy queue
+        # accepts the same event synchronously.
+        value = progress({'stage':stage,'completed':count,'total':asset['size'],'unit':'bytes'})
+        if inspect.isawaitable(value):
+            await value
+
     directory.mkdir(parents=True,exist_ok=True)
     fd,path=tempfile.mkstemp(prefix='.update-',suffix='.part',dir=directory)
     import os
     os.close(fd);target=Path(path)
     try:
         url=asset['url'];count=0;digest=hashlib.sha256()
-        if progress:progress({'stage':'download','completed':0,'total':asset['size'],'unit':'bytes'})
+        if progress:await report('download')
         async with httpx.AsyncClient(timeout=httpx.Timeout(30,read=60),trust_env=False,follow_redirects=False) as client:
             for attempt in range(6):
                 validate_url(url,asset=True)
@@ -124,10 +132,10 @@ async def download(asset: dict, directory: Path, *, progress=None) -> Path:
                             count+=len(chunk)
                             if count>asset['size']:raise UpdateError('size','下载文件超过声明大小')
                             digest.update(chunk);file.write(chunk)
-                            if progress:progress({'stage':'download','completed':count,'total':asset['size'],'unit':'bytes'})
+                            if progress:await report('download')
                     break
             else:raise UpdateError('redirect','下载重定向过多')
-        if progress:progress({'stage':'verify','completed':count,'total':asset['size'],'unit':'bytes'})
+        if progress:await report('verify')
         if count!=asset['size'] or digest.hexdigest()!=asset['sha256']:
             raise UpdateError('checksum','下载文件大小或SHA-256不匹配')
         return target

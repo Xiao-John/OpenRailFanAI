@@ -9,7 +9,7 @@ from pathlib import Path
 import sqlite3
 import tempfile
 
-from app.updates import dictionary, data_pack
+from app.updates import dictionary, data_pack, datasets
 
 GROUPS = {
     'gtfs': (dictionary.GTFS_TABLES, ('gtfs_tag','gtfs_pulled_at')),
@@ -47,6 +47,9 @@ def build(source, directory, version):
             meta=dict(conn.execute('SELECT key,value FROM meta'))
             if not dictionary.tag_key(meta.get('gtfs_tag')):
                 raise ValueError('快照缺少有效GTFS版本')
+            # Catch missing, empty or disconnected references before publishing
+            # an immutable release that clients would refuse at install time.
+            datasets.plan(conn, conn, meta, {})
             for table in ('data_install_receipt','data_row_source'):
                 conn.execute('DROP TABLE IF EXISTS '+table)
             conn.execute("DELETE FROM meta WHERE key='data_generation'")

@@ -10,7 +10,6 @@ from __future__ import annotations
 
 from contextlib import closing
 import gzip
-import os
 from pathlib import Path
 import re
 import sqlite3
@@ -47,10 +46,11 @@ def pack_tag_key(tag: str | None) -> tuple[int, int] | None:
 
 
 def local(path: Path) -> dict:
-    if not path.exists():
+    if not path.exists() or not path.stat().st_size:
         return {"available": False, "version": None, "size_bytes": 0, "counts": {}}
     try:
-        with closing(sqlite3.connect(f"file:{path}?mode=ro", uri=True)) as conn:
+        with closing(sqlite3.connect(path.resolve().as_uri()+"?mode=ro", uri=True)) as conn:
+            conn.execute('BEGIN')
             meta = {}
             if conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='meta'").fetchone():
                 meta = dict(conn.execute("SELECT key, value FROM meta"))
@@ -72,12 +72,14 @@ def local(path: Path) -> dict:
             },
             "counts": counts,
         }
-    except sqlite3.Error:
+    except sqlite3.Error as error:
+        if dictionary.is_busy(error):
+            raise github.UpdateError('busy', '数据包正在使用，请稍后重试') from None
         raise github.UpdateError("local_invalid", "本地数据库格式无效") from None
 
 
 async def check(path: Path) -> dict:
-    current = local(path)
+    current = await dictionary.run_io(local, path)
     releases=[]
     for page in range(1,21):
         endpoint='releases?per_page=50'+(f'&page={page}' if page>1 else '')
@@ -156,15 +158,16 @@ def install_pack(gz_path: Path, target_path: Path, version: str, job_id=None, gu
     """Validate a complete snapshot, then merge datasets in one SQLite transaction."""
     if not pack_tag_key(version):
         raise github.UpdateError('release', '数据包版本无效')
-    temp_db: Path | None = None
-    try:
-        target_path.parent.mkdir(parents=True, exist_ok=True)
-        fd, raw_tmp = tempfile.mkstemp(prefix=".dict-pack-", suffix=".db", dir=target_path.parent)
-        os.close(fd)
-        temp_db = Path(raw_tmp)
+    target_path.parent.mkdir(parents=True, exist_ok=True)
+    # A read-only WAL snapshot may leave -shm and -wal files open until
+    # disconnect. Give this attempt an isolated directory for all three.
+    with tempfile.TemporaryDirectory(prefix=".dict-pack-", dir=target_path.parent) as staging:
+        temp_db = Path(staging) / "dict.db"
 
         written = 0
         try:
+            if gz_path.stat().st_size > MAX_COMPRESSED_BYTES:
+                raise github.UpdateError('size', '压缩数据包超过允许体积上限')
             with gzip.open(gz_path, "rb") as src, temp_db.open("wb") as dst:
                 while True:
                     chunk = src.read(256 * 1024)
@@ -180,15 +183,10 @@ def install_pack(gz_path: Path, target_path: Path, version: str, job_id=None, gu
             raise github.UpdateError("corrupt_archive", f"数据包解压失败：{type(exc).__name__}") from None
 
         try:
-            with closing(sqlite3.connect(temp_db, timeout=10)) as conn:
-                check_res = conn.execute("PRAGMA quick_check").fetchone()
-                if not check_res or check_res[0] != "ok":
-                    raise github.UpdateError("invalid_db", "数据包完整性校验未通过")
-                if not conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='g_stop'").fetchone():
-                    raise github.UpdateError("invalid_db", "数据包缺少核心站点表")
-                if conn.execute("SELECT COUNT(*) FROM g_stop").fetchone()[0] <= 0:
-                    raise github.UpdateError("invalid_db", "数据包核心站点表为空")
-                dictionary._validate(conn)
+            with closing(sqlite3.connect(temp_db.resolve().as_uri()+'?mode=ro', uri=True)) as conn:
+                tables = {row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+                if not {'meta', *dictionary.GTFS_TABLES} <= tables:
+                    raise github.UpdateError("invalid_db", "数据包缺少必要数据表")
                 meta=dict(conn.execute('SELECT key,value FROM meta'))
                 if meta.get(VERSION_KEY) and meta[VERSION_KEY] != version:
                     raise github.UpdateError('release', '数据包内容版本与发布版本不一致')
@@ -197,8 +195,7 @@ def install_pack(gz_path: Path, target_path: Path, version: str, job_id=None, gu
         except sqlite3.Error:
             raise github.UpdateError("invalid_db", "数据包不是有效的 SQLite 数据库") from None
 
+        # merge validates all GTFS records and runs quick_check under one
+        # pinned read transaction before any writes to the destination.
         result=dictionary.merge(temp_db,target_path,bundled=True,pack_version=version,job_id=job_id,guard=guard)
         return {**result, "current": local(target_path)}
-    finally:
-        if temp_db is not None:
-            temp_db.unlink(missing_ok=True)

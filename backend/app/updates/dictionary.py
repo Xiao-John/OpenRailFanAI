@@ -1,9 +1,12 @@
 """Independent GTFS refresh; software bundles merge by data age, not APK age."""
 from __future__ import annotations
 
+import asyncio
 from contextlib import closing
+from contextvars import copy_context
 import csv
 from datetime import datetime, timezone
+from functools import partial
 import io
 import itertools
 import math
@@ -15,7 +18,7 @@ import os
 import tempfile
 import zipfile
 
-from app.updates import github
+from app.updates import datasets, github
 from app.data import emu_archive
 from app.data import photo_spots as photos
 from app.data import rail_graph
@@ -29,8 +32,21 @@ EXPANDED_LIMIT=256*1024*1024
 GTFS_TABLES=('g_stop','g_trip','g_stop_time')
 
 
+def is_busy(error: sqlite3.Error) -> bool:
+    """SQLite extended result codes share the primary code in their low byte."""
+    code = getattr(error, 'sqlite_errorcode', None)
+    if code is not None:
+        return (code & 0xff) in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED)
+    return isinstance(error, sqlite3.OperationalError) and str(error) in (
+        'database is locked', 'database table is locked', 'database is busy')
+
+
 def backup(target):
     """Called while holding the target's write reservation; retain two committed copies."""
+    if not target.stat().st_size:
+        # SQLite creates an empty file before a first installation commits.
+        # A failed first attempt must not rotate a useful backup out of place.
+        return
     current=target.with_name(target.stem+'.update-backup.db')
     previous=target.with_name(target.stem+'.update-backup-previous.db')
     fd, raw=tempfile.mkstemp(prefix='.dict-backup-',suffix='.db',dir=target.parent)
@@ -55,9 +71,11 @@ def tag_key(tag):
 
 
 def local(path: Path) -> dict:
-    if not path.exists():return {'available':False,'version':None,'pulled_at':None}
+    if not path.exists() or not path.stat().st_size:
+        return {'available':False,'version':None,'pulled_at':None}
     try:
-        with closing(sqlite3.connect(f'file:{path}?mode=ro',uri=True)) as conn:
+        with closing(sqlite3.connect(path.resolve().as_uri()+'?mode=ro',uri=True)) as conn:
+            conn.execute('BEGIN')
             meta=dict(conn.execute('SELECT key,value FROM meta'))
             counts={name:conn.execute(f'SELECT COUNT(*) FROM {name}').fetchone()[0] for name in GTFS_TABLES}
             photo_info = {'available':False,'version':None,'schema_version':None,'documents':0,'scopes':0}
@@ -67,11 +85,15 @@ def local(path: Path) -> dict:
                                   version=meta.get(photos.VERSION_KEY),
                                   schema_version=meta.get(photos.SCHEMA_KEY),documents=docs,scopes=scopes)
         return {'available':True,'version':meta.get('gtfs_tag'),'pulled_at':meta.get('gtfs_pulled_at'),'counts':counts,'photo_spots':photo_info}
-    except sqlite3.Error:raise github.UpdateError('local_invalid','本地词典格式无效，未覆盖原文件') from None
+    except sqlite3.Error as error:
+        if is_busy(error):
+            raise github.UpdateError('busy', '词典正在使用，请稍后重试') from None
+        raise github.UpdateError('local_invalid','本地词典格式无效，未覆盖原文件') from None
 
 
 async def check(path: Path) -> dict:
-    current=local(path);release=await github.metadata(github.DICT_REPO)
+    current=await run_io(local, path)
+    release=await github.metadata(github.DICT_REPO)
     if not isinstance(release,dict):raise github.UpdateError('metadata','词典发布信息格式无效')
     tag=release.get('tag_name');key=tag_key(tag)
     if not key or release.get('draft') or release.get('prerelease'):
@@ -108,11 +130,11 @@ def _number(value):
 
 
 def _validate(conn):
-    if any(conn.execute(f'SELECT COUNT(*) FROM {t}').fetchone()[0]==0 for t in GTFS_TABLES):
+    if any(not conn.execute(f'SELECT 1 FROM {t} LIMIT 1').fetchone() for t in GTFS_TABLES):
         raise github.UpdateError('empty_feed','词典更新包缺少必要记录')
-    if conn.execute('SELECT COUNT(*) FROM g_trip WHERE is_dummy=0').fetchone()[0]==0:
+    if not conn.execute('SELECT 1 FROM g_trip WHERE is_dummy=0 LIMIT 1').fetchone():
         raise github.UpdateError('empty_feed','词典没有有效车次')
-    if conn.execute('SELECT COUNT(*) FROM g_stop_time st LEFT JOIN g_trip t ON t.trip_id=st.trip_id LEFT JOIN g_stop s ON s.stop_id=st.stop_id WHERE t.trip_id IS NULL OR s.stop_id IS NULL').fetchone()[0]:
+    if conn.execute('SELECT 1 FROM g_stop_time st LEFT JOIN g_trip t ON t.trip_id=st.trip_id LEFT JOIN g_stop s ON s.stop_id=st.stop_id WHERE t.trip_id IS NULL OR s.stop_id IS NULL LIMIT 1').fetchone():
         raise github.UpdateError('references','词典存在无效车站或车次引用')
     if conn.execute('PRAGMA quick_check').fetchone()[0]!='ok':
         raise github.UpdateError('integrity','词典完整性检查失败')
@@ -161,7 +183,9 @@ def merge(snapshot: Path, target: Path, *, bundled=False, pack_version=None, job
     """Commit all replacements in one SQLite transaction; preserve local caches."""
     if not LOCK.acquire(blocking=False):raise github.UpdateError('busy','已有词典更新正在执行')
     try:
-        with closing(sqlite3.connect(f'file:{snapshot}?mode=ro',uri=True)) as source:
+        with closing(sqlite3.connect(snapshot.resolve().as_uri()+'?mode=ro',uri=True)) as source:
+            # Validation, metadata and all copied tables must see one revision.
+            source.execute('BEGIN')
             _validate(source);new_meta=dict(source.execute('SELECT key,value FROM meta'))
             if not tag_key(new_meta.get('gtfs_tag')):raise github.UpdateError('release','包内词典版本无效')
             target.parent.mkdir(parents=True,exist_ok=True)
@@ -173,9 +197,9 @@ def merge(snapshot: Path, target: Path, *, bundled=False, pack_version=None, job
                 if (tag_key(old_meta.get('gtfs_tag')) or '')<tag_key(new_meta['gtfs_tag']):
                     tables.extend(GTFS_TABLES);meta.extend((k,new_meta[k]) for k in ('gtfs_tag','gtfs_pulled_at') if k in new_meta)
                 # A software bundle may also refresh its line summary, never local detail caches.
-                if bundled and new_meta.get('lines_pulled_at','')>old_meta.get('lines_pulled_at',''):
+                if bundled and datasets.newer(new_meta, old_meta, 'lines_pulled_at'):
                     tables.append('line_master');meta.append(('lines_pulled_at',new_meta['lines_pulled_at']))
-                if bundled and new_meta.get('published_fares_pulled_at','') > old_meta.get('published_fares_pulled_at',''):
+                if bundled and datasets.newer(new_meta, old_meta, 'published_fares_pulled_at'):
                     exists = source.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='published_fare'").fetchone()
                     if exists:
                         tables.append('published_fare')
@@ -215,7 +239,6 @@ def merge(snapshot: Path, target: Path, *, bundled=False, pack_version=None, job
                         raise github.UpdateError('rail_code','同版本对照内容冲突')
                     if not old_aliases or stamp>old_aliases[1]:
                         tables.append(rail_aliases.TABLE)
-                from app.updates import datasets
                 if bundled:
                     extra, extra_meta = datasets.plan(source, conn, new_meta, old_meta)
                     # Cleaned spots carry a revision independent from raw documents.
@@ -228,7 +251,14 @@ def merge(snapshot: Path, target: Path, *, bundled=False, pack_version=None, job
                     from app.updates.data_pack import pack_tag_key
                     if (pack_tag_key(pack_version) or (0,0)) > (pack_tag_key(old_meta.get('data_pack_version')) or (0,0)):
                         meta.append(('data_pack_version',pack_version))
-                if not tables and not meta and not job_id:return {'status':'unchanged','current':local(target)}
+                if not tables and all(key == 'station_lookup_pulled_at' for key, _ in meta):
+                    # An identical station feed advances the last observation,
+                    # without rotating content backups or the cache generation.
+                    if meta:
+                        conn.executemany('INSERT OR REPLACE INTO meta VALUES(?,?)', meta)
+                        if guard:
+                            guard()
+                    return {'status':'unchanged','current':local(target)}
                 backup(target)
                 _replace_tables(conn,source,tables)
                 if bundled:
@@ -242,7 +272,10 @@ def merge(snapshot: Path, target: Path, *, bundled=False, pack_version=None, job
         return {'status':'updated','current':local(target),'updated_tables':tables}
     except github.UpdateError:raise
     except (ValueError,KeyError,TypeError):raise github.UpdateError('rail_code','对照快照格式无效，事务已回滚') from None
-    except sqlite3.Error:raise github.UpdateError('database','词典提交失败，数据库事务已回滚') from None
+    except sqlite3.Error as error:
+        if is_busy(error):
+            raise github.UpdateError('busy', '词典正在使用，请稍后重试') from None
+        raise github.UpdateError('database','词典提交失败，数据库事务已回滚') from None
     finally:LOCK.release()
 
 
@@ -252,11 +285,29 @@ def sync_bundled(snapshot: Path, target: Path) -> dict:
     return merge(snapshot,target,bundled=True)
 
 
-async def run_io(function,*args):
-    """Drain a local worker before callers remove its files, including cancellation."""
-    import asyncio
-    task=asyncio.create_task(asyncio.to_thread(function,*args))
-    try:return await asyncio.shield(task)
+async def wait_for_completion(worker: asyncio.Future):
+    """Keep the worker alive until cleanup is safe, even on repeated cancellation."""
+    try:
+        return await asyncio.shield(worker)
     except asyncio.CancelledError:
-        await asyncio.gather(task,return_exceptions=True)
+        from anyio import CancelScope
+
+        # Starlette may keep cancelling at every await. Also shield each wait
+        # from independent Task.cancel() calls during application shutdown.
+        with CancelScope(shield=True):
+            settled = asyncio.gather(worker, return_exceptions=True)
+            while not settled.done():
+                try:
+                    await asyncio.shield(settled)
+                except asyncio.CancelledError:
+                    continue
         raise
+
+
+async def run_io(function, *args, **kwargs):
+    """Drain a local worker before callers remove files or release an update lease."""
+    # Keep the context propagation of to_thread. An executor future also
+    # survives shutdown cancelling every asyncio Task, including child tasks.
+    call = partial(copy_context().run, function, *args, **kwargs)
+    worker = asyncio.get_running_loop().run_in_executor(None, call)
+    return await wait_for_completion(worker)

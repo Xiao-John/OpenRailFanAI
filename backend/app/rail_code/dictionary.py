@@ -43,37 +43,45 @@ def read(conn):
 
 
 def write(conn,snapshot,published_at):
-    revision,stamp,payload=validate(snapshot,published_at)
+    return _write_validated(conn, *validate(snapshot, published_at))
+
+
+def _write_validated(conn, revision, stamp, payload, *, backup_path=None):
     conn.execute(SCHEMA)
     old=read(conn)
     if old and stamp<old[1]: raise ValueError('对照快照早于当前版本')
     if old and stamp==old[1]:
         if revision!=old[0]: raise ValueError('同一版本时间的对照内容冲突')
         return False
+    if backup_path is not None:
+        from app.updates.dictionary import backup
+        backup(backup_path)
     conn.execute('INSERT OR REPLACE INTO rail_code_snapshot VALUES(1,?,?,?)',(revision,stamp,payload))
     return True
 
 
 def install(snapshot,published_at,path=None,job_id=None,guard=None):
     from app.updates.dictionary import LOCK
-    if not LOCK.acquire(blocking=False): raise ValueError('已有词典更新正在执行')
+    if not LOCK.acquire(blocking=False):
+        if job_id:
+            from app.updates.github import UpdateError
+            raise UpdateError('busy', '已有词典更新正在执行')
+        raise ValueError('已有词典更新正在执行')
     try:
         target=path or db_path()
         # Validate completely before creating any database file.
-        validate(snapshot,published_at)
+        revision, stamp, payload = validate(snapshot, published_at)
         target.parent.mkdir(parents=True,exist_ok=True)
         from app.updates.dictionary_schema import SCHEMA as DICTIONARY_SCHEMA
         with closing(sqlite3.connect(target,timeout=10)) as conn,conn:
             conn.executescript("BEGIN IMMEDIATE;\n"+DICTIONARY_SCHEMA)
-            from app.updates.dictionary import backup
-            backup(target)
-            changed=write(conn,snapshot,published_at)
-            if job_id:
+            changed = _write_validated(conn, revision, stamp, payload, backup_path=target)
+            if changed:
                 from app.updates.datasets import receipt
-                receipt(conn,job_id,'rail_code',validate(snapshot,published_at)[0],changed=changed)
+                receipt(conn, job_id, 'rail_code', revision)
             if guard:
                 guard()
-        return {'status':'updated' if changed else 'unchanged','revision':validate(snapshot,published_at)[0]}
+        return {'status':'updated' if changed else 'unchanged','revision':revision}
     finally: LOCK.release()
 
 
