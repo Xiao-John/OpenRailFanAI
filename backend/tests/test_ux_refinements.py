@@ -4,6 +4,7 @@ from __future__ import annotations
 import asyncio
 from pathlib import Path
 import tempfile
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 from fastapi import FastAPI
@@ -23,9 +24,12 @@ def test_personality_refine_merges_via_llm_and_strips_fence():
 
         async def run():
             with patch.object(pers_api, "get_store", return_value=store), \
+                 patch.object(pers_api, "get_settings", return_value=SimpleNamespace(llm_mock=False)), \
+                 patch.object(pers_api, "get_profile_store") as profile, \
                  patch.object(pers_api.client, "chat", new=AsyncMock(
                      return_value="```markdown\n# 风格\n- 回答简洁克制，少用感叹号。\n```"
                  )):
+                profile.return_value.get.return_value = {"name": "测试助手"}
                 async with httpx.AsyncClient(
                     transport=httpx.ASGITransport(app=app, client=("127.0.0.1", 1234)),
                     base_url="http://localhost",

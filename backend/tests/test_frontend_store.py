@@ -56,6 +56,7 @@ def test_store_survives_origin_change():
         print("[SKIP] 未安装 node，跳过原生桥数据层测试")
         return
     _run_node_harness(node, HARNESS_NATIVE, "原生桥数据层测试")
+    _run_node_harness(node, HARNESS_NATIVE.with_name("store.ui.test.mjs"), "会话编辑与流式回答交互测试")
     print("[PASS] 换源后对话/主题/配置仍在，且 API Key 只以密文存在于密钥库")
 
 

@@ -1,5 +1,7 @@
 import java.time.OffsetDateTime
 import java.util.Properties
+import javax.inject.Inject
+import org.gradle.process.ExecOperations
 
 plugins {
     id("com.android.application")
@@ -26,6 +28,10 @@ val buildPythonPath: String = run {
 }
 
 val repoRoot: File = rootProject.projectDir.parentFile
+// Gradle's --offline flag does not propagate into Chaquopy's pip subprocess.
+// A prepared directory lets both release and debug install the same pinned wheels.
+val pythonWheels = providers.gradleProperty("pythonWheelDir").orNull?.let { rootProject.file(it) }
+    ?: repoRoot.resolve(".android-build/python-wheels").takeIf { gradle.startParameter.isOffline && it.isDirectory }
 
 /**
  * 是否把完整本地数据字典（backend/data/dict.db，包含时刻和机位攻略）打进 APK。
@@ -205,7 +211,7 @@ if (lmLabel != null) {
 
 dependencies {
     if (lmLabel == null) coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.0.3")
-    // 固定在 Compose 1.9 系列，兼容当前 compileSdk 35 / AGP 8.7.3。
+    // 固定在 Compose 1.9 系列，兼容当前 compileSdk 35。
     val composeBom = platform("androidx.compose:compose-bom:2025.08.00")
     implementation(composeBom)
     implementation("androidx.activity:activity-compose:1.10.1")
@@ -293,10 +299,16 @@ fun gitShortHead(): String = try {
 // 会把包名遮住（报 Unresolved reference: time）。所以用上面的 import。
 fun buildTimeIso(): String = OffsetDateTime.now().withNano(0).toString()
 
+interface DictionaryStaging {
+    @get:Inject val commands: ExecOperations
+}
+
 val stageDict by tasks.registering {
     description = "可选：把 backend/data/dict.db 打进 assets（-PincludeDict=true）"
     val src = repoRoot.resolve("backend/data/dict.db")
     val dstDir = layout.buildDirectory.dir("staged-assets/dict").get().asFile
+    val staging = objects.newInstance<DictionaryStaging>()
+    val requireSpots = gradle.startParameter.taskNames.any { it.contains("release", ignoreCase = true) }
     inputs.property("includeDict", includeDict)
     inputs.property("mainDictionary", lmLabel == null)
     inputs.file(repoRoot.resolve("scripts/android/stage-dictionary.py"))
@@ -317,16 +329,15 @@ val stageDict by tasks.registering {
             }
             // Read-only SQLite backup includes committed WAL data without modifying the live dictionary.
             if (lmLabel == null) {
-                project.exec {
+                staging.commands.exec {
                     val args = mutableListOf(buildPythonPath,
                         repoRoot.resolve("scripts/android/stage-dictionary.py").absolutePath,
                         src.absolutePath, dst.absolutePath)
-                    if (gradle.startParameter.taskNames.any { it.contains("release", ignoreCase = true) })
-                        args.add("--require-photo-spots")
+                    if (requireSpots) args.add("--require-photo-spots")
                     commandLine(args)
                 }
             } else {
-                project.exec {
+                staging.commands.exec {
                     commandLine(System.getenv("CHAQUOPY_BUILD_PYTHON") ?: "python3", "-c",
                         "import sqlite3,sys,os; src=sqlite3.connect('file:'+sys.argv[1]+'?mode=ro',uri=True); tmp=sys.argv[2]+'.tmp'; os.path.exists(tmp) and os.unlink(tmp); out=sqlite3.connect(tmp); src.backup(out); out.close(); src.close(); os.replace(tmp,sys.argv[2])",
                         src.absolutePath, dst.absolutePath)
@@ -376,6 +387,10 @@ chaquopy {
             // 因此闭包由 android/requirements.txt 显式锁定（全部纯 Python），
             // 缺失的两个包由 backend/app/_compat.py 提供替身。
             options("--no-deps")
+            pythonWheels?.let { wheels ->
+                require(wheels.isDirectory) { "找不到 Android Python 依赖目录：$wheels" }
+                options("--no-index", "--find-links=${wheels.toURI().toASCIIString()}")
+            }
             install("-r", "../requirements.txt")
         }
     }

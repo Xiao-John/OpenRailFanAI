@@ -21,6 +21,7 @@ echo "解释器：$PYTHON ($("$PYTHON" -c 'import sys; print(sys.version.split()
 SUITES=(
   test_assistant_personality
   test_personality_runtime
+  test_ux_refinements
   test_assistant_profile
   test_assistant_runtime
   test_prompt_bundle
@@ -45,6 +46,7 @@ SUITES=(
   test_agent_v2_protocol
   test_agent_v2_runtime
   test_agent_v2_output
+  test_card_curation
   test_agent_v2_api
   test_agent_v2_staging
   test_fuck_cr_api
@@ -80,6 +82,8 @@ SUITES=(
   test_local_inference
   test_output_guard
   test_hardening
+  test_security_wave1
+  test_security_wave2
   test_release_publish
   test_config_docs
   # 产品实测（96 条车迷测试集）问题修复回归
@@ -92,12 +96,15 @@ SUITES=(
   # 按线路名查站序/里程（F06+F05）
   test_rail_line_stations
   test_rail_graph
+  test_route_explorer
+  test_emu_archive
   # 车次经停站（2026-09-15：search 权威 train_no + 图定表直查）
   test_train_stops
   # 车站大屏（station.screen：12306 bigScreen 接口 + 空结果三义歧义治理）
   test_station_screen
   # 本地数据字典（里程/车站档案/离线时刻；GTFS + 黄河里程表）
   test_dict_mileage
+  test_dictionary_readers
   # 决策层性能优化（确定性快路径 / 合并调用 / 投机预取）
   test_perf_fastpath
   # 决策层：闭合知识叶子 + 站名匹配缓存（全部无网络）
@@ -141,6 +148,7 @@ SUITES=(
   test_github_updates
   test_data_pack_update
   test_data_sync
+  test_data_sync_resilience
   test_data_export
   test_rail_lore
   test_photo_annotations

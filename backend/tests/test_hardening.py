@@ -18,11 +18,12 @@ import json
 import re
 import time
 from pathlib import Path
+from unittest.mock import patch
 
 from app.data import train_db
 from app.tools import cnrail, emu_routing, railre
-from app.tools import rail_line as rail_line_mod
-from app.tools.rail_line import RailLineTool, _strip_admin_suffix, parse_route_table
+from app.data.rail_graph import strip_admin_suffix
+from app.tools.rail_line import RailLineTool, parse_route_table
 from app.tools.train_schedule import TrainScheduleTool
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -66,7 +67,8 @@ def test_rail_line_picks_route_table_not_station_list():
     print("[PASS] 表顺序反转后仍解析正确")
 
 
-def test_rail_line_total_km_confidence():
+@patch("app.data.rail_graph.query_route", return_value=(None, "本地轨网未就绪"))
+def test_rail_line_total_km_confidence(_offline_miss):
     """末段缺"总Xkm"时必须标为近似值（旧实现把区间里程当总里程）。"""
     rows = [
         ("", "北京", "北", "BJP", "0km"),
@@ -81,10 +83,11 @@ def test_rail_line_total_km_confidence():
         async def _fetch(self, from_st: str, to_st: str, settings) -> str:  # type: ignore[override]
             return _route_table(rows)
 
-    res = asyncio.run(_Stub().invoke({"from_station": "北京", "to_station": "济南"}))
+    res = asyncio.run(_Stub().invoke({"from_station": "北京", "to_station": "济南西"}))
     assert res.ok, res.error
     assert res.data["total_km_confident"] is False, res.data
-    assert res.data["total_km"] == 400.0, res.data
+    assert res.data["total_km"] == 409.0, res.data  # 9 km already travelled + last segment
+    assert res.data["route"][-1]["km"] == 400.0
     assert "近似" in res.text or "可能有偏差" in res.text, res.text
     assert "近似值" in (res.note or ""), res.note
     print(f"[PASS] 末段无累计里程 -> 标注近似（{res.text.splitlines()[0][:46]}）")
@@ -94,16 +97,17 @@ def test_rail_line_total_km_confidence():
         async def _fetch(self, from_st: str, to_st: str, settings) -> str:  # type: ignore[override]
             return _route_table(_ROUTE_ROWS)
 
-    res2 = asyncio.run(_Stub2().invoke({"from_station": "北京", "to_station": "德州"}))
+    res2 = asyncio.run(_Stub2().invoke({"from_station": "北京", "to_station": "德州东"}))
     assert res2.data["total_km_confident"] is True and res2.data["total_km"] == 323.0, res2.data
     print("[PASS] 末段有累计里程 -> 视为可信值")
 
 
-def test_rail_line_admin_suffix_retry():
+@patch("app.data.rail_graph.query_route", return_value=(None, "本地轨网未就绪"))
+def test_rail_line_admin_suffix_retry(_offline_miss):
     """带行政区后缀的站名应自动去后缀重试（"北京市/上海市"）。"""
-    assert _strip_admin_suffix("北京市") == "北京"
-    assert _strip_admin_suffix("内蒙古自治区") == "内蒙古"
-    assert _strip_admin_suffix("北京") == "北京"
+    assert strip_admin_suffix("北京市") == "北京"
+    assert strip_admin_suffix("内蒙古自治区") == "内蒙古"
+    assert strip_admin_suffix("北京") == "北京"
 
     class _Retry(RailLineTool):
         def __init__(self) -> None:
@@ -114,7 +118,7 @@ def test_rail_line_admin_suffix_retry():
             self.calls.append((from_st, to_st))
             if from_st.endswith("市") or to_st.endswith("市"):
                 return "<html><body>未找到径路</body></html>"     # 全名查不到
-            return _route_table(_ROUTE_ROWS)
+            return _route_table([*_ROUTE_ROWS, ("京沪线", "上海", "沪", "SHH", "1140km/总1463km")])
 
     tool = _Retry()
     res = asyncio.run(tool.invoke({"from_station": "北京市", "to_station": "上海市"}))
@@ -358,6 +362,9 @@ def test_run_all_runs_all_suites_and_summarizes():
 
     suites = re.findall(r"^\s+(test_\w+)\s*$", script, re.M)
     assert len(suites) >= 15, f"套件数量异常：{len(suites)}"
+    assert len(suites) == len(set(suites)), "run_all.sh 有重复套件"
+    missing = {p.stem for p in (REPO_ROOT / "backend/tests").glob("test_*.py")} - set(suites)
+    assert not missing, f"run_all.sh 遗漏了套件，请注明其联网要求并登记：{sorted(missing)}"
     for s in suites:
         assert (REPO_ROOT / "backend/tests" / f"{s}.py").exists(), f"run_all.sh 引用了不存在的套件：{s}"
     print(f"[PASS] run_all.sh：{len(suites)} 套件全部存在、失败不中断、结尾有汇总")
