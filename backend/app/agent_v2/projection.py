@@ -109,7 +109,7 @@ def _rail_route(receipts: list[dict]) -> dict:
     receipt = receipts[0]
     context = receipt.get('query_context', {})
     data = receipt.get('data') if isinstance(receipt.get('data'), dict) else {}
-    mode = 'shortest' if context.get('mode') == 'high_speed_shortest' else 'designated'
+    mode = 'shortest' if context.get('mode') in {'high_speed_shortest', 'shortest'} else 'designated'
     raw_nodes = data.get('route') or []
     nodes = []
     for index, row in enumerate(raw_nodes):
@@ -117,6 +117,7 @@ def _rail_route(receipts: list[dict]) -> dict:
             continue
         nodes.append({'index': index, 'station': row.get('station'), 'telecode': row.get('telecode'),
                       'line': row.get('line') or None, 'segment_km': row.get('km'),
+                      'is_via': bool(row.get('is_via')), 'geometry_index': row.get('geometry_index'),
                       'cumulative_km': row.get('cum_km'), 'cumulative_confirmed': bool(row.get('cum_from_total')),
                       'settlement_station': row.get('settlement_station'), 'raw_mileage': row.get('raw_mileage')})
     if not nodes:
@@ -127,14 +128,24 @@ def _rail_route(receipts: list[dict]) -> dict:
     confidence = bool(data.get('total_km_confident'))
     if total is None and nodes and nodes[-1].get('cumulative_confirmed'):
         total, confidence = nodes[-1]['cumulative_km'], True
-    mileage_basis = data.get('mileage_basis') or ('osm_track_geometry' if data.get('source') in {'local_osm_graph', 'local_osm_dict'} else 'passenger_tariff_route')
+    mileage_basis = data.get('mileage_basis')
+    if not mileage_basis and nodes:
+        mileage_basis = ('osm_track_geometry' if data.get('source') in {'local_osm_graph', 'local_osm_dict'}
+                         else 'passenger_tariff_route')
+    via_stations = data.get('via_stations') or context.get('via_stations') or []
+    if data.get('is_partial') and card['status'] == 'success':
+        card['status'] = 'partial'
     card.update(mode=mode, mileage_basis=mileage_basis,
-                mode_label='铁路最短径路' if mode == 'shortest' else '指定线路径路',
+                via_stations=via_stations, geometry=data.get('geometry') or [],
+                is_partial=bool(data.get('is_partial')), known_endpoints=data.get('known_endpoints') or [],
+                mode_label='经由最短径路' if via_stations else '铁路最短径路' if mode == 'shortest' else '指定线路径路',
                 from_station=data.get('from_station') or context.get('from_station'),
                 to_station=data.get('to_station') or context.get('to_station'),
                 line_name=data.get('line') or context.get('line'), total_km=total, total_km_confident=confidence,
                 nodes=nodes, lines=data.get('lines') or list(dict.fromkeys(n['line'] for n in nodes if n['line'])),
                 total=receipt.get('total'), shown=len(nodes), truncated=bool(receipt.get('truncated')))
+    if card['status'] == 'empty':
+        card['message'] = receipt.get('error') or receipt.get('note') or '暂无匹配径路'
     return card
 
 

@@ -5,7 +5,7 @@
   "emu_routing": "查询动车组车次或车组历史交路记录；拒绝未来日期和不支持的车次，记录时间不是到发时间。recent=true 查最近记录。",
   "station_screen": "查询车站到发大屏，支持方向、时段、车型筛选；空结果无法区分窗口、电报码或当日无车。",
   "station_lookup": "查车站名、拼音、电报码及相近或同音候选；候选须核对后使用。",
-  "rail_route_mileage": "shortest 查两站最短径路；designated 查指定线路line_name的站序和区间里程。兼容high_speed_shortest/designated_line，分别保留里程口径。",
+  "rail_route_mileage": "shortest 查铁路最短径路。用户明确要求经过中间站时按顺序传 via_stations，最多 3 站，仅用本地轨网。designated 查指定线路 line_name 的站序和区间里程。区分轨道几何里程和客运运价里程，轨网节点不表示列车停站。",
   "photo_spot_search": "检索本地拍车机位攻略，只返回真实库内记录；无记录返回 empty，不能编造地点。",
   "rail_knowledge_lookup": "检索离线铁路知识与车迷黑话词典，仅用于深入科普或核对冷门车型外号、信号机/列控/编组/车次术语；日常热梗无需调用。",
   "local_data_export": "从本地离线数据库（dict.db）按条件筛选并导出指定数据，默认 CSV 格式。支持动车组档案(emu_archive)、车站档案(station_profile)、精选机位(photo_spot_clean)、铁路热梗(rail_lore)、线路站序(line_station)、线路汇总(line_master)、GTFS车站/车次。",

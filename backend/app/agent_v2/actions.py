@@ -21,7 +21,7 @@ def resolve(action: dict) -> list[dict]:
                'ticket_fare': {'kind', 'train', 'train_code', 'date', 'from_station', 'to_station', 'operation', 'fare_basis'},
                'ticket_query': {'kind', 'train', 'train_code', 'date', 'from_station', 'to_station', 'operation', 'fare_basis'},
                'station_screen': {'kind', 'station', 'date', 'window_start', 'window_end', 'direction', 'after_time', 'before_time', 'train_type', 'limit', 'align_now', 'include_route'},
-               'rail_route': {'kind', 'from_station', 'to_station', 'mode', 'line_name', 'line'}}
+               'rail_route': {'kind', 'from_station', 'to_station', 'via_stations', 'mode', 'line_name', 'line'}}
     if not isinstance(kind, str) or kind not in allowed or set(action) - allowed[kind]:
         raise ValueError('不支持的卡片操作')
     if kind == 'train_schedule' and 'train' in action and 'train_code' in action:

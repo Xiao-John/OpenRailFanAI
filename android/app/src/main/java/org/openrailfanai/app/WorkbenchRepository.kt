@@ -15,6 +15,8 @@ data class CapabilityInvokeResult(
     val rawJson: JSONObject,
 )
 
+data class RailRouteSuggestion(val name: String, val telecode: String?)
+
 data class ExportFilterField(
     val key: String,
     val label: String,
@@ -54,6 +56,19 @@ data class ExportDownloadResult(
 /** Direct zero-LLM HTTP client for human-facing workbench tools and local DB export. */
 class WorkbenchRepository(private val baseUrl: String) {
 
+    fun routeSuggestions(text: String, line: Boolean): List<RailRouteSuggestion> {
+        val query = URLEncoder.encode(text.trim(), "UTF-8")
+        val kind = if (line) "line" else "station"
+        val data = getJson("$baseUrl/api/rail-route/suggestions?q=$query&kind=$kind", "本地径路提示", timeoutMs = 2_000)
+        val suggestions = data.optJSONArray("suggestions") ?: return emptyList()
+        return (0 until minOf(suggestions.length(), 6)).mapNotNull { index ->
+            val row = suggestions.optJSONObject(index) ?: return@mapNotNull null
+            val name = (row.opt("name") as? String)?.takeIf { it.isNotBlank() && it.length <= 64 }
+                ?: return@mapNotNull null
+            RailRouteSuggestion(name, (row.opt("telecode") as? String)?.takeIf { it.length == 3 })
+        }
+    }
+
     fun stationScreen(station: String, date: String? = null): StationScreenResult {
         val qStation = URLEncoder.encode(station.trim(), "UTF-8")
         val qDate = date?.takeIf(String::isNotBlank)?.let { "&date=${URLEncoder.encode(it, "UTF-8")}" }.orEmpty()
@@ -62,12 +77,24 @@ class WorkbenchRepository(private val baseUrl: String) {
         return DisplayResultParser.stationScreen(cardObj)
     }
 
-    fun railRoute(fromStation: String, toStation: String, mode: String = "shortest", lineName: String? = null): RailRouteResult {
-        val qFrom = URLEncoder.encode(fromStation.trim(), "UTF-8")
-        val qTo = URLEncoder.encode(toStation.trim(), "UTF-8")
-        val qMode = URLEncoder.encode(mode, "UTF-8")
-        val qLine = lineName?.takeIf(String::isNotBlank)?.let { "&line_name=${URLEncoder.encode(it, "UTF-8")}" }.orEmpty()
-        val json = getJson("$baseUrl/api/rail-route?from_station=$qFrom&to_station=$qTo&mode=$qMode$qLine", "径路里程接口（/api/rail-route）")
+    fun railRoute(
+        fromStation: String,
+        toStation: String,
+        mode: String = "shortest",
+        lineName: String? = null,
+        viaStations: List<String> = emptyList(),
+    ): RailRouteResult {
+        val query = buildList {
+            fun param(name: String, value: String) = "$name=${URLEncoder.encode(value.trim(), "UTF-8")}"
+            // Omit absent endpoints for a full named line. Empty strings are
+            // explicitly rejected by the shared model/workbench schema.
+            if (fromStation.isNotBlank()) add(param("from_station", fromStation))
+            if (toStation.isNotBlank()) add(param("to_station", toStation))
+            add(param("mode", mode))
+            if (!lineName.isNullOrBlank()) add(param("line_name", lineName))
+            viaStations.forEach { add(param("via_stations", it)) }
+        }.joinToString("&")
+        val json = getJson("$baseUrl/api/rail-route?$query", "径路里程接口（/api/rail-route）")
         val cardObj = extractCard(json)
         return DisplayResultParser.railRoute(cardObj)
     }
@@ -247,11 +274,11 @@ class WorkbenchRepository(private val baseUrl: String) {
             ?: json.optJSONObject("card")
             ?: json
 
-    private fun getJson(url: String, label: String): JSONObject {
+    private fun getJson(url: String, label: String, timeoutMs: Int = 15_000): JSONObject {
         val connection = (URL(url).openConnection() as HttpURLConnection).apply {
             requestMethod = "GET"
-            connectTimeout = 6_000
-            readTimeout = 15_000
+            connectTimeout = minOf(6_000, timeoutMs)
+            readTimeout = timeoutMs
             setRequestProperty("Accept", "application/json")
         }
         try {

@@ -16,6 +16,7 @@
 from __future__ import annotations
 
 import asyncio
+from unittest.mock import patch
 
 from app.pipeline import retrieve as retrieve_mod
 from app.pipeline.extract import Slots
@@ -74,13 +75,17 @@ async def _fake_post(url: str, data: dict, **kw) -> str:
 
 def _with_fake_post():
     original = rl.post_text
+    local = patch("app.data.rail_graph.local_line_stations", return_value=None)
+    local.start()
     rl.post_text = _fake_post                      # type: ignore[assignment]
     rl._LINE_CACHE.clear()
     _calls.clear()
-    return original
+    return original, local
 
 
-def _restore(original):
+def _restore(state):
+    original, local = state
+    local.stop()
     rl.post_text = original                        # type: ignore[assignment]
     rl._LINE_CACHE.clear()
 
@@ -223,6 +228,7 @@ def test_line_name_detection_and_normalization():
     assert rl.normalize_line_name("老京沪线") == "京沪线"
     assert rl.normalize_line_name("京沪高铁") == "京沪高速线"
     assert rl.normalize_line_name("京沪线") == "京沪线"
+    assert rl.normalize_line_name("新长线") == "新长线"
     # 泛指词不应被当成线路名
     from app.pipeline.retrieve import _detect_line_name
 

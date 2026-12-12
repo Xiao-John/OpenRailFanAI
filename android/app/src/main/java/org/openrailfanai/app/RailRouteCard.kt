@@ -1,7 +1,6 @@
 package org.openrailfanai.app
 
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -12,7 +11,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -35,10 +33,20 @@ private const val ROUTE_STATIONS_COLLAPSE_LIMIT = 10
 
 internal fun formatRailRouteKm(value: Double): String = value.toBigDecimal().stripTrailingZeros().toPlainString()
 
+internal val RailRouteResult.distanceLabel: String
+    get() = when {
+        partial -> "已收录区间"
+        mileageBasis == "osm_track_geometry" -> "轨道几何里程"
+        mileageBasis == "passenger_tariff_route" -> "客运运价里程"
+        else -> "总里程"
+    }
+
+internal val RailRouteResult.itinerary: String
+    get() = (listOf(fromStation ?: "起点") + viaStations + (toStation ?: "终点")).joinToString(" → ")
+
 @Composable
 fun RailRouteCard(
     value: RailRouteResult,
-    onSwitchMode: ((String) -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     var expanded by remember(value) { mutableStateOf(false) }
@@ -94,43 +102,28 @@ fun RailRouteCard(
                 }
                 value.totalDistanceKm?.let { km ->
                     RailStat(
-                        value = "${formatRailRouteKm(km)} km",
-                        label = "总里程",
+                        value = (if (value.confident) "" else "约 ") + "${formatRailRouteKm(km)} km",
+                        label = value.distanceLabel,
                         valueColor = trackColor,
                         modifier = Modifier.testTag("rail-route-distance"),
                     )
                 }
             }
 
-            // Mode switcher as segmented chips
-            if (onSwitchMode != null) {
-                val modes = listOf(
-                    Triple("shortest", "铁路最短径路", "route"),
-                    Triple("designated", "指定线路径路", "track"),
+            if (value.viaStations.isNotEmpty()) {
+                BasicText(
+                    text = "经由 " + value.viaStations.joinToString(" → "),
+                    style = RailTheme.labelStyle(RailTheme.positive),
+                    modifier = Modifier.testTag("rail-route-via-summary"),
                 )
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState())
-                        .testTag("rail-route-mode-switcher"),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    modes.forEach { (key, label, icon) ->
-                        RailChip(
-                            label = label,
-                            selected = value.mode == key,
-                            icon = icon,
-                            tag = "rail-route-mode-$key",
-                            onClick = { onSwitchMode(key) },
-                        )
-                    }
-                }
+            }
+            if (value.status in setOf("success", "partial") && value.geometry.isNotEmpty()) {
+                RailRouteDiagram(value)
             }
 
             // Visual rail track timeline
             when {
-                value.status == "failed" || !value.error.isNullOrBlank() -> {
+                value.status in setOf("failed", "error") || !value.error.isNullOrBlank() -> {
                     RailEmptyState(
                         icon = "warning",
                         title = "径路查询失败",
@@ -221,7 +214,16 @@ fun RailRouteCard(
 
             // Footer: note + sources
             val showNote = !value.note.isNullOrBlank()
-            val showSources = value.sources.isNotEmpty()
+            val sources = value.sources.mapNotNull { source ->
+                when {
+                    source == "local://dict.db/rail_graph" -> "本地轨网"
+                    source == "local://dict.db/line_station" -> "本地线路库"
+                    source.startsWith("https://jprailfan.com/") -> "黄河铁路网"
+                    source.startsWith("local://") -> "本地资料"
+                    else -> source.takeIf { it.startsWith("https://") || it.startsWith("http://") }
+                }
+            }.distinct()
+            val showSources = sources.isNotEmpty()
             if (showNote || showSources) {
                 RailDivider()
                 Column(
@@ -238,7 +240,7 @@ fun RailRouteCard(
                     }
                     if (showSources) {
                         BasicText(
-                            text = "来源：${value.sources.joinToString(" · ")}",
+                            text = "来源：${sources.joinToString(" · ")}",
                             style = RailTheme.captionStyle(RailTheme.inkTertiary),
                         )
                     }

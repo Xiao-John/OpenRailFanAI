@@ -268,6 +268,16 @@ data class RailRouteSegment(
     val stations: List<String> = emptyList(),
 )
 
+data class RailRoutePoint(val latitude: Double, val longitude: Double)
+
+data class RailRouteStop(
+    val name: String,
+    val telecode: String?,
+    val cumulativeKm: Double?,
+    val isVia: Boolean,
+    val geometryIndex: Int?,
+)
+
 data class RailRouteResult(
     val status: String,
     val fromStation: String?,
@@ -281,6 +291,12 @@ data class RailRouteResult(
     val sources: List<String>,
     val note: String? = null,
     val error: String? = null,
+    val mileageBasis: String? = null,
+    val confident: Boolean = true,
+    val partial: Boolean = false,
+    val viaStations: List<String> = emptyList(),
+    val stops: List<RailRouteStop> = emptyList(),
+    val geometry: List<RailRoutePoint> = emptyList(),
 )
 
 data class RailLogEntry(
@@ -637,6 +653,21 @@ object DisplayResultParser {
         )
     }
 
+    private fun routeGeometry(raw: JSONArray?): List<RailRoutePoint> {
+        if (raw == null || raw.length() !in 2..256) return emptyList()
+        // Never remove individual vertices. That would silently shift every
+        // station's geometry_index and join distant points across a gap.
+        val points = List(raw.length()) { i ->
+            val pair = raw.optJSONArray(i) ?: return emptyList()
+            if (pair.length() != 2) return emptyList()
+            val lat = (pair.opt(0) as? Number)?.toDouble() ?: return emptyList()
+            val lon = (pair.opt(1) as? Number)?.toDouble() ?: return emptyList()
+            if (lat !in -90.0..90.0 || lon !in -180.0..180.0) return emptyList()
+            RailRoutePoint(lat, lon)
+        }
+        return points.takeIf { it.any { point -> point != points.first() } }.orEmpty()
+    }
+
     internal fun railRoute(item: JSONObject): RailRouteResult {
         fun JSONObject.kilometers(vararg keys: String): Double? = keys.firstNotNullOfOrNull { key ->
             if (has(key) && !isNull(key)) optDouble(key, Double.NaN).takeIf { it.isFinite() && it >= 0 } else null
@@ -666,9 +697,28 @@ object DisplayResultParser {
                 )
             }
         }
-        val mode = item.string("mode") ?: "shortest"
+        val mode = if (item.string("mode") in setOf("designated", "designated_line")) "designated" else "shortest"
+        val points = routeGeometry(item.optJSONArray("geometry"))
+        val stops = nodes.map { node ->
+            RailRouteStop(
+                name = node.string("station").orEmpty(),
+                telecode = node.string("telecode"),
+                cumulativeKm = node.kilometers("cumulative_km").takeIf { node.optBoolean("cumulative_confirmed", true) },
+                isVia = node.optBoolean("is_via"),
+                geometryIndex = (node.opt("geometry_index") as? Number)?.let { index ->
+                    index.toInt().takeIf { it in points.indices && it.toDouble() == index.toDouble() }
+                },
+            )
+        }
+        // The graph may omit dense intermediate anchors, never either terminus.
+        val anchors = stops.mapNotNull { it.geometryIndex }
+        val geometry = points.takeIf {
+            stops.firstOrNull()?.geometryIndex == 0 && stops.lastOrNull()?.geometryIndex == points.lastIndex &&
+                anchors.zipWithNext().all { (a, b) -> a < b }
+        }.orEmpty()
+        val status = item.string("status") ?: if (segments.isNotEmpty() || stations.isNotEmpty()) "success" else "empty"
         return RailRouteResult(
-            status = item.optString("status", if (segments.isNotEmpty() || stations.isNotEmpty()) "success" else "empty"),
+            status = status,
             fromStation = item.string("from_station") ?: item.string("origin"),
             toStation = item.string("to_station") ?: item.string("destination"),
             mode = mode,
@@ -678,8 +728,15 @@ object DisplayResultParser {
             segments = segments,
             stations = stations,
             sources = item.stringArray("sources"),
-            note = item.string("note"),
-            error = item.string("error") ?: item.stringArray("errors").joinToString("；").takeIf(String::isNotBlank),
+            note = item.string("note") ?: item.string("message")?.takeIf { status == "empty" },
+            error = item.string("error") ?: item.stringArray("errors").joinToString("；").takeIf(String::isNotBlank)
+                ?: item.string("message")?.takeIf { status in setOf("failed", "error") },
+            mileageBasis = item.string("mileage_basis"),
+            confident = item.optBoolean("total_km_confident", true),
+            partial = item.optBoolean("is_partial", status == "partial"),
+            viaStations = item.stringArray("via_stations").ifEmpty { stops.filter { it.isVia }.map { it.name } },
+            stops = stops,
+            geometry = geometry,
         )
     }
 

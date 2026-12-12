@@ -2,10 +2,10 @@
 from __future__ import annotations
 
 import asyncio
-from typing import Optional
+from typing import Literal, Optional
 from fastapi import APIRouter, Body, HTTPException, Query, Request, Response
 from app.agent_v2 import tools
-from app.data import data_export
+from app.data import data_export, rail_graph
 
 router = APIRouter(tags=['workbench'])
 
@@ -34,8 +34,17 @@ async def station_screen(station: str = Query(..., min_length=1, max_length=500)
 
 @router.get('/rail-route')
 async def rail_route(from_station: Optional[str] = None, to_station: Optional[str] = None,
-                     mode: str = 'shortest', line_name: Optional[str] = None, line: Optional[str] = None):
+                     mode: str = 'shortest', line_name: Optional[str] = None, line: Optional[str] = None,
+                     via_stations: Optional[list[str]] = Query(None)):
     return await invoke('rail_route_mileage', {k: v for k, v in locals().items() if v is not None})
+
+
+@router.get('/rail-route/suggestions')
+async def route_suggestions(q: str = Query(..., min_length=1, max_length=64),
+                            kind: Literal['station', 'line'] = 'station',
+                            limit: int = Query(6, ge=1, le=20)):
+    """Suggest literal names from the installed route index. Never look up partial input online."""
+    return {'suggestions': await asyncio.to_thread(rail_graph.route_suggestions, q, kind=kind, limit=limit)}
 
 
 @router.post('/spotting-window')

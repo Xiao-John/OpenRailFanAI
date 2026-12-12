@@ -13,6 +13,7 @@ import math
 from typing import Any
 
 from app.dates import resolve_date, railway_today
+from app.data.rail_graph import MAX_VIA_STATIONS
 from app.tools.base import ToolResult
 from app.query_cache import QueryCache, query_scope
 from app.tools.ticket_snapshot import request_scope
@@ -52,6 +53,9 @@ _SPECS = {
         'align_now': {'type': 'boolean'}, 'include_route': {'type': 'boolean'}, 'limit': _LIMIT}, ['station']),
     'station_lookup': ({'name': text('车站名、拼音或电报码'), 'limit': _LIMIT}, ['name']),
     'rail_route_mileage': ({'mode': text(enum=['shortest', 'designated', 'high_speed_shortest', 'designated_line']), **_OD,
+        'via_stations': {'type': 'array', 'minItems': 1, 'maxItems': MAX_VIA_STATIONS,
+                         'items': text('经由车站名', maxLength=64),
+                         'description': '仅 shortest，按给定顺序经过用户明确要求的车站，仅查本地轨网'},
         'line': text('指定线路名称，兼容字段'), 'line_name': text('指定线路名称')}, []),
     'photo_spot_search': ({'location': text('车站或地点范围'), 'line': text('可选线路或拍摄目标'), 'limit': _LIMIT}, ['location']),
     'rail_knowledge_lookup': ({'query': text('关键词、外号或铁路术语'), 'category': text(enum=['emu_nickname', 'loco_nickname', 'bureau_depot', 'railfan_slang', 'rail_basics', 'rail_meme']), 'limit': {'type': 'integer', 'minimum': 1, 'maximum': 15}}, ['query']),
@@ -196,10 +200,18 @@ def validate(name: str, arguments: dict) -> dict:
     if name == 'rail_route_mileage':
         if args['mode'] == 'high_speed_shortest' and not all(args.get(k) for k in _OD):
             raise ValueError('最短径路查询需要出发站和到达站')
+        if args['mode'] == 'high_speed_shortest' and args.get('line'):
+            raise ValueError('指定线路名时请选择指定线路模式')
+        if args['mode'] == 'designated_line' and args.get('via_stations'):
+            raise ValueError('指定线路模式不支持经由站')
         if args['mode'] == 'designated_line' and not args.get('line'):
             raise ValueError('指定线路查询需要 line')
         if bool(args.get('from_station')) != bool(args.get('to_station')):
             raise ValueError('区间查询需要同时提供出发站和到达站')
+        if args.get('from_station'):
+            points = [args['from_station'], *args.get('via_stations', []), args['to_station']]
+            if any(a == b for a, b in zip(points, points[1:])):
+                raise ValueError('相邻站点不能相同')
     if name == 'ticket_query':
         args.setdefault('operation', 'both')
         args.setdefault('refresh', False)
@@ -403,6 +415,13 @@ async def execute(name: str, arguments: dict, *, user_context=None) -> dict:
     statuses = [r['status'] for r in receipts]
     status = 'ok' if 'ok' in statuses else 'error' if 'error' in statuses else 'empty'
     cards = projection.project(name, receipts)
+    if name == 'rail_route_mileage':
+        # The coordinates belong to the card. Sending the polyline to the model
+        # a second time can crowd actual station and mileage evidence out of context.
+        for receipt in receipts:
+            data = receipt.get('data')
+            if isinstance(data, dict):
+                data.pop('geometry', None)
     sources = list(dict.fromkeys(s for r in receipts for s in r.get('sources', [])))
     summaries = [r.get('error') or r.get('note') or r.get('text') or r['status'] for r in receipts]
     summary = '；'.join(dict.fromkeys(s.splitlines()[0] for s in summaries if s))[:500]

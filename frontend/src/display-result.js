@@ -132,6 +132,32 @@ export function normalizeStationScreen(result) {
 export function normalizeRailRoute(result) {
   if (!result || typeof result !== "object") return null;
   const nodes = Array.isArray(result.nodes) ? result.nodes.filter(node => node && typeof node.station === "string" && node.station.trim()) : [];
+  const distance = value => {
+    if (typeof value !== "number" && !(typeof value === "string" && value.trim())) return null;
+    const km = toFiniteNumber(value);
+    return km != null && km >= 0 ? km : null;
+  };
+  const points = result.geometry;
+  // Preserve original indices or omit the sketch entirely. Filtering bad
+  // points would silently associate a stop with a different vertex.
+  const geometry = Array.isArray(points) && points.length >= 2 && points.length <= 256 &&
+    points.every(p => Array.isArray(p) && p.length === 2 && p.every(Number.isFinite) &&
+      Math.abs(p[0]) <= 90 && Math.abs(p[1]) <= 180) &&
+    points.some(p => p[0] !== points[0][0] || p[1] !== points[0][1]) ? points : [];
+  const mapped = nodes.filter(n => Number.isInteger(n.geometry_index) &&
+    n.geometry_index >= 0 && n.geometry_index < geometry.length).map(n => ({
+    station: n.station,
+    index: n.geometry_index,
+    telecode: typeof n.telecode === "string" ? n.telecode : "",
+    via: n.is_via === true,
+    cumulative: n.cumulative_confirmed === false ? null : distance(n.cumulative_km),
+  }));
+  // Long routes can omit intermediate indices, never the two termini.
+  const markers = nodes[0]?.geometry_index === 0 && nodes[nodes.length - 1]?.geometry_index === geometry.length - 1 &&
+    mapped.every((m, i) => !i || m.index > mapped[i - 1].index) ? mapped : [];
+  const via = Array.isArray(result.via_stations)
+    ? result.via_stations.filter(v => typeof v === "string" && v.trim()).slice(0, 3)
+    : nodes.filter(n => n.is_via === true).slice(0, 3).map(n => n.station);
   const rawSegments = Array.isArray(result.segments) && result.segments.length ? result.segments : nodes.slice(1).map((node, index) => ({
     line_name: node.line || result.line_name || "未命名线路",
     from_station: nodes[index].station,
@@ -144,12 +170,11 @@ export function normalizeRailRoute(result) {
     if (!seg || typeof seg !== "object") continue;
     const lineName = seg.line_name || seg.name || "";
     if (!lineName) continue;
-    const km = seg.distance_km != null && seg.distance_km !== "" ? Number(seg.distance_km) : null;
     segments.push({
       line_name: String(lineName),
       from_station: seg.from_station || seg.start || "",
       to_station: seg.to_station || seg.end || "",
-      distance_km: km != null && Number.isFinite(km) ? km : null,
+      distance_km: distance(seg.distance_km),
       stations: Array.isArray(seg.stations) ? seg.stations.filter(Boolean).map(String) : [],
     });
   }
@@ -157,20 +182,25 @@ export function normalizeRailRoute(result) {
   const mode = result.mode || "shortest";
   const isDesignated = mode === "designated" || mode === "designated_line";
   const rawTotal = result.total_km ?? result.total_distance_km ?? result.distance_km;
-  const totalKm = rawTotal != null && rawTotal !== "" ? Number(rawTotal) : null;
   return {
     status: result.status || (segments.length || stations.length ? "success" : "empty"),
     from_station: result.from_station || result.origin || "",
     to_station: result.to_station || result.destination || "",
     mode,
-    mode_label: result.mode_label || (isDesignated ? "指定线路径路" : "铁路最短径路"),
+    mode_label: result.mode_label || (isDesignated ? "指定线路径路" : via.length ? "经由最短径路" : "铁路最短径路"),
     line_name: result.line_name || "",
-    total_distance_km: totalKm != null && Number.isFinite(totalKm) ? totalKm : null,
+    total_distance_km: distance(rawTotal),
+    approximate: result.total_km_confident === false,
+    mileage_label: result.is_partial || result.status === "partial" ? "已收录区间"
+      : result.mileage_basis === "osm_track_geometry" ? "轨道几何里程"
+      : result.mileage_basis === "passenger_tariff_route" ? "客运运价里程" : "",
+    via, markers, geometry,
     segments,
     stations,
     sources: Array.isArray(result.sources) ? result.sources : [],
-    note: result.note || "",
-    error: result.error || (Array.isArray(result.errors) ? result.errors.filter(Boolean).join("；") : ""),
+    note: result.note || (result.status === "empty" ? result.message : "") || "",
+    error: result.error || (Array.isArray(result.errors) ? result.errors.filter(Boolean).join("；") : "") ||
+      (["error", "failed"].includes(result.status) ? result.message || "径路查询失败" : ""),
   };
 }
 
