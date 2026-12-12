@@ -2,6 +2,7 @@
 import asyncio
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+import sqlite3
 import tempfile
 import threading
 import unittest
@@ -19,13 +20,149 @@ class SourceEdits(unittest.IsolatedAsyncioTestCase):
         self.store = Store(Path(self.tmp.name) / 'memory.db')
         self.store.set_settings(enabled=True, advanced_enabled=True)
 
-    def save(self, source='one', quote='我通常喜欢靠窗座位', text='用户通常喜欢靠窗座位', replace=False):
-        job_id = self.store.enqueue_auto('chat', source, quote)
+    def save(self, source='one', quote='我通常喜欢靠窗座位', text='用户通常喜欢靠窗座位', replace=False, *, session_id='chat'):
+        job_id = self.store.enqueue_auto(session_id, source, quote)
         job = self.store.claim_auto()
         assert job and job['id'] == job_id
         self.store.apply_auto(job_id, job['lease'], [{'kind': 'preference', 'text': text, 'evidence': quote,
             'semantic_key': 'travel.seat.preference', 'replace': replace}])
         return self.store.list_records()['records'][0]
+
+    def test_session_removal_clears_more_than_120_sources_and_pending_work(self):
+        self.save()
+        self.save('conflict', '我通常喜欢过道座位', '用户通常喜欢过道座位')
+        draft = self.store.auto_status()['drafts'][0]
+        self.store.enqueue_auto('chat', 'retry', '我通常喜欢安静机位')
+        retry = self.store.claim_auto()
+        self.store.fail_auto(retry['id'], retry['lease'])
+        self.store.enqueue_auto('chat', 'running', '我通常喜欢早点出发')
+        running = self.store.claim_auto()
+        for index in range(121):
+            self.store.enqueue_auto('chat', f'pending-{index}', '我通常喜欢靠窗座位')
+        other = self.store.enqueue_auto('other', 'one', '我通常喜欢卧铺')
+        self.assertTrue(self.store.retrieve('靠窗', session_id='other')['records'])
+        result = self.store.retract_sources('chat', all_sources=True, operation_id='delete-session')
+        self.assertEqual(result['sources'], 125)
+        self.assertEqual(self.store.retrieve('靠窗', session_id='other')['records'], [])
+        self.assertEqual(self.store.auto_status()['drafts'], [])
+        with self.assertRaises(KeyError):
+            self.store.confirm('chat', draft['draft_id'], True)
+        with self.assertRaises(Conflict):
+            self.store.apply_auto(running['id'], running['lease'], [])
+        self.store.fail_auto(running['id'], running['lease'])
+        self.assertEqual(self.store.claim_auto()['id'], other)
+        with self.store.connection() as db:
+            self.assertEqual(db.execute("""SELECT COUNT(*) FROM memory_jobs WHERE session_id='chat'
+                AND (state!='cancelled' OR source_text!='' OR lease IS NOT NULL OR result IS NOT NULL)""").fetchone()[0], 0)
+            for table in ('memory_changes', 'memory_evidence', 'records', 'terms'):
+                self.assertEqual(db.execute(f'SELECT COUNT(*) FROM {table}').fetchone()[0], 0)
+
+    def test_session_receipts_are_scoped_and_independent_evidence_survives(self):
+        row = self.save()
+        self.save(session_id='other')
+        self.store.retract_sources('chat', all_sources=True, operation_id='delete')
+        kept = self.store.get(row['id'])
+        self.assertEqual([item['session_id'] for item in kept['evidence']], ['other'])
+        self.store.retract_sources('other', all_sources=True, operation_id='delete')
+        self.assertEqual(self.store.list_records()['records'], [])
+
+    def test_confirmed_automatic_draft_survives_without_retracted_quotes(self):
+        row = self.save()
+        self.save('conflict', '我通常喜欢过道座位', '用户通常喜欢过道座位')
+        draft = self.store.auto_status()['drafts'][0]
+        confirmed = self.store.confirm('chat', draft['draft_id'], True)
+        self.assertEqual(confirmed['record']['source'], 'user')
+        self.store.set_enabled(False)
+        self.store.retract_sources('chat', all_sources=True)
+        replay = self.store.confirm('chat', draft['draft_id'], True)
+        self.assertEqual(replay['record']['text'], '用户通常喜欢过道座位')
+        self.assertNotIn('evidence', replay['record'])
+        self.assertEqual(self.store.get(row['id']), replay['record'])
+
+    def test_deleted_session_does_not_resurface_through_undo(self):
+        self.save()
+        current = self.save('two', '我以后改成喜欢过道座位', '用户通常喜欢过道座位', True, session_id='other')
+        self.store.retract_sources('chat', all_sources=True)
+        self.assertEqual(self.store.get(current['id'])['text'], '用户通常喜欢过道座位')
+        with self.store.connection() as db:
+            self.assertEqual(db.execute('SELECT COUNT(*) FROM memory_changes WHERE previous_payload IS NOT NULL').fetchone()[0], 0)
+        self.assertEqual(self.store.undo_auto(current['id'], current['revision'])['status'], 'deleted')
+        self.assertEqual(self.store.retrieve('靠窗', session_id='unrelated')['records'], [])
+
+    def test_undo_and_session_retraction_restore_supported_then_manual_values(self):
+        draft = self.store.propose('chat', fields={'kind': 'preference', 'text': '手动原始座位',
+                                                   'semantic_key': 'travel.seat.preference'})
+        self.store.confirm('chat', draft['draft_id'], True)
+        first = self.save('one', '我以后改成喜欢靠窗座位', '用户通常喜欢靠窗座位', True)
+        self.save('two', '我以后改成喜欢过道座位', '用户通常喜欢过道座位', True, session_id='other')
+        last = self.save('three', '我以后改成喜欢安静座位', '用户通常喜欢安静座位', True, session_id='third')
+        self.store.retract_sources('other', all_sources=True)
+        restored = self.store.undo_auto(last['id'], last['revision'])['record']
+        self.assertEqual(restored['text'], first['text'])
+        with self.store.connection() as db:
+            self.assertEqual(db.execute('SELECT record_revision FROM memory_evidence').fetchone()[0], restored['revision'])
+        self.store.retract_sources('chat', all_sources=True)
+        self.assertEqual(self.store.get(last['id'])['text'], '手动原始座位')
+
+    def test_receipt_failure_rolls_back_every_change_and_fence(self):
+        original = self.save()
+        guard = self.store.source_guard('chat', 'one')
+        with self.store.connection() as db:
+            db.execute("""CREATE TRIGGER abort_receipt BEFORE INSERT ON memory_retractions
+                          BEGIN SELECT RAISE(ABORT,'receipt unavailable'); END""")
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.store.retract_sources('chat', all_sources=True, operation_id='delete')
+        self.assertEqual(self.store.get(original['id']), original)
+        self.assertEqual(self.store.source_guard('chat', 'one'), guard)
+        with self.store.connection() as db:
+            db.execute('DROP TRIGGER abort_receipt')
+        self.assertEqual(self.store.retract_sources('chat', all_sources=True, operation_id='delete')['sources'], 1)
+
+    def test_replayed_older_operations_cannot_cancel_later_jobs(self):
+        first = self.save()
+        edited = self.store.retract_sources('chat', ['two', 'one'], operation_id='edit')
+        self.save()
+        removed = self.store.retract_sources('chat', all_sources=True, operation_id='delete')
+        restarted = Store(self.store.path)
+        guard = restarted.source_guard('chat', 'one')
+        current = restarted.enqueue_auto('chat', 'one', '我通常喜欢靠窗座位', expected_source=guard)
+        running = restarted.claim_auto()
+        latest = restarted.source_guard('chat', 'one')
+        self.assertEqual(restarted.retract_sources('chat', [], all_sources=True, operation_id='delete'), removed)
+        self.assertEqual(restarted.retract_sources('chat', ['one', 'two', 'one'], operation_id='edit'), edited)
+        with self.assertRaises(Conflict):
+            restarted.retract_sources('chat', ['one'], operation_id='delete')
+        self.assertEqual(restarted.source_guard('chat', 'one'), latest)
+        restarted.apply_auto(current, running['lease'], [{'kind': 'preference', 'text': first['text'],
+            'evidence': '我通常喜欢靠窗座位', 'semantic_key': 'travel.seat.preference'}])
+        self.assertEqual(restarted.retrieve('靠窗')['records'][0]['text'], first['text'])
+
+    def test_session_generation_fences_unseen_messages_and_late_claims(self):
+        other = self.store.source_guard('other', 'not-yet-enqueued')
+        guard = self.store.source_guard('chat', 'not-yet-enqueued')
+        self.store.retract_sources('chat', all_sources=True, operation_id='empty')
+        self.assertEqual(self.store.source_guard('other', 'not-yet-enqueued'), other)
+        self.assertIsNone(self.store.enqueue_auto('chat', 'not-yet-enqueued', '我通常喜欢靠窗座位', expected_source=guard))
+        for index in range(4):
+            source = f'late-{index}'
+            guard = self.store.source_guard('chat', source)
+            barrier = threading.Barrier(2)
+
+            def enqueue():
+                barrier.wait(timeout=5)
+                return self.store.enqueue_auto('chat', source, '我通常喜欢靠窗座位', expected_source=guard)
+
+            def retract():
+                barrier.wait(timeout=5)
+                return self.store.retract_sources('chat', all_sources=True, operation_id=source)
+
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                late, removal = pool.submit(enqueue), pool.submit(retract)
+                late.result(timeout=10)
+                removal.result(timeout=10)
+            self.assertIsNone(self.store.claim_auto())
+            self.assertNotEqual(self.store.source_guard('chat', source), guard)
+            self.assertEqual(self.store.source_guard('other', 'not-yet-enqueued'), other)
 
     def test_retract_before_failed_replacement_and_reuse_id(self):
         self.save()

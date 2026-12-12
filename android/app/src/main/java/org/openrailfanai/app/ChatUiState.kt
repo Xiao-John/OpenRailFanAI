@@ -4,6 +4,60 @@ import java.util.UUID
 
 enum class ChatPhase { IDLE, CONNECTING, STREAMING, COMPLETED, FAILED, STOPPED }
 
+/**
+ * A single request's SSE worker writes chunks here. The UI thread drains once per frame or
+ * synchronously before stop/completion. A replace and the following chunks stay in wire order.
+ */
+internal class ChatDeltaBuffer(private val requestId: String) {
+    private val answer = StringBuilder()
+    private val thinking = StringBuilder()
+    private var replacing = false
+    private var scheduled = false
+    @Volatile var closed = false
+        private set
+
+    /** True only when this batch needs its first frame scheduled. */
+    @Synchronized fun append(type: String, value: String): Boolean {
+        if (closed || (value.isEmpty() && type != "replace")) return false
+        when (type) {
+            "answer", "delta" -> answer.append(value)
+            "think", "thinking" -> thinking.append(value)
+            "replace" -> {
+                replacing = true
+                answer.setLength(0)
+                answer.append(value)
+            }
+            else -> return false
+        }
+        if (scheduled) return false
+        scheduled = true
+        return true
+    }
+
+    fun flush(machine: ChatStateMachine, close: Boolean = false): Boolean {
+        val body: String
+        val reasoning: String
+        val replace: Boolean
+        synchronized(this) {
+            if (closed) return false
+            closed = close
+            if (!scheduled) return false
+            body = answer.toString()
+            reasoning = thinking.toString()
+            replace = replacing
+            answer.setLength(0)
+            thinking.setLength(0)
+            replacing = false
+            scheduled = false
+        }
+        var changed = false
+        if (reasoning.isNotEmpty()) changed = machine.onEvent(requestId, "thinking", delta = reasoning)
+        if (replace) return machine.onEvent(requestId, "replace", text = body)
+        if (body.isNotEmpty()) return machine.onEvent(requestId, "answer", delta = body)
+        return changed
+    }
+}
+
 data class ChatUiState(
     val requestId: String? = null,
     val query: String = "",
@@ -34,21 +88,21 @@ data class ChatUiState(
 class ChatStateMachine(initial: ChatUiState = ChatUiState()) {
     var state: ChatUiState = initial
         private set
-    private var preserveResultsOnComplete = false
+    private var preservedResults = emptyList<DisplayResult>()
     private val streamedCardIds = mutableListOf<String?>()
 
     fun reset() {
         state = ChatUiState()
-        preserveResultsOnComplete = false
+        preservedResults = emptyList()
         streamedCardIds.clear()
     }
 
     fun begin(query: String, id: String = UUID.randomUUID().toString(), preserveResults: Boolean = false): String {
         check(!state.busy) { "An active request must be stopped before another request starts" }
-        preserveResultsOnComplete = preserveResults
+        preservedResults = if (preserveResults) state.results else emptyList()
         streamedCardIds.clear()
         state = ChatUiState(requestId = id, query = query, phase = ChatPhase.CONNECTING,
-            results = if (preserveResults) state.results else emptyList())
+            results = preservedResults)
         return id
     }
 
@@ -89,9 +143,9 @@ class ChatStateMachine(initial: ChatUiState = ChatUiState()) {
             }
             "assistant_profile" -> state.copy(phase = ChatPhase.STREAMING, assistantProfileJson = assistantProfileJson ?: state.assistantProfileJson)
             "assistant_personality" -> state.copy(phase = ChatPhase.STREAMING, assistantPersonalityJson = assistantPersonalityJson ?: state.assistantPersonalityJson)
-            "answer" -> state.copy(phase = ChatPhase.STREAMING, answer = state.answer + delta)
+            "answer", "delta" -> state.copy(phase = ChatPhase.STREAMING, answer = state.answer + delta)
             "replace" -> state.copy(phase = ChatPhase.STREAMING, answer = text)
-            "think", "thinking" -> state.copy(phase = ChatPhase.STREAMING, thinking = state.thinking + delta)
+            "think", "thinking" -> state.copy(phase = ChatPhase.STREAMING, thinking = state.thinking + delta.ifEmpty { thinking })
             "done" -> state.copy(thinking = thinking.ifBlank { state.thinking })
             // An SSE error is followed by done (which can still contain useful
             // structured results). The HTTP outcome owns terminal completion.
@@ -110,8 +164,8 @@ class ChatStateMachine(initial: ChatUiState = ChatUiState()) {
         val normalizedId = cardId?.takeIf(String::isNotBlank)
         if (normalizedId != null) {
             val index = streamedCardIds.indexOfFirst { it == normalizedId }
-            if (index >= 0 && index < cards.size) {
-                return cards.toMutableList().also { it[index] = incoming }
+            if (index >= 0 && preservedResults.size + index < cards.size) {
+                return cards.toMutableList().also { it[preservedResults.size + index] = incoming }
             }
         }
         streamedCardIds.add(normalizedId)
@@ -125,7 +179,8 @@ class ChatStateMachine(initial: ChatUiState = ChatUiState()) {
             phase = if (outcome.error == null) ChatPhase.COMPLETED else ChatPhase.FAILED,
             answer = outcome.answer,
             thinking = outcome.thinking,
-            results = if (preserveResultsOnComplete) mergeResults(state.results, outcome.displayResults) else outcome.displayResults,
+            // Done is authoritative for this turn. Streamed cards already occur in the outcome.
+            results = if (preservedResults.isNotEmpty()) mergeResults(preservedResults, outcome.displayResults) else outcome.displayResults,
             error = outcome.error,
             intent = outcome.intent,
             sources = outcome.sources,
@@ -138,7 +193,8 @@ class ChatStateMachine(initial: ChatUiState = ChatUiState()) {
             assistantProfileJson = outcome.assistantProfile?.toString() ?: state.assistantProfileJson,
             assistantPersonalityJson = outcome.assistantPersonality?.toString() ?: state.assistantPersonalityJson,
         )
-        preserveResultsOnComplete = false
+        preservedResults = emptyList()
+        streamedCardIds.clear()
         return true
     }
 

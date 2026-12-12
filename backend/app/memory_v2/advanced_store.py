@@ -76,9 +76,9 @@ def candidate(value, source):
 
 
 class AdvancedStore:
-    def retract_sources(self, session_id, source_ids):
+    def retract_sources(self, session_id, source_ids=None, *, all_sources=False, operation_id=None):
         from .source_edits import retract_sources
-        return retract_sources(self, session_id, source_ids)
+        return retract_sources(self, session_id, source_ids, all_sources=all_sources, operation_id=operation_id)
 
     @staticmethod
     def _cancel_jobs(db):
@@ -230,7 +230,8 @@ class AdvancedStore:
             return {'counts': counts, 'drafts': drafts[:12]}
 
     def undo_auto(self, record_id, expected_revision, session_id=None):
-        from .store import Conflict, validate, now
+        from .source_edits import restore_previous
+        from .store import Conflict
         with self.connection() as db:
             db.execute('BEGIN IMMEDIATE')
             row = db.execute('SELECT * FROM records WHERE id=?', (record_id,)).fetchone()
@@ -245,14 +246,12 @@ class AdvancedStore:
             key = identity(fields)
             if key:
                 db.execute('INSERT OR IGNORE INTO memory_suppressed VALUES(?)', (key,))
-            if change['previous_payload'] is None:
+            if not restore_previous(self, db, record_id, expected_revision):
                 db.execute('DELETE FROM records WHERE id=?', (record_id,))
                 db.execute('DELETE FROM terms WHERE record_id=?', (record_id,))
                 self._erase_derived(db, record_id)
                 result = {'status': 'deleted', 'id': record_id}
             else:
-                previous = validate(json.loads(change['previous_payload']))
-                self._write(db, record_id, previous, expected_revision + 1, change['previous_created_at'] or now())
                 db.execute('DELETE FROM memory_evidence WHERE record_id=? AND record_revision=?', (record_id, expected_revision))
                 db.execute('DELETE FROM memory_changes WHERE id=?', (change['id'],))
                 result = {'status': 'saved', 'record': self._record(db.execute('SELECT * FROM records WHERE id=?', (record_id,)).fetchone(), db)}

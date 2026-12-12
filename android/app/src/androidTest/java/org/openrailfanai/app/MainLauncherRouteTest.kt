@@ -14,7 +14,7 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTextReplacement
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.test.core.app.ActivityScenario
@@ -77,7 +77,9 @@ class MainLauncherRouteTest {
             compose.onNodeWithTag("history-back-control").performClick()
 
             val before = compose.onNodeWithTag("main-fixed-input").fetchSemanticsNode().boundsInWindow
-            compose.onNodeWithTag("main-input-field").performClick().performTextInput("键盘适配检查草稿")
+            // A previous run can leave a saved draft with the cursor in the
+            // middle. Start this check from exactly one known input value.
+            compose.onNodeWithTag("main-input-field").performClick().performTextReplacement("键盘适配检查草稿")
             compose.waitUntil(10_000) { bottomInsets(native!!).second > 100 }
             compose.waitUntil(10_000) {
                 val bounds = compose.onNodeWithTag("main-fixed-input").fetchSemanticsNode().boundsInWindow
@@ -110,12 +112,17 @@ class MainLauncherRouteTest {
                 }
             }
             val currentId = ConversationStore(context).currentId()
-            compose.onNodeWithContentDescription("对话历史").performClick()
-            compose.onNodeWithTag("history-select-$currentId").performClick()
+            fun selectExistingConversation() {
+                compose.onNodeWithContentDescription("打开侧栏").performClick()
+                compose.waitUntil(5_000) {
+                    compose.onAllNodesWithTag("history-select-$currentId").fetchSemanticsNodes().isNotEmpty()
+                }
+                compose.onNodeWithTag("history-select-$currentId").performClick()
+            }
+            selectExistingConversation()
             compose.onNodeWithTag("main-input-field").assertTextContains("键盘适配检查草稿")
             compose.onNodeWithContentDescription("新建对话").performClick()
-            compose.onNodeWithContentDescription("对话历史").performClick()
-            compose.onNodeWithTag("history-select-$currentId").performClick()
+            selectExistingConversation()
             compose.onNodeWithTag("main-input-field").assertTextContains("键盘适配检查草稿")
         } finally {
             instrumentation.runOnMainSync { native?.finish() }

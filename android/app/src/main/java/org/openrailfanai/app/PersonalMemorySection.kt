@@ -42,7 +42,7 @@ internal fun PersonalMemorySection(
     baseUrl: String,
     sessionId: String? = null,
     assistantName: String = "叶芃",
-    onSettingsChanged: ((Boolean) -> Unit)? = null,
+    onSettingsChanged: ((MemorySettings) -> Unit)? = null,
 ) {
     val context = LocalContext.current
     val repo = remember(baseUrl) { MemoryV2Repository(baseUrl) }
@@ -112,7 +112,7 @@ internal fun PersonalMemorySection(
                         summary = ""
                         summaryRevision = null
                     }
-                    onSettingsChanged?.invoke(s.enabled)
+                    onSettingsChanged?.invoke(s)
                 }
             }.onFailure { err ->
                 message = err.message ?: "无法读取本机记忆库。"
@@ -151,7 +151,7 @@ internal fun PersonalMemorySection(
                 crossSessionEnabled = s.crossSessionEnabled
                 revision = s.revision
                 invalidateSummary()
-                onSettingsChanged?.invoke(s.enabled)
+                onSettingsChanged?.invoke(s)
                 message = if (s.enabled) {
                     "已开启本机个人记忆（rev ${s.revision}）；可保存消息或使用“记住：内容”。"
                 } else {
@@ -177,7 +177,7 @@ internal fun PersonalMemorySection(
                 crossSessionEnabled = s.crossSessionEnabled
                 revision = s.revision
                 invalidateSummary()
-                onSettingsChanged?.invoke(s.enabled)
+                onSettingsChanged?.invoke(s)
                 message = if (crossSession) {
                     if (s.crossSessionEnabled) "已开启跨对话访问，模型可按需搜索和读取原始会话。" else "已关闭跨对话访问。"
                 } else {

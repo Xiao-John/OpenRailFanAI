@@ -48,6 +48,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.UriHandler
 import androidx.compose.runtime.key
@@ -78,7 +80,8 @@ class MainComposeActivity : ComponentActivity(), BackendService.Listener {
     private var thinkingEnabled by mutableStateOf(true)
     private val sessionMachines = mutableMapOf<String, ChatStateMachine>()
     private val sessionStates = mutableStateMapOf<String, ChatUiState>()
-    private val sessionRequestRefs = mutableMapOf<String, String>()
+    private val sessionQuestions = mutableMapOf<String, PendingQuestion>()
+    private val streamClosers = mutableMapOf<String, () -> Unit>()
     private var unreadCompletedSessions by mutableStateOf<Set<String>>(emptySet())
     private fun machineFor(id: String): ChatStateMachine = sessionMachines.getOrPut(id) { ChatStateMachine() }
     private fun stateFor(id: String): ChatUiState = sessionStates[id] ?: ChatUiState()
@@ -92,7 +95,7 @@ class MainComposeActivity : ComponentActivity(), BackendService.Listener {
     private var ocrExtractedEntities by mutableStateOf<OcrExtractedEntities?>(null)
     private var pendingCameraOcrMode by mutableStateOf(false)
     private var pendingUiContext by mutableStateOf<UiContextPayload?>(null)
-    private var memoryEnabled by mutableStateOf(false)
+    private var memorySettings by mutableStateOf<MemorySettings?>(null)
     private var excludedMemoryIds by mutableStateOf<Set<String>>(emptySet())
     private var assistantProfile by mutableStateOf(AssistantProfile())
     private var backendReady by mutableStateOf(false)
@@ -143,15 +146,15 @@ class MainComposeActivity : ComponentActivity(), BackendService.Listener {
         NativeColors.systemDark = (resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK) == android.content.res.Configuration.UI_MODE_NIGHT_YES
         conversationStore = ConversationStore(this)
         attachmentStore = AttachmentStore(this)
-        agentFiles.putAll(conversationStore.draftAttachments())
+        val drafts = conversationStore.draftAttachments()
+        agentFiles.putAll(drafts)
         io.execute {
             conversationStore.all().forEach { conversation ->
-                runCatching { attachmentStore.cleanup(conversation.id, conversationStore.requestReferences(conversation.id),
-                    listOfNotNull(conversationStore.draftAttachments()[conversation.id])) }
+                runCatching { attachmentStore.cleanup(conversation.id, conversation.requestReferences(),
+                    listOfNotNull(drafts[conversation.id])) }
             }
         }
-        if (conversationStore.current() == null) conversationStore.create()
-        conversationId = conversationStore.currentId()
+        conversationId = (conversationStore.current() ?: conversationStore.create()).id
         input = conversationStore.draft(conversationId)
         setContent {
             CompositionLocalProvider(LocalUriHandler provides object : UriHandler {
@@ -204,7 +207,7 @@ class MainComposeActivity : ComponentActivity(), BackendService.Listener {
                                 baseUrl = "http://127.0.0.1:$connectedPort",
                                 sessionId = conversationId,
                                 assistantName = assistantProfile.name,
-                                onSettingsChanged = { memoryEnabled = it },
+                                onSettingsChanged = { memorySettings = it },
                             )
                             else BasicText("正在连接设备内服务…", style = RailTheme.bodyStyle(RailTheme.inkSecondary))
                         }
@@ -268,10 +271,10 @@ class MainComposeActivity : ComponentActivity(), BackendService.Listener {
                 androidx.compose.runtime.LaunchedEffect(baseUrl, pageNavigation) {
                     if (baseUrl != null && pageNavigation.current == MainPage.CHAT) {
                         io.execute {
-                            val enabled = runCatching { MemoryV2Repository(baseUrl).getSettings().enabled }.getOrNull()
+                            val memory = runCatching { MemoryV2Repository(baseUrl).getSettings() }.getOrNull()
                             val profile = runCatching { AssistantProfileRepository(baseUrl).getProfile() }.getOrNull()
                             runOnUiThread {
-                                if (enabled != null) memoryEnabled = enabled
+                                if (memory != null) memorySettings = memory
                                 if (profile != null) assistantProfile = profile
                             }
                         }
@@ -281,18 +284,40 @@ class MainComposeActivity : ComponentActivity(), BackendService.Listener {
                 Column(Modifier.fillMaxSize().background(RailTheme.canvas).windowInsetsPadding(WindowInsets.safeDrawing)) {
                 Box(Modifier.weight(1f).fillMaxWidth()) {
                 AnimatedContent(activeTab, Modifier.fillMaxSize(), transitionSpec = { RailMotion.tabTransition() }, label = "workspace-tab") { tab -> when (tab) {
-                WorkspaceTab.CHAT -> key(conversationId) { MainChatScreen(
+                WorkspaceTab.CHAT -> key(conversationId) {
+                // Share one committed snapshot across keystrokes and streaming frames.
+                // The file revision includes changes made by settings and the retained WebView.
+                val fileRevision by conversationStore.fileRevision.collectAsState()
+                val conversation = remember(conversationId, fileRevision) { conversationStore.find(conversationId) }
+                val thinkingCollapsed = remember(fileRevision) { settingsRepository.thinkingCollapsed() }
+                if (conversation == null) {
+                    LaunchedEffect(conversationId, fileRevision) {
+                        val replacement = conversationStore.current() ?: return@LaunchedEffect
+                        if (replacement.id != conversationId) {
+                            if (busy) stopQueryFor(conversationId, persist = false)
+                            conversationId = replacement.id
+                            input = conversationStore.draft(replacement.id)
+                        }
+                    }
+                }
+                MainChatScreen(
                 status = status,
                 connected = connectedPort > 0,
                 photoBackendUrl = baseUrl,
                 chatState = chatState,
-                messages = conversationStore.all().firstOrNull { it.id == conversationId }?.messages.orEmpty(),
-                conversationTokens = conversationStore.all().firstOrNull { it.id == conversationId }?.totalTokens ?: 0L,
+                messages = conversation?.messages.orEmpty(),
+                showLiveReply = sessionQuestions[conversationId]?.let { question ->
+                    val latest = conversation?.messages?.lastOrNull()
+                    if (chatState.phase == ChatPhase.STOPPED) {
+                        latest?.role == "assistant" && latest.meta?.optString("request_ref") == question.requestRef
+                    } else question.matches(latest)
+                } != false,
+                conversationTokens = conversation?.totalTokens ?: 0L,
                 input = input,
                 onInputChange = { input = it },
                 thinkingEnabled = thinkingEnabled,
                 onThinkingEnabledChange = { thinkingEnabled = it },
-                thinkingDefaultCollapsed = settingsRepository.thinkingCollapsed(),
+                thinkingDefaultCollapsed = thinkingCollapsed,
                 pendingAttachment = agentFiles[conversationId]?.let { file ->
                     val bytes = file.optLong("size")
                     PendingAttachment(file.optString("name"), bytes, AppAgent.isImage(file.optString("name"), file.optString("mime")))
@@ -330,8 +355,8 @@ class MainComposeActivity : ComponentActivity(), BackendService.Listener {
                     startActivity(Intent.createChooser(share, "分享回复"))
                 },
                 onRegenerate = { query -> submitQuery(query) },
-                onRegenerateMessage = { message -> regenerateMessage(message) },
-                onEditUserMessage = { idx, text -> editUserMessage(idx, text) },
+                onRegenerateMessage = { message -> regenerateMessage(message, conversation?.messages.orEmpty()) },
+                onEditUserMessage = ::editUserMessage,
                 onRetryQuery = { query -> retryLatestRequest(query) },
                 onFollowup = { draft -> input = draft },
                 onTrainTap = { code -> selectedTrainChip = code },
@@ -480,14 +505,21 @@ class MainComposeActivity : ComponentActivity(), BackendService.Listener {
                             pageNavigation = MainPageNavigation.root()
                         },
                         onRename = { id, title -> conversationStore.rename(id, title); conversationRevision++ },
-                        onDelete = { id ->
+                        onDelete = deleteFromHistory@{ id ->
+                            val removed = runCatching {
+                                if (conversationId != id) saveCurrentDraft()
+                                conversationStore.delete(id)
+                            }
+                            if (removed.isFailure) {
+                                Toast.makeText(this@MainComposeActivity, "对话删除失败，请检查本机存储后重试。", Toast.LENGTH_LONG).show()
+                                return@deleteFromHistory
+                            }
                             if (stateFor(id).busy) stopQueryFor(id, persist = false)
                             sessionMachines.remove(id)
                             sessionStates.remove(id)
-                            sessionRequestRefs.remove(id)
+                            sessionQuestions.remove(id)
                             unreadCompletedSessions = unreadCompletedSessions - id
-                            saveCurrentDraft()
-                            conversationStore.delete(id)
+                            if (baseUrl != null) retryMemoryRetractions(baseUrl, notifyPending = true)
                             agentFiles.remove(id)
                             io.execute { runCatching { attachmentStore.deleteConversation(id) } }
                             conversationId = conversationStore.currentId()
@@ -566,13 +598,14 @@ class MainComposeActivity : ComponentActivity(), BackendService.Listener {
                     check(code == 200) { "HTTP $code" }
                 } finally { connection.disconnect() }
             }
-            val enabled = if (probe.isSuccess) runCatching { MemoryV2Repository(base).getSettings().enabled }.getOrDefault(false) else false
+            val memory = if (probe.isSuccess) runCatching { MemoryV2Repository(base).getSettings() }.getOrNull() else null
             val profile = if (probe.isSuccess) runCatching { AssistantProfileRepository(base).getProfile() }.getOrNull() else null
             runOnUiThread {
                 if (probe.isSuccess) {
                     repository = ChatRepository(base, applicationContext)
                     connectedPort = port
-                    memoryEnabled = enabled
+                    memorySettings = memory
+                    retryMemoryRetractions(base, notifyPending = memory?.enabled == true)
                     if (profile != null) assistantProfile = profile
                     startupFailedDetail = null
                     status = ""
@@ -589,8 +622,18 @@ class MainComposeActivity : ComponentActivity(), BackendService.Listener {
         startupFailedDetail = detail
     }
 
+    private fun retryMemoryRetractions(base: String, notifyPending: Boolean = false) {
+        if (streamIo.isShutdown) return
+        streamIo.execute {
+            val delivered = conversationStore.memoryRetractions.deliver(MemoryV2Repository(base)::retractSources)
+            if (!delivered && notifyPending) runOnUiThread {
+                if (!isDestroyed) Toast.makeText(this, "自动记忆撤回待完成，下次发送或启动时会重试。", Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
     private fun openNewConversation() {
-        val current = conversationStore.all().firstOrNull { it.id == conversationId }
+        val current = conversationStore.find(conversationId)
         if (!busy && current?.messages?.isEmpty() == true) {
             Toast.makeText(this, "已在新对话中", Toast.LENGTH_SHORT).show()
             pageNavigation = MainPageNavigation.root()
@@ -607,27 +650,23 @@ class MainComposeActivity : ComponentActivity(), BackendService.Listener {
     private class AttachmentInputException(cause: Throwable) : IllegalStateException("原附件已丢失或损坏，请重新导入后发送；本次未发送请求。", cause)
 
     private fun retryLatestRequest(query: String) {
-        val previous = conversationStore.all().firstOrNull { it.id == conversationId }?.messages.orEmpty()
+        val previous = conversationStore.find(conversationId)?.messages.orEmpty()
             .lastOrNull { it.role == "assistant" && it.meta?.optString("query") == query }
         if (previous != null) regenerateMessage(previous) else submitQuery(query)
     }
 
-    private fun regenerateMessage(message: StoredMessage) {
+    private fun regenerateMessage(
+        message: StoredMessage,
+        messages: List<StoredMessage> = conversationStore.find(conversationId)?.messages.orEmpty(),
+    ) {
         if (busy) return
-        val messages = conversationStore.all().firstOrNull { it.id == conversationId }?.messages.orEmpty()
-        val msgIndex = messages.indexOfLast {
-            it === message || (it.role == "assistant" && it.content == message.content &&
-                it.meta?.optString("request_ref") == message.meta?.optString("request_ref"))
-        }
-        val truncateAt = when {
-            msgIndex > 0 && messages[msgIndex - 1].role == "user" -> msgIndex - 1
-            msgIndex >= 0 -> msgIndex
-            else -> null
-        }
+        val msgIndex = messages.indexOfLast { it.role == "assistant" && it.sameMessage(message) }
+        if (msgIndex < 0) { showChangedConversation(); return }
+        val truncateAt = if (msgIndex > 0 && messages[msgIndex - 1].role == "user") msgIndex - 1 else msgIndex
         val ref = message.meta?.optString("request_ref").orEmpty()
         if (ref.isNotBlank()) {
             runCatching { attachmentStore.request(conversationId, ref) }
-                .onSuccess { submitQuery(replay = it, truncateFromIndex = truncateAt) }
+                .onSuccess { submitQuery(replay = it, truncateFromIndex = truncateAt, editSnapshot = messages) }
                 .onFailure { status = it.message ?: "原请求无法恢复，请重新导入附件后发送。"; Toast.makeText(this, status, Toast.LENGTH_LONG).show() }
         } else {
             val query = message.meta?.optString("query").orEmpty()
@@ -638,19 +677,23 @@ class MainComposeActivity : ComponentActivity(), BackendService.Listener {
             }
             // Old plain-text replies must never borrow the current attachment draft.
             val legacy = org.json.JSONObject().put("message", query).put("attachments", org.json.JSONArray())
-            truncateAt?.let { messages.getOrNull(it) }?.takeIf { it.role == "user" }?.let {
+            messages[truncateAt].takeIf { it.role == "user" }?.let {
                 legacy.put("memory_source_id", memorySourceIdentity(conversationId, it))
             }
-            submitQuery(replay = legacy, truncateFromIndex = truncateAt)
+            submitQuery(replay = legacy, truncateFromIndex = truncateAt, editSnapshot = messages)
         }
     }
 
-    private fun editUserMessage(messageIndex: Int, newContent: String) {
-        if (busy) return
+    private fun showChangedConversation() {
+        status = "对话内容已更新，请查看最新消息后重试。"
+        Toast.makeText(this, status, Toast.LENGTH_LONG).show()
+    }
+
+    private fun editUserMessage(messageIndex: Int, newContent: String, messages: List<StoredMessage>): Boolean {
+        if (busy) return false
         val clean = newContent.trim()
-        if (clean.isEmpty()) return
-        val messages = conversationStore.all().firstOrNull { it.id == conversationId }?.messages.orEmpty()
-        if (messageIndex !in messages.indices || messages[messageIndex].role != "user") return
+        if (clean.isEmpty()) return false
+        if (messageIndex !in messages.indices || messages[messageIndex].role != "user") return false
         val target = messages[messageIndex]
         val ref = target.meta?.optString("request_ref").orEmpty()
         val original = if (ref.isNotBlank()) runCatching { attachmentStore.request(conversationId, ref) }.getOrNull() else null
@@ -664,21 +707,50 @@ class MainComposeActivity : ComponentActivity(), BackendService.Listener {
         val editReplay = org.json.JSONObject()
             .put("message", clean)
             .put("attachments", attachments)
-            .put("memory_source_id", memorySourceIdentity(conversationId, target, original))
-        submitQuery(replay = editReplay, truncateFromIndex = messageIndex)
+            .put("memory_source_id", editedMemorySource(conversationId, messages, messageIndex, clean, original))
+        return submitQuery(replay = editReplay, truncateFromIndex = messageIndex, editSnapshot = messages)
     }
 
-    private fun submitQuery(retryQuery: String? = null, displayAction: org.json.JSONObject? = null, preserveResults: Boolean = false, replay: org.json.JSONObject? = null, truncateFromIndex: Int? = null) {
+    private fun beginLocalAction(id: String, query: String): PendingQuestion? {
+        val question = PendingQuestion(query)
+        if (!conversationStore.commitUserTurn(id, query, question.userMeta(), clearDraft = true)) {
+            showChangedConversation()
+            return null
+        }
+        input = ""
+        sessionQuestions.remove(id)
+        val machine = machineFor(id)
+        machine.reset()
+        sessionStates[id] = machine.state
+        conversationRevision++
+        return question
+    }
+
+    private fun saveLocalAnswer(id: String, question: PendingQuestion, answer: String) {
+        if (conversationStore.commitReply(id, question, answer, org.json.JSONObject().put("intent", "app_action")) != ReplyPlacement.STALE) {
+            conversationRevision++
+        }
+    }
+
+    /** Editors keep their draft until this returns true for a committed question. */
+    private fun submitQuery(
+        retryQuery: String? = null,
+        displayAction: org.json.JSONObject? = null,
+        preserveResults: Boolean = false,
+        replay: org.json.JSONObject? = null,
+        truncateFromIndex: Int? = null,
+        editSnapshot: List<StoredMessage>? = null,
+    ): Boolean {
         val query = (replay?.optString("message") ?: retryQuery ?: input).trim()
-        if (query.isEmpty() || busy) return
-        if (replay == null && retryQuery != null && displayAction == null && AppAgent.requiresReimport(conversationStore.all().firstOrNull { it.id == conversationId }?.messages.orEmpty(), query)) {
+        if (query.isEmpty() || busy) return false
+        if (replay == null && retryQuery != null && displayAction == null && AppAgent.requiresReimport(conversationStore.find(conversationId)?.messages.orEmpty(), query)) {
             status = "该提问使用了附件，请重新导入后重新发送；不会改用当前附件。"
             Toast.makeText(this, "请重新导入原附件，再发送这条问题。", Toast.LENGTH_LONG).show()
-            return
+            return false
         }
         if (replay == null && displayAction == null && query == "移除附件") {
             agentFiles.remove(conversationId); conversationStore.saveDraftAttachment(conversationId, null)
-            input = ""; saveCurrentDraft(); status = "附件已移除"; return
+            input = ""; saveCurrentDraft(); status = "附件已移除"; return false
         }
         if (displayAction == null && replay == null && !agentFiles.containsKey(conversationId)) {
             val memoryCommand = Regex("^(?:请)?记住[：:]([\\s\\S]+)$").matchEntire(query)
@@ -686,11 +758,9 @@ class MainComposeActivity : ComponentActivity(), BackendService.Listener {
                 val base = if (connectedPort > 0) "http://127.0.0.1:$connectedPort" else null
                 val memoText = memoryCommand.groupValues[1].trim()
                 val reqConvId = conversationId
-                conversationStore.addUser(reqConvId, query)
-                input = ""; saveCurrentDraft(); machineFor(reqConvId).reset(); sessionStates[reqConvId] = machineFor(reqConvId).state; conversationRevision++
+                val question = beginLocalAction(reqConvId, query) ?: return false
                 if (base == null) {
-                    conversationStore.addAssistant(reqConvId, "本地服务尚未就绪，暂无法保存记忆。", org.json.JSONObject().put("intent", "app_action"))
-                    conversationRevision++
+                    saveLocalAnswer(reqConvId, question, "本地服务尚未就绪，暂无法保存记忆。")
                 } else {
                     io.execute {
                         val answer = runCatching {
@@ -703,16 +773,15 @@ class MainComposeActivity : ComponentActivity(), BackendService.Listener {
                             )
                             "已保存到本机个人记忆（rev ${res.storeRevision}），可在设置中查看、总结、编辑或关闭。"
                         }.getOrElse { it.message ?: "记忆未保存，请到设置检查。" }
-                        runOnUiThread {
-                            conversationStore.addAssistant(reqConvId, answer, org.json.JSONObject().put("intent", "app_action"))
-                            conversationRevision++
-                        }
+                        runOnUiThread { saveLocalAnswer(reqConvId, question, answer) }
                     }
                 }
-                return
+                return true
             }
             val theme = AppAgent.themeCommand(query)
             if (theme != null) {
+                val curId = conversationId
+                val question = beginLocalAction(curId, query) ?: return false
                 val target = if (theme == "undo") previousAgentTheme else theme
                 val answer = if (target == null) "没有可撤销的主题切换。" else {
                     val old = settingsRepository.theme()
@@ -721,28 +790,24 @@ class MainComposeActivity : ComponentActivity(), BackendService.Listener {
                     previousAgentTheme = if (theme == "undo") null else old
                     if (theme == "undo") "已撤销主题切换。" else "已切换为${when (target) { "dark" -> "深色"; "light" -> "浅色"; else -> "跟随系统" }}模式。"
                 }
-                val curId = conversationId
-                conversationStore.addUser(curId, query)
-                conversationStore.addAssistant(curId, answer, org.json.JSONObject().put("intent", "app_action"))
-                input = ""; saveCurrentDraft(); machineFor(curId).reset(); sessionStates[curId] = machineFor(curId).state; conversationRevision++
-                return
+                saveLocalAnswer(curId, question, answer)
+                return true
             }
             if (AppAgent.importCommand(query)) {
                 openAgentImport(query.contains("图片"))
-                return
+                return false
             }
-            if (query == "移除附件") { agentFiles.remove(conversationId); conversationStore.saveDraftAttachment(conversationId, null); input = ""; saveCurrentDraft(); status = "附件已移除"; return }
         }
-        val client = repository ?: return
+        val client = repository ?: return false
         val requestBackendUrl = "http://127.0.0.1:$connectedPort"
-        if (query.isEmpty() || busy) return
         val requestConversationId = conversationId
         val effectiveAction = displayAction ?: replay?.optJSONObject("display_action")
         val attachmentRefs = replay?.optJSONArray("attachments") ?: org.json.JSONArray().also { refs ->
             if (effectiveAction == null) agentFiles[requestConversationId]?.let { refs.put(org.json.JSONObject(it.toString())) }
         }
         val fileOperation = effectiveAction == null && (AppAgent.fileCommand(query) || attachmentRefs.length() > 0)
-        val priorMessages = conversationStore.all().firstOrNull { it.id == requestConversationId }?.messages.orEmpty()
+        val sourceMessages = editSnapshot ?: conversationStore.find(requestConversationId)?.messages.orEmpty()
+        val priorMessages = sourceMessages
             .let { list -> if (truncateFromIndex != null) list.take(truncateFromIndex.coerceIn(0, list.size)) else list }
             .filter { it.role == "user" || (it.role == "assistant" && it.meta?.has("error") != true && it.meta?.optBoolean("stopped") != true) }
             .takeLast(20).map {
@@ -763,9 +828,6 @@ class MainComposeActivity : ComponentActivity(), BackendService.Listener {
         val requestThinking = thinkingEnabled
         val memorySourceId = replay?.optString("memory_source_id")?.takeIf(String::isNotBlank)
             ?: java.util.UUID.randomUUID().toString()
-        val retractedSources = retractedMemorySources(requestConversationId,
-            conversationStore.all().firstOrNull { it.id == requestConversationId }?.messages.orEmpty(),
-            truncateFromIndex, memorySourceId, query)
         val snapshot = org.json.JSONObject().put("version", 1).put("message", query)
             .put("memory_source_id", memorySourceId)
             .put("history", org.json.JSONArray().also { rows -> requestHistory.forEach { rows.put(it.toJson()) } })
@@ -773,18 +835,30 @@ class MainComposeActivity : ComponentActivity(), BackendService.Listener {
             .put("input_types", spec?.optJSONArray("input_types") ?: org.json.JSONArray().put("text"))
         effectiveAction?.let { snapshot.put("display_action", it) }
         val requestRef = runCatching { attachmentStore.saveRequest(requestConversationId, snapshot) }.getOrElse {
-            status = "无法保存请求，请检查本机存储后重试。"; Toast.makeText(this, status, Toast.LENGTH_LONG).show(); return
+            status = "无法保存请求，请检查本机存储后重试。"; Toast.makeText(this, status, Toast.LENGTH_LONG).show(); return false
+        }
+        val question = PendingQuestion(query, memorySourceId, requestRef)
+        val clearDraft = retryQuery == null && replay == null
+        val committed = runCatching {
+            conversationStore.commitUserTurn(
+                requestConversationId, query,
+                question.userMeta()
+                    .put("attachment_input", attachmentRefs.length() > 0).put("attachments", attachmentRefs),
+                truncateAt = truncateFromIndex, expected = editSnapshot, clearDraft = clearDraft,
+            )
+        }
+        if (committed.getOrNull() != true) {
+            runCatching { attachmentStore.discardUncommittedRequest(requestConversationId, requestRef) }
+            if (committed.isFailure) {
+                status = "对话保存失败，请检查本机存储后重试。"
+                Toast.makeText(this, status, Toast.LENGTH_LONG).show()
+            } else showChangedConversation()
+            return false
         }
         val sm = machineFor(requestConversationId)
-        sessionRequestRefs[requestConversationId] = requestRef
-        if (truncateFromIndex != null) {
-            conversationStore.truncateFrom(requestConversationId, truncateFromIndex)
-        }
-        conversationStore.addUser(requestConversationId, query, org.json.JSONObject().put("request_ref", requestRef)
-            .put("message_id", memorySourceId)
-            .put("attachment_input", attachmentRefs.length() > 0).put("attachments", attachmentRefs))
+        sessionQuestions[requestConversationId] = question
         conversationRevision++
-        if (retryQuery == null && replay == null) { input = ""; saveCurrentDraft() }
+        if (clearDraft) input = ""
         status = "正在查询…"
         val requestId = sm.begin(query, preserveResults = preserveResults)
         sessionStates[requestConversationId] = sm.state
@@ -792,69 +866,56 @@ class MainComposeActivity : ComponentActivity(), BackendService.Listener {
         if (attachedContext != null) pendingUiContext = null
         val requestExcluded = excludedMemoryIds.toList()
         if (requestExcluded.isNotEmpty()) excludedMemoryIds = emptySet()
+        val requestMemory = memorySettings
         val request = ChatStreamRequest(
             query,
             history = requestHistory,
             sessionId = requestConversationId,
             displayAction = effectiveAction,
             llmSpec = spec,
-            memoryMode = if (memoryEnabled) "local" else "off",
             memoryExcludeIds = requestExcluded,
             thinkingEnabled = requestThinking,
             uiContext = attachedContext,
             memorySourceId = memorySourceId,
         )
         // Coalesce high-frequency text/thinking SSE deltas at ~30fps so streaming & scrolling stay silky-smooth.
-        val bufferLock = Any()
-        val pendingAnswer = StringBuilder()
-        val pendingThinking = StringBuilder()
-        var flushScheduled = false
+        val pending = ChatDeltaBuffer(requestId)
         val flushDeltas = Runnable {
-            val ansChunk: String
-            val thinkChunk: String
-            synchronized(bufferLock) {
-                ansChunk = pendingAnswer.toString()
-                pendingAnswer.setLength(0)
-                thinkChunk = pendingThinking.toString()
-                pendingThinking.setLength(0)
-                flushScheduled = false
-            }
-            var changed = false
-            if (thinkChunk.isNotEmpty()) {
-                changed = sm.onEvent(requestId, "thinking", "", "", "", "", "", thinkChunk) || changed
-            }
-            if (ansChunk.isNotEmpty()) {
-                changed = sm.onEvent(requestId, "delta", ansChunk, "", "", "", "", "") || changed
-            }
-            if (changed) sessionStates[requestConversationId] = sm.state
+            if (pending.flush(sm)) sessionStates[requestConversationId] = sm.state
+        }
+        streamClosers[requestId] = {
+            mainHandler.removeCallbacks(flushDeltas)
+            pending.flush(sm, close = true)
         }
         streamIo.execute {
             val response = runCatching {
-                // The visible edit has already committed, so retract obsolete
-                // sources even if attachment loading or the new model request fails.
-                MemoryV2Repository(requestBackendUrl).retractSources(requestConversationId, retractedSources)
+                // Drain committed edits before using automatic memory, including retries after a restart.
+                val mode = conversationStore.memoryRetractions.modeForTurn(
+                    requestMemory, MemoryV2Repository(requestBackendUrl)::retractSources,
+                    retryInBackground = { retryMemoryRetractions(requestBackendUrl) },
+                    onMemorySkipped = { runOnUiThread {
+                        if (!pending.closed && conversationId == requestConversationId) {
+                            Toast.makeText(this, "旧记忆撤回待完成，本次已跳过记忆，下次会重试。", Toast.LENGTH_LONG).show()
+                        }
+                    } },
+                )
+                if (pending.closed) throw InterruptedException("Request cancelled")
                 val files = runCatching { org.json.JSONArray().also { rows ->
                     for (index in 0 until attachmentRefs.length()) rows.put(attachmentStore.load(requestConversationId, attachmentRefs.getJSONObject(index)))
                 } }.getOrElse { throw AttachmentInputException(it) }
-                client.stream(request.copy(agentFiles = files.takeIf { it.length() > 0 }), requestId = requestId) { event ->
+                if (pending.closed || !conversationStore.isAwaitingReply(requestConversationId, question)) {
+                    throw InterruptedException("Request cancelled")
+                }
+                client.stream(request.copy(memoryMode = mode, agentFiles = files.takeIf { it.length() > 0 }), requestId = requestId) { event ->
+                    if (pending.closed) return@stream
                     val type = event.optString("type")
-                    if (type == "delta" || type == "answer" || type == "thinking") {
-                        val shouldPost: Boolean
-                        synchronized(bufferLock) {
-                            if (type == "thinking") {
-                                val t = event.optString("thinking").ifEmpty { event.optString("delta") }
-                                if (t.isNotEmpty()) pendingThinking.append(t)
-                            } else {
-                                val d = event.optString("delta")
-                                if (d.isNotEmpty()) pendingAnswer.append(d)
-                            }
-                            shouldPost = !flushScheduled
-                            if (shouldPost) flushScheduled = true
-                        }
-                        if (shouldPost) mainHandler.postDelayed(flushDeltas, 32L)
+                    val chunk = event.streamText(type)
+                    if (chunk != null) {
+                        if (pending.append(type, chunk)) mainHandler.postDelayed(flushDeltas, 32L)
                         return@stream
                     }
                     runOnUiThread {
+                        if (pending.closed) return@runOnUiThread
                         flushDeltas.run()
                         if (type == "agent_file" && sm.state.requestId == requestId && sm.state.busy) {
                             event.optJSONObject("file")?.let { file ->
@@ -893,7 +954,7 @@ class MainComposeActivity : ComponentActivity(), BackendService.Listener {
                                 requestId, type, event.optString("delta"),
                                 event.optString("text"), event.optString("message"),
                                 event.optString("stage"), event.optString("recognized"),
-                                event.optString("thinking"),
+                                if (event.isNull("thinking")) "" else event.optString("thinking"),
                                 toolStep = toolStep,
                                 displayCard = displayCard,
                                 displayCardId = displayCardId,
@@ -911,18 +972,10 @@ class MainComposeActivity : ComponentActivity(), BackendService.Listener {
                 }
             }
             runOnUiThread {
-                mainHandler.removeCallbacks(flushDeltas)
-                flushDeltas.run()
+                streamClosers.remove(requestId)?.invoke()
                 response.onSuccess { outcome ->
                     if (sm.complete(requestId, outcome)) {
-                        if (outcome.intent == "file_tool" && replay == null &&
-                            agentFiles[requestConversationId]?.optString("id") == attachmentRefs.optJSONObject(0)?.optString("id")) {
-                            agentFiles.remove(requestConversationId)
-                            conversationStore.saveDraftAttachment(requestConversationId, null)
-                        }
-                        sessionStates[requestConversationId] = sm.state
                         val meta = org.json.JSONObject()
-                            .put("query", query).put("request_ref", requestRef)
                             .put("thinking", outcome.thinking)
                             .put("intent", outcome.intent)
                             .put("sources", org.json.JSONArray(outcome.sources))
@@ -939,43 +992,73 @@ class MainComposeActivity : ComponentActivity(), BackendService.Listener {
                             }
                         outcome.photoSpotJson?.let { meta.put("photoSpots", org.json.JSONObject(it)) }
                         if (outcome.error != null) meta.put("error", outcome.error).put("errorCategory", mainErrorCategory(outcome.error))
-                        if (conversationStore.all().any { it.id == requestConversationId }) {
-                            conversationStore.addAssistant(requestConversationId, outcome.answer, meta)
-                            conversationRevision++
-                            if (conversationId != requestConversationId) {
-                                unreadCompletedSessions = unreadCompletedSessions + requestConversationId
-                            }
+                        val consumed = if (outcome.intent == "file_tool" && replay == null) {
+                            attachmentRefs.optJSONObject(0)?.optString("id")?.takeIf(String::isNotBlank)
+                        } else null
+                        val saved = finishQuery(requestConversationId, sm, outcome.answer, meta, outcome.error ?: "查询完成", consumed)
+                        if (saved == ReplyPlacement.LATEST && consumed != null && agentFiles[requestConversationId]?.optString("id") == consumed) {
+                            agentFiles.remove(requestConversationId)
                         }
-                        if (conversationId == requestConversationId) status = outcome.error ?: "查询完成"
-                        if (outcome.error == null) scheduleConversationTitle(requestConversationId, request.llmSpec)
+                        if (saved != ReplyPlacement.STALE && outcome.error == null) {
+                            scheduleConversationTitle(requestConversationId, request.llmSpec)
+                        }
                     }
                 }.onFailure { error ->
                     val message = when (error) {
+                        is MemoryRetractionPendingException -> error.message.orEmpty()
                         is AttachmentInputException -> error.message.orEmpty()
                         is ChatHttpException -> "请求失败（HTTP ${error.statusCode}）"
                         else -> "连接失败：${error.message ?: error.javaClass.simpleName}"
                     }
                     if (sm.fail(requestId, message)) {
-                        sessionStates[requestConversationId] = sm.state
-                        if (conversationStore.all().any { it.id == requestConversationId }) {
-                            conversationStore.addAssistant(requestConversationId, "", org.json.JSONObject()
-                                .put("query", query).put("request_ref", requestRef).put("thinking", sm.state.thinking)
-                                .put("error", message).put("errorCategory", mainErrorCategory(message)))
-                            conversationRevision++
-                            if (conversationId != requestConversationId) {
-                                unreadCompletedSessions = unreadCompletedSessions + requestConversationId
-                            }
-                        }
-                        if (conversationId == requestConversationId) status = message
+                        finishQuery(requestConversationId, sm, sm.state.answer, org.json.JSONObject()
+                            .put("thinking", sm.state.thinking)
+                            .put("error", message).put("errorCategory", mainErrorCategory(message)), message)
                     }
                 }
             }
         }
+        return true
+    }
+
+    /** Called only after the state machine accepts the request ID, including stop and failure. */
+    private fun finishQuery(
+        id: String,
+        machine: ChatStateMachine,
+        content: String,
+        meta: org.json.JSONObject,
+        completionStatus: String,
+        consumedAttachmentId: String? = null,
+    ): ReplyPlacement {
+        val question = sessionQuestions[id]
+        val saved = runCatching {
+            if (question == null) ReplyPlacement.STALE else conversationStore.commitReply(id, question, content, meta, consumedAttachmentId)
+        }
+        val placement = saved.getOrDefault(ReplyPlacement.STALE)
+        if (placement != ReplyPlacement.STALE) {
+            conversationRevision++
+            if (id != conversationId && machine.state.phase != ChatPhase.STOPPED) {
+                unreadCompletedSessions = unreadCompletedSessions + id
+            }
+        }
+        // Never project results for a prior question onto another client's newer turn.
+        if (placement != ReplyPlacement.LATEST) machine.reset()
+        if (machine.state.phase != ChatPhase.STOPPED) sessionQuestions.remove(id)
+        sessionStates[id] = machine.state
+        if (id == conversationId) {
+            status = when {
+                saved.isFailure -> "回复保存失败，请检查本机存储后重试。"
+                placement == ReplyPlacement.STALE -> "原提问已更新，已忽略旧回复。"
+                placement == ReplyPlacement.EARLIER -> "回复已保存到原提问下方。"
+                else -> completionStatus
+            }
+        }
+        return placement
     }
 
     private fun scheduleConversationTitle(id: String, spec: org.json.JSONObject?) {
         if (connectedPort <= 0 || !conversationStore.needsGeneratedTitle(id) || !titleJobs.add(id)) return
-        val snapshot = conversationStore.all().firstOrNull { it.id == id } ?: run { titleJobs.remove(id); return }
+        val snapshot = conversationStore.find(id) ?: run { titleJobs.remove(id); return }
         val client = ConversationTitleClient("http://127.0.0.1:$connectedPort")
         titleIo.execute {
             titleClient = client
@@ -996,22 +1079,17 @@ class MainComposeActivity : ComponentActivity(), BackendService.Listener {
     private fun stopQueryFor(targetConversationId: String, persist: Boolean) {
         val sm = sessionMachines[targetConversationId] ?: return
         val id = sm.state.requestId ?: return
+        streamClosers.remove(id)?.invoke()
         if (sm.stop(id)) {
-            sessionStates[targetConversationId] = sm.state
-            if (persist && conversationStore.all().any { it.id == targetConversationId }) {
-                conversationStore.addAssistant(
-                    targetConversationId,
-                    sm.state.answer,
-                    org.json.JSONObject()
-                        .put("stopped", true)
-                        .put("query", sm.state.query)
-                        .put("request_ref", sessionRequestRefs[targetConversationId])
-                        .put("thinking", sm.state.thinking),
-                )
-                conversationRevision++
-            }
-            if (conversationId == targetConversationId) status = "已停止生成"
             repository?.cancel(id)
+            if (persist) {
+                finishQuery(targetConversationId, sm, sm.state.answer, org.json.JSONObject()
+                    .put("stopped", true).put("thinking", sm.state.thinking), "已停止生成")
+            } else {
+                sessionQuestions.remove(targetConversationId)
+                sm.reset()
+                sessionStates[targetConversationId] = sm.state
+            }
         }
     }
 

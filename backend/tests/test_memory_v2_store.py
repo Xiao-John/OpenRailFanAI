@@ -88,11 +88,18 @@ class MemoryStoreTests(unittest.TestCase):
         self.assertEqual(settings['revision'], 9)
         self.assertEqual(settings['schema_version'], 3)
 
+    def downgrade_to_v4(self, db):
+        db.execute('DROP TABLE memory_session_epochs')
+        db.execute('DROP TABLE memory_retractions')
+        db.execute('DROP INDEX memory_evidence_source')
+        db.execute('PRAGMA user_version=4')
+
     def test_concurrent_v3_upgrade_preserves_public_contract_and_source_guards(self):
         self.store.set_settings(enabled=True, advanced_enabled=True)
         saved = self.save('保留已有手动记忆')
         # Internal v3 has the same public export contract, without source epochs.
         with sqlite3.connect(self.path) as db:
+            self.downgrade_to_v4(db)
             db.execute('DROP TABLE memory_source_epochs')
             db.execute('PRAGMA user_version=3')
         with ThreadPoolExecutor(max_workers=8) as pool:
@@ -103,9 +110,36 @@ class MemoryStoreTests(unittest.TestCase):
         self.assertEqual(upgraded.export()['schema_version'], 3)
         self.assertEqual(upgraded.settings()['schema_version'], 3)
         with upgraded.connection() as db:
-            self.assertEqual(db.execute('PRAGMA user_version').fetchone()[0], 4)
+            self.assertEqual(db.execute('PRAGMA user_version').fetchone()[0], 5)
         upgraded.retract_sources('chat', ['message'])
         self.assertEqual(upgraded.source_guard('chat', 'message'), {'generation': 0, 'epoch': 1})
+
+    def test_concurrent_v4_upgrade_and_replayed_session_retraction_commit_once(self):
+        self.store.set_settings(enabled=True, advanced_enabled=True)
+        saved = self.save('人工确认的乘车偏好')
+        self.store.retract_sources('other', ['one'])
+        before = self.store.source_guard('other', 'one')
+        self.store.enqueue_auto('chat', 'one', '我通常喜欢靠窗座位')
+        with self.store.connection() as db:
+            self.downgrade_to_v4(db)
+
+        def upgrade_and_retract(_):
+            return Store(self.path).retract_sources('chat', all_sources=True, operation_id='delete-1')
+
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            results = list(pool.map(upgrade_and_retract, range(8)))
+        self.assertTrue(all(result == results[0] for result in results))
+        self.assertEqual(results[0]['sources'], 1)
+        upgraded = Store(self.path)
+        self.assertIsNone(upgraded.claim_auto())
+        self.assertEqual(upgraded.source_guard('other', 'one'), before)
+        self.assertEqual(upgraded.source_guard('chat', 'unseen')['session_epoch'], 1)
+        self.assertEqual(upgraded.get(saved['id']), saved)
+        self.assertEqual(upgraded.export()['schema_version'], 3)
+        self.assertEqual(upgraded.settings()['schema_version'], 3)
+        with upgraded.connection() as db:
+            self.assertEqual(db.execute('PRAGMA user_version').fetchone()[0], 5)
+            self.assertEqual(db.execute('SELECT COUNT(*) FROM memory_retractions').fetchone()[0], 1)
 
     def test_agent_proposal_revision_guard_and_plan_expiry(self):
         self.store.set_enabled(True)

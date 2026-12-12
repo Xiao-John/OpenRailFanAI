@@ -130,6 +130,22 @@ class MemoryChatTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(done['memory_context']['stale'])
         self.assertIsNone(self.store.claim_auto())
 
+    async def test_deleting_session_fences_delayed_sse_without_stopping_other_conversations(self):
+        from app.memory_v2 import automatic
+        self.store.set_settings(advanced_enabled=True)
+        request = {'message': '我通常喜欢靠窗座位', 'memory_mode': 'local', 'memory_source_id': 'not-yet-enqueued'}
+        with patch.object(runtime.client, 'stream_agent_turn', side_effect=self.model), patch.object(automatic, 'wake'):
+            deleted = await chat.chat_stream(ChatRequest(session_id='one', **request), Request())
+            other = await chat.chat_stream(ChatRequest(session_id='two', **request), Request())
+            self.store.retract_sources('one', all_sources=True, operation_id='clear')
+            for response, stale in ((deleted, True), (other, False)):
+                events = [json.loads(part.removeprefix('data: ').strip()) async for part in response.body_iterator]
+                done = next(event for event in events if event['type'] == 'done')
+                self.assertEqual(done['memory_context']['stale'], stale)
+        self.assertEqual(len(self.observed), 1)
+        self.assertEqual(self.store.claim_auto()['session_id'], 'two')
+        self.assertIsNone(self.store.claim_auto())
+
     async def test_sse_off_and_remote_requests_do_not_capture_local_source_guards(self):
         with patch.object(store, 'get_store', side_effect=AssertionError('unauthorized memory access')), \
              patch.object(runtime.client, 'stream_agent_turn', side_effect=self.model):

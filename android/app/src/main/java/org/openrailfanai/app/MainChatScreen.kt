@@ -46,6 +46,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.layout
@@ -76,9 +77,72 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.sp
 import org.json.JSONObject
 import kotlinx.coroutines.flow.collect
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import java.time.LocalDate
+
+private data class UserMessageEdit(val index: Int, val draft: String, val snapshot: List<StoredMessage>)
+
+@Composable
+private fun UserMessageEditor(
+    edit: UserMessageEdit,
+    messages: List<StoredMessage>,
+    busy: Boolean,
+    onEdit: (UserMessageEdit?) -> Unit,
+    onSend: ((Int, String, List<StoredMessage>) -> Boolean)?,
+    onCopy: (String) -> Unit,
+) {
+    val original = edit.snapshot[edit.index]
+    val sameTarget = remember(original, messages) { original.sameMessage(messages.getOrNull(edit.index)) }
+    val conflict = remember(edit.snapshot, messages) {
+        edit.snapshot.size != messages.size || edit.snapshot.indices.any { !edit.snapshot[it].sameMessage(messages[it]) }
+    }
+    val focus = remember { FocusRequester() }
+    LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
+    Column(
+        Modifier.fillMaxWidth().padding(top = 8.dp, start = 20.dp, end = 40.dp)
+            .clip(RoundedCornerShape(18.dp)).background(RailTheme.surface)
+            .border(1.5.dp, RailTheme.accent, RoundedCornerShape(18.dp))
+            .padding(12.dp).testTag("edit-user-message-inline"),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        BasicTextField(
+            value = edit.draft,
+            onValueChange = { onEdit(edit.copy(draft = it)) },
+            modifier = Modifier.fillMaxWidth().heightIn(min = 44.dp, max = 200.dp)
+                .focusRequester(focus).testTag("edit-user-message-input"),
+            textStyle = RailTheme.bodyStyle(RailTheme.inkPrimary),
+            cursorBrush = SolidColor(RailTheme.accent),
+            maxLines = 8,
+        )
+        if (conflict) {
+            BasicText(
+                if (sameTarget) "对话已更新。继续修改后发送将替换这条提问及后续消息。"
+                else "原提问已变更，修改内容已保留。可复制后重新选择提问。",
+                Modifier.testTag("edit-user-message-conflict"),
+                style = RailTheme.captionStyle(RailTheme.inkSecondary),
+            )
+        }
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End,
+            verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+            RailButton("取消", { onEdit(null) }, style = RailButtonStyle.GHOST, compact = true)
+            Spacer(Modifier.width(8.dp))
+            when {
+                !sameTarget -> RailButton("复制修改", { onCopy(edit.draft) }, compact = true, tag = "edit-user-copy")
+                conflict -> RailButton("继续修改", { onEdit(edit.copy(snapshot = messages.toList())) },
+                    compact = true, enabled = !busy, tag = "edit-user-reload")
+                else -> RailButton(
+                    label = "发送",
+                    onClick = {
+                        val clean = edit.draft.trim()
+                        if (clean.isNotEmpty() && onSend?.invoke(edit.index, clean, edit.snapshot) == true) onEdit(null)
+                    },
+                    icon = "send", compact = true, enabled = !busy && edit.draft.isNotBlank(),
+                    tag = "edit-user-send",
+                )
+            }
+        }
+    }
+}
 
 /** The production Main chat page. Instrumentation fixtures call this same screen and its real children. */
 @OptIn(ExperimentalLayoutApi::class)
@@ -102,7 +166,7 @@ internal fun MainChatScreen(
     onCopy: (String) -> Unit = {},
     onRegenerate: (String) -> Unit = {},
     onRegenerateMessage: ((StoredMessage) -> Unit)? = null,
-    onEditUserMessage: ((Int, String) -> Unit)? = null,
+    onEditUserMessage: ((Int, String, List<StoredMessage>) -> Boolean)? = null,
     onShare: (String) -> Unit = {},
     onRetryQuery: (String) -> Unit = { onRetry() },
     onFollowup: (String) -> Unit = {},
@@ -133,9 +197,14 @@ internal fun MainChatScreen(
     onClearExcludedMemories: () -> Unit = {},
     assistantProfile: AssistantProfile = AssistantProfile(),
     onOpenAssistantProfile: () -> Unit = {},
+    showLiveReply: Boolean = true,
 ) {
     var saveMemory by remember { mutableStateOf<Pair<String, String>?>(null) }
-    var editingUserMessage by remember { mutableStateOf<Pair<Int, String>?>(null) }
+    var editingUserMessage by remember { mutableStateOf<UserMessageEdit?>(null) }
+    val edit = editingUserMessage
+    val editStillAnchored = remember(edit?.index, edit?.snapshot, messages) {
+        edit != null && edit.snapshot[edit.index].sameMessage(messages.getOrNull(edit.index))
+    }
     // 同一个阈值同时控制输入消息和回复的记忆入口。
     val memoryIconOnly = LocalConfiguration.current.screenWidthDp < 460 * LocalDensity.current.fontScale
     var showImport by remember { mutableStateOf(false) }
@@ -144,6 +213,9 @@ internal fun MainChatScreen(
     BackHandler(enabled = showImport) { showImport = false }
     LaunchedEffect(chatState.busy) { if (chatState.busy) showImport = false }
     val listState = rememberLazyListState()
+    LaunchedEffect(edit?.index, editStillAnchored) {
+        if (edit != null && !editStillAnchored) listState.scrollToItem(messages.size)
+    }
     var lastListHeight by remember { mutableStateOf(0) }
     // 仅在“贴底/接近底部”时跟随 IME 上推；否则保持用户当前阅读位置。
     var followBottom by remember { mutableStateOf(true) }
@@ -193,21 +265,23 @@ internal fun MainChatScreen(
     val inputFocusRequester = remember { FocusRequester() }
     val scope = rememberCoroutineScope()
     var scrollingToLatest by remember { mutableStateOf(false) }
+    val latestReading by rememberUpdatedState(chatState.reading)
+    val reportReading by rememberUpdatedState(onReadingChange)
     suspend fun scrollToActualBottom(): Boolean {
-        val itemCount = snapshotFlow { listState.layoutInfo.totalItemsCount }.first { it > 0 }
-        listState.scrollToItem(itemCount - 1)
-        withFrameNanos { }
-        snapshotFlow {
+        // A stream can append, replace or drop a row while a jump is being laid out.
+        // Re-read its measured tail instead of waiting for a stale last index.
+        repeat(5) {
             val info = listState.layoutInfo
-            info.totalItemsCount to info.visibleItemsInfo.lastOrNull()?.index
-        }.first { (count, lastIndex) -> count > 0 && lastIndex == count - 1 }
-        var attempts = 0
-        while (listState.canScrollForward && attempts < 100) {
-            val viewport = listState.layoutInfo.viewportSize.height.coerceAtLeast(1)
-            val consumed = listState.scrollBy(viewport.toFloat())
+            val tailIndex = info.totalItemsCount - 1
+            if (tailIndex < 0 || !listState.canScrollForward) return true
+            val last = info.visibleItemsInfo.lastOrNull()
+            if (last == null || last.index != tailIndex) {
+                listState.scrollToItem(tailIndex)
+            } else {
+                val gap = last.offset + last.size + info.afterContentPadding - info.viewportEndOffset
+                if (gap <= 0 || listState.scrollBy(gap.toFloat()) <= 0f) return nearBottom()
+            }
             withFrameNanos { }
-            if (consumed <= 0f) break
-            attempts++
         }
         return isActuallyAtBottom()
     }
@@ -231,9 +305,9 @@ internal fun MainChatScreen(
             diagnostic.atBottom?.let { near ->
                 // IME 导致的视口变化不算“用户离开底部”；只有真实滚动才更新阅读状态。
                 if (!scrollingToLatest && listState.isScrollInProgress) {
-                    onReadingChange(!near)
-                } else if (!scrollingToLatest && near && chatState.reading) {
-                    onReadingChange(false)
+                    reportReading(!near)
+                } else if (!scrollingToLatest && near && latestReading) {
+                    reportReading(false)
                 }
             }
         }
@@ -243,27 +317,19 @@ internal fun MainChatScreen(
             if (!scrolling) followBottom = nearBottom()
         }
     }
-    LaunchedEffect(autoScrollToLatest, chatState.reading) {
-        if (!autoScrollToLatest || chatState.reading) return@LaunchedEffect
+    val canFollow = autoScrollToLatest && !chatState.reading && edit == null && showLiveReply
+    LaunchedEffect(canFollow) {
+        if (!canFollow) return@LaunchedEffect
         snapshotFlow {
-            Triple(
-                chatState.answer.length + chatState.thinking.length,
-                chatState.results.size + messages.size,
-                chatState.phase,
-            )
+            // Observe actual layout state, including the first turn after the empty welcome.
+            val layout = listState.layoutInfo
+            val tail = layout.visibleItemsInfo.lastOrNull()?.takeIf { it.index == layout.totalItemsCount - 1 }
+            layout.totalItemsCount to tail?.size
         }.collect {
-            if (!chatState.reading && listState.layoutInfo.totalItemsCount > 0) {
+            if (!latestReading && !listState.isScrollInProgress && listState.layoutInfo.totalItemsCount > 0) {
                 scrollingToLatest = true
                 try {
-                    val info = listState.layoutInfo
-                    val last = info.visibleItemsInfo.lastOrNull()
-                    if (last != null && last.index >= info.totalItemsCount - 1) {
-                        val delta = (last.offset + last.size - info.viewportEndOffset).toFloat()
-                        if (delta > 0f) listState.scrollBy(delta)
-                        followBottom = true
-                    } else {
-                        followBottom = scrollToActualBottom()
-                    }
+                    followBottom = scrollToActualBottom()
                 } finally { scrollingToLatest = false }
             }
         }
@@ -341,7 +407,7 @@ internal fun MainChatScreen(
                 val previous = lastListHeight
                 lastListHeight = size.height
                 // 视口随 IME 缩放时直接按像素差平滑跟底，避免每帧重复起协程卡住 IME 动画。
-                if (previous > 0 && previous != size.height && followBottom && listState.layoutInfo.totalItemsCount > 0) {
+                if (previous > 0 && previous != size.height && canFollow && followBottom && listState.layoutInfo.totalItemsCount > 0) {
                     val delta = (previous - size.height).toFloat()
                     imeScrollJob?.cancel()
                     imeScrollJob = scope.launch {
@@ -357,7 +423,7 @@ internal fun MainChatScreen(
                 }
             }
             .captureLayoutConstraints("main-list-container", onLayoutDiagnostics).testTag("main-list-container")) {
-        if (messages.isEmpty() && !chatState.busy) {
+        if (messages.isEmpty() && !chatState.busy && edit == null) {
             ChatWelcome(
                 assistantProfile = assistantProfile,
                 baseUrl = photoBackendUrl,
@@ -373,61 +439,8 @@ internal fun MainChatScreen(
             messages.forEachIndexed { index, message ->
                 item(key = "message-$index-${message.role}", contentType = message.role) {
                     if (message.role == "user") {
-                        val isEditingHere = editingUserMessage?.first == index
-                        if (isEditingHere) {
-                            val draft = editingUserMessage?.second.orEmpty()
-                            val editFocus = remember(index) { FocusRequester() }
-                            LaunchedEffect(index) { runCatching { editFocus.requestFocus() } }
-                            Column(
-                                Modifier.fillMaxWidth()
-                                    .padding(top = 8.dp, start = 20.dp, end = 40.dp)
-                                    .clip(RoundedCornerShape(18.dp))
-                                    .background(RailTheme.surface)
-                                    .border(1.5.dp, RailTheme.accent, RoundedCornerShape(18.dp))
-                                    .padding(12.dp)
-                                    .testTag("edit-user-message-inline"),
-                                verticalArrangement = Arrangement.spacedBy(10.dp),
-                            ) {
-                                BasicTextField(
-                                    value = draft,
-                                    onValueChange = { editingUserMessage = index to it },
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .heightIn(min = 44.dp, max = 200.dp)
-                                        .focusRequester(editFocus)
-                                        .testTag("edit-user-message-input"),
-                                    textStyle = RailTheme.bodyStyle(RailTheme.inkPrimary),
-                                    cursorBrush = SolidColor(RailTheme.accent),
-                                    maxLines = 8,
-                                )
-                                Row(
-                                    Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.End,
-                                    verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
-                                ) {
-                                    RailButton(
-                                        label = "取消",
-                                        onClick = { editingUserMessage = null },
-                                        style = RailButtonStyle.GHOST,
-                                        compact = true,
-                                    )
-                                    Spacer(Modifier.width(8.dp))
-                                    RailButton(
-                                        label = "发送",
-                                        onClick = {
-                                            val clean = draft.trim()
-                                            if (clean.isNotEmpty()) {
-                                                editingUserMessage = null
-                                                onEditUserMessage?.invoke(index, clean)
-                                            }
-                                        },
-                                        style = RailButtonStyle.PRIMARY,
-                                        icon = "send",
-                                        compact = true,
-                                        enabled = draft.trim().isNotEmpty(),
-                                    )
-                                }
-                            }
+                        if (edit != null && editStillAnchored && edit.index == index) {
+                            UserMessageEditor(edit, messages, chatState.busy, { editingUserMessage = it }, onEditUserMessage, onCopy)
                         } else {
                             val promptStyle = TextStyle(color = RailTheme.onAccent, fontSize = 15.5.sp, lineHeight = 22.sp)
                             val bubbleShape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp, bottomStart = 20.dp, bottomEnd = 6.dp)
@@ -456,7 +469,7 @@ internal fun MainChatScreen(
                             Row(Modifier.fillMaxWidth().padding(end = 40.dp), horizontalArrangement = Arrangement.End) {
                                 ResultAction("修改", "edit", "user-edit-$index", iconOnly = memoryIconOnly) {
                                     if (onEditUserMessage != null && !chatState.busy) {
-                                        editingUserMessage = index to message.content
+                                        editingUserMessage = UserMessageEdit(index, message.content, messages.toList())
                                     } else {
                                         onFollowup(message.content); inputFocusRequester.requestFocus()
                                     }
@@ -642,7 +655,10 @@ internal fun MainChatScreen(
                     }
                 }
             }
-            if (chatState.busy) item(key = "live-assistant") {
+            if (edit != null && !editStillAnchored) item(key = "unanchored-edit") {
+                UserMessageEditor(edit, messages, chatState.busy, { editingUserMessage = it }, onEditUserMessage, onCopy)
+            }
+            if (showLiveReply && chatState.busy) item(key = "live-assistant") {
                 val liveProfile = chatState.assistantProfileJson
                     ?.let { runCatching { AssistantProfileRepository.parseProfile(JSONObject(it)) }.getOrNull() }
                     ?: assistantProfile
@@ -669,7 +685,7 @@ internal fun MainChatScreen(
                     }
                 }
             }
-            itemsIndexed(if (chatState.busy || chatState.phase == ChatPhase.STOPPED) unpersistedResults else emptyList()) { resultIndex, result ->
+            itemsIndexed(if (showLiveReply && (chatState.busy || chatState.phase == ChatPhase.STOPPED)) unpersistedResults else emptyList()) { resultIndex, result ->
                 Row(Modifier.fillMaxWidth()) {
                     Box(Modifier.width(42.dp)) {
                         if (!chatState.busy && resultIndex == 0) {
@@ -690,9 +706,8 @@ internal fun MainChatScreen(
                     )
                 }
             }
-            if ((chatState.busy && chatState.answer.isNotBlank()) ||
-                (chatState.phase == ChatPhase.STOPPED && chatState.answer.isNotBlank() && !stoppedAnswerPersisted)
-            ) item(key = "live-answer") {
+            if (showLiveReply && chatState.answer.isNotBlank() &&
+                (chatState.busy || (chatState.phase == ChatPhase.STOPPED && !stoppedAnswerPersisted))) item(key = "live-answer") {
                 Row(Modifier.fillMaxWidth()) {
                     Box(Modifier.width(42.dp)) {
                         if (!chatState.busy && unpersistedResults.isEmpty()) {
@@ -844,7 +859,8 @@ internal fun MainChatScreen(
                 RailIconTile(if (attachment.image) "image" else "file", tone = RailTone.INFO, size = 32.dp, iconSize = 16.dp)
                 Column(Modifier.weight(1f).padding(vertical = 4.dp)) {
                     BasicText(attachment.name, maxLines = 1, overflow = TextOverflow.Ellipsis, style = RailTheme.labelStyle(RailTheme.inkPrimary))
-                    BasicText("${if (attachment.image) "图片" else "文档"} · ${attachment.sizeLabel}", style = RailTheme.captionStyle(RailTheme.inkSecondary))
+                    BasicText("${if (attachment.image) "图片" else "文档"} · ${attachment.sizeLabel} · 发送后处理",
+                        style = RailTheme.captionStyle(RailTheme.inkSecondary))
                 }
                 RailIconButton(
                     icon = "close",
@@ -1293,12 +1309,19 @@ private fun replyClipboardText(result: DisplayResult): String = when (result) {
         }
     }
     is RailRouteDisplay -> buildString {
-        append(result.value.fromStation.orEmpty()).append(" → ").append(result.value.toStation.orEmpty())
-        result.value.totalDistanceKm?.let { append("（").append(it).append(" km）") }
-        result.value.segments.forEach { seg ->
-            append("\n").append(seg.lineName)
-            seg.distanceKm?.let { append(" ").append(it).append(" km") }
+        val route = result.value
+        append(route.itinerary)
+        route.totalDistanceKm?.let {
+            append("（").append(route.distanceLabel).append(if (route.confident) " " else "约 ")
+            append(formatRailRouteKm(it)).append(" km）")
         }
+        route.error?.let { append("\n").append(it) }
+        route.segments.forEach { seg ->
+            append("\n").append(seg.lineName)
+            if (seg.fromStation != null && seg.toStation != null) append(" ").append(seg.fromStation).append(" → ").append(seg.toStation)
+            seg.distanceKm?.let { append(" ").append(formatRailRouteKm(it)).append(" km") }
+        }
+        route.note?.let { append("\n").append(it) }
     }
     is RailLogSummaryDisplay -> "个人运转本：共 ${result.value.totalTrips} 趟 · ${result.value.totalMileageKm} km · ${result.value.uniqueStations} 站"
     is RailLogDraftDisplay -> "运转本草稿：${result.value.entry.date} ${result.value.entry.trainCode} ${result.value.entry.fromStation}→${result.value.entry.toStation}"

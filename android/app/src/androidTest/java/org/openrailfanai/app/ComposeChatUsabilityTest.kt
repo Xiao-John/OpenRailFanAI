@@ -25,6 +25,33 @@ import org.junit.Test
 class ComposeChatUsabilityTest {
     @get:Rule val compose = createComposeRule()
 
+    @Test fun streamingFollowsMeasuredTailFromEmptyChatAndPreservesReadingPosition() {
+        var state by mutableStateOf(ChatUiState())
+        var messages by mutableStateOf(emptyList<StoredMessage>())
+        var position = 0 to 0
+        compose.setContent {
+            MainChatScreen("", true, state, messages, "", {}, {}, null, {}, {}, {},
+                { state = state.copy(reading = it) }, { _, _, _ -> }, {}, {}, applySystemInsets = false,
+                onScrollDiagnostics = { index, offset, _, _, _ -> position = index to offset })
+        }
+        compose.onNodeWithTag("chat-welcome").assertIsDisplayed()
+        compose.runOnIdle {
+            messages = listOf(StoredMessage("user", "查车次", null))
+            state = ChatUiState(phase = ChatPhase.STREAMING, answer = "第一段")
+        }
+        compose.onNodeWithText("第一段").assertIsDisplayed()
+        compose.runOnIdle { state = state.copy(answer = (1..64).joinToString("\n\n") { "第${it}站" }) }
+        compose.onNodeWithText("第64站").assertIsDisplayed()
+        compose.onNodeWithTag("main-message-list").performTouchInput { swipeDown() }
+        compose.onNodeWithTag("return-to-bottom").assertIsDisplayed()
+        val original = compose.runOnIdle { position }
+        compose.runOnIdle { state = state.copy(answer = state.answer + "\n\n末站") }
+        compose.runOnIdle { assertEquals(original, position) }
+        compose.onNodeWithTag("return-to-bottom").performClick()
+        compose.onNodeWithText("末站").assertIsDisplayed()
+        compose.onNodeWithTag("return-to-bottom").assertDoesNotExist()
+    }
+
     @Test fun networkErrorDoesNotAccuseTheApiKey() {
         compose.setContent {
             UsabilityCaptureRoot {

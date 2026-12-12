@@ -80,7 +80,20 @@ class Undo(Consent):
 
 class SourceRetraction(StrictModel):
     session_id: constr(strict=True, min_length=1, max_length=128)
-    source_ids: List[constr(strict=True, min_length=1, max_length=128)] = Field(..., max_items=120)
+    source_ids: List[constr(strict=True, min_length=1, max_length=128)] = Field(default_factory=list, max_items=120)
+    all_sources: StrictBool = False
+    operation_id: Optional[constr(strict=True, min_length=1, max_length=128)] = None
+
+    @root_validator(pre=True)
+    def require_target(cls, values):
+        if values.get('all_sources') is True:
+            if values.get('source_ids'):
+                raise ValueError('撤回整个会话时不能同时指定消息来源')
+        elif 'source_ids' not in values:
+            raise ValueError('请指定要撤回的消息来源')
+        if 'operation_id' in values and values['operation_id'] is None:
+            raise ValueError('撤回操作标识不能为空')
+        return values
 
 
 class AutomaticRun(ChatRequest):
@@ -161,7 +174,7 @@ async def automatic_status():
 
 @router.post('/sources/retract')
 async def retract_sources(body: SourceRetraction):
-    return await invoke('retract_sources', body.session_id, body.source_ids)
+    return await invoke('retract_sources', **body.dict())
 
 
 @router.post('/automatic/run')

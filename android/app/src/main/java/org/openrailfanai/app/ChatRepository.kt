@@ -14,7 +14,29 @@ import java.util.concurrent.ConcurrentHashMap
 
 /** Owns the HTTP/SSE contract with the existing FastAPI chat endpoint. */
 class ChatRepository(private val baseUrl: String, context: Context? = null) {
-    private class StreamHandle(val worker: Thread, @Volatile var connection: HttpURLConnection? = null)
+    private class StreamHandle(private val worker: Thread) {
+        @Volatile var connection: HttpURLConnection? = null
+        @Volatile private var cancelled = false
+        private var finished = false
+
+        fun cancel() {
+            val active = synchronized(this) {
+                if (finished || cancelled) return
+                cancelled = true
+                worker.interrupt()
+                connection
+            }
+            runCatching { active?.disconnect() }
+        }
+
+        // Interruptible platform calls can clear the thread flag. Cancellation
+        // belongs to the request and must still prevent an upload afterwards.
+        fun checkActive() {
+            if (cancelled || worker.isInterrupted) throw InterruptedException("Request cancelled")
+        }
+
+        @Synchronized fun finish() { finished = true }
+    }
 
     private val appContext = context?.applicationContext
     private val activeStreams = ConcurrentHashMap<String, StreamHandle>()
@@ -23,19 +45,10 @@ class ChatRepository(private val baseUrl: String, context: Context? = null) {
 
     fun cancel(requestId: String? = null) {
         if (requestId != null) {
-            activeStreams.remove(requestId)?.let { handle ->
-                handle.worker.interrupt()
-                runCatching { handle.connection?.disconnect() }
-            }
+            activeStreams[requestId]?.cancel()
             return
         }
-        val keys = activeStreams.keys.toList()
-        keys.forEach { key ->
-            activeStreams.remove(key)?.let { handle ->
-                handle.worker.interrupt()
-                runCatching { handle.connection?.disconnect() }
-            }
-        }
+        activeStreams.values.toList().forEach { it.cancel() }
     }
 
     fun stream(request: ChatStreamRequest, onEvent: (JSONObject) -> Unit): ChatStreamOutcome =
@@ -43,10 +56,15 @@ class ChatRepository(private val baseUrl: String, context: Context? = null) {
 
     fun stream(request: ChatStreamRequest, requestId: String, onEvent: (JSONObject) -> Unit): ChatStreamOutcome {
         val handle = StreamHandle(Thread.currentThread())
-        activeStreams[requestId] = handle
+        check(activeStreams.putIfAbsent(requestId, handle) == null) { "该请求正在处理中" }
         return try {
+            handle.checkActive()
             streamRequest(request, handle, onEvent)
+        } catch (error: Exception) {
+            handle.checkActive()
+            throw error
         } finally {
+            handle.finish()
             activeStreams.remove(requestId, handle)
         }
     }
@@ -63,7 +81,6 @@ class ChatRepository(private val baseUrl: String, context: Context? = null) {
             setRequestProperty("Content-Type", "application/json; charset=utf-8")
             setRequestProperty("Accept", "text/event-stream")
         }
-        handle.connection = connection
         val answer = StringBuilder()
         val thinking = StringBuilder()
         var error: String? = null
@@ -86,13 +103,16 @@ class ChatRepository(private val baseUrl: String, context: Context? = null) {
         val streamedResults = mutableListOf<Pair<String?, DisplayResult>>()
         val streamedResultsRaw = mutableListOf<Pair<String?, JSONObject>>()
         try {
-            val capabilities = ensureCapabilities()
+            val capabilities = ensureCapabilities(handle)
+            handle.connection = connection
+            handle.checkActive()
             val effectiveRequest = request.copy(clientCapabilities = capabilities)
             connection.outputStream.use { it.write(effectiveRequest.toJson().toString().toByteArray(StandardCharsets.UTF_8)) }
             val code = connection.responseCode
             if (code !in 200..299) throw ChatHttpException(code)
             InputStreamReader(connection.inputStream, StandardCharsets.UTF_8).buffered().use { reader ->
                 readSseEvents(reader) { event ->
+                    handle.checkActive()
                     when (event.optString("type")) {
                         "tool_call" -> {
                             val step = ToolStep(
@@ -133,9 +153,9 @@ class ChatRepository(private val baseUrl: String, context: Context? = null) {
                         "assistant_personality" -> {
                             event.optJSONObject("personality")?.let { assistantPersonality = it }
                         }
-                        "answer" -> answer.append(event.optString("delta"))
-                        "think", "thinking" -> thinking.append(event.optString("delta"))
-                        "replace" -> { answer.setLength(0); answer.append(event.optString("text")) }
+                        "answer", "delta" -> answer.append(event.streamText())
+                        "think", "thinking" -> thinking.append(event.streamText())
+                        "replace" -> { answer.setLength(0); answer.append(event.streamText()) }
                         "error" -> error = event.optString("message").takeIf(String::isNotBlank)
                         "done" -> {
                             receivedDone = true
@@ -143,7 +163,7 @@ class ChatRepository(private val baseUrl: String, context: Context? = null) {
                                 answer.setLength(0)
                                 answer.append(event.optString("answer"))
                             }
-                            val finalThinking = event.optString("thinking").takeIf(String::isNotBlank)
+                            val finalThinking = event.string("thinking")?.takeIf(String::isNotBlank)
                             if (finalThinking != null) { thinking.setLength(0); thinking.append(finalThinking) }
                             intent = event.string("intent")
                             planner = event.string("planner")
@@ -176,6 +196,7 @@ class ChatRepository(private val baseUrl: String, context: Context? = null) {
                         }
                     }
                     onEvent(event)
+                    handle.checkActive()
                 }
             }
             if (!receivedDone) {
@@ -205,8 +226,11 @@ class ChatRepository(private val baseUrl: String, context: Context? = null) {
         val imageEnabled = (0 until declared.length()).any { declared.optString(it) == "image" }
         var files = request.agentFiles ?: JSONArray()
         fun localOcr() {
+            handle.checkActive()
             onEvent(JSONObject().put("type", "stage").put("stage", "local_ocr").put("msg", "正在设备上识别图片文字…"))
+            handle.checkActive()
             files = ImageTextRecognizer.convert(appContext ?: error("设备端 OCR 需要应用上下文"), files)
+            handle.checkActive()
         }
         val hasImages = (0 until files.length()).any { i -> files.optJSONObject(i)?.let { AppAgent.isImage(it.optString("name"), it.optString("mime")) } == true }
         if (!imageEnabled && hasImages) localOcr()
@@ -220,22 +244,26 @@ class ChatRepository(private val baseUrl: String, context: Context? = null) {
             if (payload.optBoolean("needs_local_ocr")) error("无法处理图片，请换清晰图片后重试。")
         }
         if (!payload.optBoolean("handled")) throw IllegalStateException("未识别出文件操作")
-        if (Thread.currentThread().isInterrupted) throw InterruptedException("Request cancelled")
+        handle.checkActive()
         val outputs = payload.optJSONArray("files") ?: JSONArray()
-        for (i in 0 until outputs.length()) onEvent(JSONObject().put("type", "agent_file").put("file", outputs.getJSONObject(i)))
+        for (i in 0 until outputs.length()) {
+            onEvent(JSONObject().put("type", "agent_file").put("file", outputs.getJSONObject(i)))
+            handle.checkActive()
+        }
         val answer = payload.optString("answer", "文件草稿已生成，请选择保存位置。")
         onEvent(JSONObject().put("type", "answer").put("delta", answer))
         return ChatStreamOutcome(answer, null, "file_tool", emptyList(), emptyList(), payload.optJSONObject("usage") ?: JSONObject(), null, emptyList(), "[]")
     }
 
     private fun agentResponse(body: JSONObject, handle: StreamHandle): JSONObject {
-        if (Thread.currentThread().isInterrupted) throw InterruptedException("Request cancelled")
+        handle.checkActive()
         val connection = (URL("$baseUrl/api/agent/run").openConnection() as HttpURLConnection).apply {
             requestMethod = "POST"; connectTimeout = 15_000; readTimeout = 120_000; doOutput = true
             setRequestProperty("Content-Type", "application/json; charset=utf-8")
         }
         handle.connection = connection
         try {
+            handle.checkActive()
             connection.outputStream.use { it.write(body.toString().toByteArray(StandardCharsets.UTF_8)) }
             if (connection.responseCode !in 200..299) throw ChatHttpException(connection.responseCode)
             return connection.inputStream.bufferedReader(StandardCharsets.UTF_8).use { JSONObject(it.readText()) }
@@ -243,7 +271,7 @@ class ChatRepository(private val baseUrl: String, context: Context? = null) {
     }
 
     /** Probe once per backend instance; unknown or failed probes keep legacy delivery safe. */
-    private fun ensureCapabilities(): List<String> {
+    private fun ensureCapabilities(handle: StreamHandle): List<String> {
         if (capabilitiesChecked) return supportedCapabilities
         synchronized(this) {
             if (capabilitiesChecked) return supportedCapabilities
@@ -268,7 +296,9 @@ class ChatRepository(private val baseUrl: String, context: Context? = null) {
             val probe = (URL("$baseUrl/api/sessions").openConnection() as HttpURLConnection).apply {
                 connectTimeout = 4_000; readTimeout = 4_000; requestMethod = "GET"
             }
+            handle.connection = probe
             try {
+                handle.checkActive()
                 if (probe.responseCode in 200..299) {
                     val json = probe.inputStream.bufferedReader(StandardCharsets.UTF_8).use { JSONObject(it.readText()) }
                     val values = json.optJSONArray("supported_client_capabilities")
@@ -276,11 +306,13 @@ class ChatRepository(private val baseUrl: String, context: Context? = null) {
                         .mapNotNull { values?.optString(it)?.takeIf { cap -> cap in known } }
                         .distinct()
                 }
+                capabilitiesChecked = true
             } catch (_: Exception) {
+                handle.checkActive()
                 supportedCapabilities = emptyList()
             } finally {
+                handle.connection = null
                 probe.disconnect()
-                capabilitiesChecked = true
             }
             return supportedCapabilities
         }
@@ -319,3 +351,11 @@ class ChatHttpException(val statusCode: Int) : Exception("HTTP $statusCode")
 
 private fun JSONObject.string(key: String): String? =
     opt(key)?.takeUnless { it == JSONObject.NULL }?.toString()?.takeIf(String::isNotEmpty)
+
+/** Live frames and the durable outcome must decode the same SSE text. */
+internal fun JSONObject.streamText(type: String = optString("type")): String? = when (type) {
+    "answer", "delta" -> string("delta").orEmpty()
+    "think", "thinking" -> string("delta") ?: string("thinking").orEmpty()
+    "replace" -> string("text").orEmpty()
+    else -> null
+}

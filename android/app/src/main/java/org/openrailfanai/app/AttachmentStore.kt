@@ -79,6 +79,13 @@ internal class AttachmentStore(context: Context) {
     }
 
     @Synchronized
+    fun discardUncommittedRequest(conversationId: String, requestId: String) {
+        val requests = File(conversationDirectory(conversationId), "requests")
+        val uuid = strictUuid(requestId, "请求编号无效")
+        AtomicFile(safeChild(requests, "$uuid.json")).delete()
+    }
+
+    @Synchronized
     fun request(conversationId: String, requestId: String): JSONObject {
         val conversation = conversationDirectory(conversationId)
         val uuid = strictUuid(requestId, "请求编号无效")
@@ -164,8 +171,10 @@ internal class AttachmentStore(context: Context) {
     }
 
     private fun conversationDirectory(id: String): File {
-        val uuid = strictUuid(id, "会话编号无效")
-        return safeChild(root, uuid)
+        // WebUI originally used a base-36 timestamp + suffix. Keep the public
+        // session id for memory/evidence and isolate its files from UUID sessions.
+        val directory = if (WEB_SESSION_ID.matches(id)) "web-$id" else strictUuid(id, "会话编号无效")
+        return safeChild(root, directory)
     }
 
     private fun safeChild(parent: File, childName: String): File {
@@ -290,6 +299,7 @@ internal class AttachmentStore(context: Context) {
         const val MANIFEST_VERSION = 1
         const val GC_AGE_MS = 24L * 60L * 60L * 1000L
         val UUID_REGEX = Regex("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
+        val WEB_SESSION_ID = Regex("^[a-z0-9]{8,16}$")
         val SHA256_REGEX = Regex("^[0-9a-f]{64}$")
         val SENSITIVE_KEYS = setOf(
             "apikey", "authorization", "accesstoken", "refreshtoken", "token",

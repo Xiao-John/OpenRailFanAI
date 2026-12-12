@@ -483,7 +483,7 @@ public class MainActivity extends Activity implements BackendService.Listener {
             try {
                 LocalStateFiles.INSTANCE.replace(stateFile(), json);
             } catch (Exception e) {
-                Log.w(TAG, "写入本机状态失败", e);
+                Log.w(TAG, "写入本机状态失败 " + e.getClass().getSimpleName());
             }
         }
 
@@ -493,8 +493,21 @@ public class MainActivity extends Activity implements BackendService.Listener {
                 LocalStateFiles.INSTANCE.applyPatch(stateFile(), changes);
                 return true;
             } catch (Exception e) {
-                Log.w(TAG, "合并本机状态失败", e);
+                Log.w(TAG, "合并本机状态失败 " + e.getClass().getSimpleName());
                 return false;
+            }
+        }
+
+        @JavascriptInterface
+        public String applyConversationPatch(String changes, String expectedRows, String expectedId) {
+            try {
+                boolean applied = LocalStateFiles.INSTANCE.applyConversationPatch(
+                        stateFile(), changes, expectedRows, expectedId);
+                return applied ? "ok" : "stale";
+            } catch (Exception e) {
+                // JSON parser messages can contain private conversation text.
+                Log.w(TAG, "合并本机对话失败 " + e.getClass().getSimpleName());
+                return "failed";
             }
         }
 

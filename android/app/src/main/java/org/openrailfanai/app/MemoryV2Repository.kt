@@ -97,13 +97,9 @@ internal class MemoryV2Repository(private val baseUrl: String) {
 
     fun automaticStatus(): JSONObject = requestJson("GET", "/api/memory/v2/automatic")
 
-    fun retractSources(sessionId: String, sourceIds: List<String>) {
-        if (sourceIds.isEmpty()) return
-        sourceIds.distinct().chunked(120).forEach { batch ->
-            requestJson("POST", "/api/memory/v2/sources/retract", JSONObject()
-                .put("session_id", sessionId).put("source_ids", JSONArray(batch)))
-        }
-    }
+    /** The persistent queue owns operation IDs, including retries after an interrupted response. */
+    fun retractSources(operation: JSONObject): String =
+        requestJson("POST", "/api/memory/v2/sources/retract", operation).optString("status")
 
     fun resumeAutomatic(llmSpec: JSONObject?): JSONObject = requestJson("POST", "/api/memory/v2/automatic/run", llmSpec ?: JSONObject())
 

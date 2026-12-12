@@ -14,8 +14,9 @@
 //   5) 三端自适应：移动优先（抽屉侧栏），≥1024px 侧栏常驻
 //   6) 无需登录：对话匿名可用，不存任何凭据
 import { safeHttpSource, routingSourceUrl } from "./source-links.js";
-import { store } from "./store.js";
+import { store, pendingMemoryRetractions, confirmMemoryRetraction } from "./store.js";
 import { themeCommand, fileCommand, fileHistory, inputTypes, pickTextFile, downloadArtifact } from "./agent.js";
+import { renderRailRouteCard } from "./rail-route.js";
 import { renderDataExportCard } from "./data-export.js";
 const agentFiles = new Map();
 let previousAgentTheme = null;
@@ -28,7 +29,6 @@ import {
   tierBadgeTone,
   mergeDisplayCard,
   normalizeStationScreen,
-  normalizeRailRoute,
   normalizeRailLogSummary,
   normalizeRailLogDraft,
   normalizeSpottingWindow,
@@ -40,6 +40,65 @@ import { renderDocPage, renderSettingsPage, versionLabel, loadAppVersion,
 
 // API 地址：默认与页面同源（空串 → 相对路径）；可由宿主注入 window.__API_BASE__
 const API_BASE = window.__API_BASE__ || "";
+
+// 由后端按 operation_id 幂等处理，启动、删除和下一次发送共用同一批未完成请求。
+const retractionsInFlight = new Map();
+const RETRACTION_ERROR = "旧记忆尚未撤回，请检查本机服务后重试。";
+const RETRACTION_AUTH = "旧记忆撤回需要本机服务授权，请重新打开应用后重试。";
+
+async function memoryJson(path, options = {}) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 4000);
+  try {
+    const response = await fetch(API_BASE + "/api/memory/v2/" + path, { ...options, signal: controller.signal });
+    if (!response.ok) throw new Error([401, 403].includes(response.status) ? RETRACTION_AUTH : RETRACTION_ERROR);
+    return await response.json();
+  } finally { clearTimeout(timer); }
+}
+
+async function sendRetraction(operation) {
+  const result = await memoryJson("sources/retract", {
+    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(operation),
+  });
+  if (!["retracted", "unchanged"].includes(result?.status)) throw new Error(RETRACTION_ERROR);
+  confirmMemoryRetraction(operation.operation_id);
+}
+
+// 没有待办时不创建请求。每次只确认已经成功的一项，失败时保留原操作标识。
+function retryMemoryRetractions() {
+  let pending;
+  try { pending = pendingMemoryRetractions(); } catch { return Promise.resolve(RETRACTION_ERROR); }
+  if (!pending.length) return null;
+  return (async () => {
+    for (const operation of pending) {
+      const id = operation.operation_id;
+      if (!retractionsInFlight.has(id)) {
+        retractionsInFlight.set(id, sendRetraction(operation).finally(() => retractionsInFlight.delete(id)));
+      }
+      await retractionsInFlight.get(id);
+    }
+    return "";
+  })().catch(error => error?.message === RETRACTION_AUTH ? RETRACTION_AUTH : RETRACTION_ERROR);
+}
+
+function retryMemoryInBackground() {
+  retryMemoryRetractions()?.then(error => { if (error) toast(error, 4000); });
+}
+
+async function memoryModeForTurn() {
+  const sync = retryMemoryRetractions();
+  let settings;
+  try { settings = await memoryJson("settings"); } catch { /* 未连接本机服务时仍可使用普通对话 */ }
+  if (sync && settings?.enabled && settings.advanced_enabled) {
+    const error = await sync;
+    if (error) throw new Error(error);
+  } else if (sync) {
+    // 普通模式不等待后台清理，待撤回的偏好也不能进入本次上下文。
+    sync.then(error => { if (error) toast(error, 4000); });
+    return "off";
+  }
+  return settings?.enabled === true ? "local" : "off";
+}
 
 // ---------- DOM ----------
 const chatEl = document.getElementById("chat");
@@ -424,22 +483,7 @@ function renderConvList() {
       toast("已重命名");
     });
     // 长按/右键删除（桌面右键，移动端用长按）
-    const removeConv = async () => {
-      const ok = await modal({
-        title: "删除对话",
-        message: `确定删除「${c.title || "新对话"}」？该操作不可恢复。`,
-        okText: "删除", danger: true,
-      });
-      if (!ok) return;
-      const wasCurrent = c.id === state.convId;
-      store.remove(c.id);
-      if (wasCurrent) {
-        state.convId = store.currentId;
-        renderChat();
-      }
-      renderConvList();
-      toast("已删除");
-    };
+    const removeConv = () => deleteConversation(c);
     item.addEventListener("contextmenu", (e) => { e.preventDefault(); removeConv(); });
     let pressTimer = null;
     item.addEventListener("touchstart", () => { pressTimer = setTimeout(removeConv, 650); }, { passive: true });
@@ -450,6 +494,26 @@ function renderConvList() {
     item.appendChild(more);
     convListEl.appendChild(item);
   }
+}
+
+async function deleteConversation(conversation, fromHistory = false) {
+  const ok = await modal({
+    title: "删除对话",
+    message: `确定删除「${conversation.title || "新对话"}」？仅由本对话形成的自动记忆也会撤回。此操作不可恢复。`,
+    okText: "删除", danger: true,
+  });
+  if (!ok) return;
+  const id = conversation.id;
+  if (store.remove(id) === "failed") { toast("对话删除失败，请检查本机存储后重试。"); return; }
+  if (state.live?.convId === id) stopGeneration();
+  agentFiles.delete(id);
+  if (id === state.convId) {
+    state.convId = store.currentId;
+    navigate("#/c/" + state.convId, true);
+  } else if (fromHistory) handleRoute();
+  renderConvList();
+  toast("已删除");
+  retryMemoryInBackground();
 }
 
 function switchConv(id) {
@@ -650,12 +714,7 @@ function showHistoryActions(conversation) {
   });
   const remove = el("button", "danger", UI_COPY.history.delete); remove.type = "button";
   remove.prepend(icon("trash"));
-  remove.addEventListener("click", async () => {
-    scrim.remove(); const ok = await modal({ title: "删除对话", message: `确定删除「${conversation.title || "新对话"}」？该操作不可恢复。`, okText: "删除", danger: true });
-    if (!ok) return; const wasCurrent = conversation.id === state.convId; store.remove(conversation.id);
-    if (wasCurrent) { state.convId = store.currentId; navigate("#/c/" + state.convId); }
-    else handleRoute(); renderConvList();
-  });
+  remove.addEventListener("click", () => { scrim.remove(); return deleteConversation(conversation, true); });
   const cancel = el("button", "history-action-cancel", UI_COPY.history.cancel); cancel.type = "button"; cancel.addEventListener("click", () => scrim.remove());
   panel.append(rename, remove); scrim.append(panel, cancel); scrim.addEventListener("click", (event) => { if (event.target === scrim) scrim.remove(); });
   document.body.appendChild(scrim);
@@ -858,7 +917,7 @@ function renderAssistantRow(msg, index) {
       "⚠️ 回答因输出长度上限被截断（内容不完整）。可在「⚙️ 设置 → 编辑」里调大「最大输出」，"
       + "或让问题更聚焦后重问。"));
   }
-  if (meta.error) bubble.appendChild(buildConnectionError(meta.error));
+  if (meta.error) bubble.appendChild(buildConnectionError(meta.error, () => regenerate(index, msg.id)));
 
   const followups = followupQuestions(meta, row.classList.contains("has-table-answer") && !(meta.displayResults || []).length);
   let followupBox = null;
@@ -976,12 +1035,13 @@ function sanitizeConnectionError(message) {
 }
 
 function buildConnectionError(message, retry) {
-  const kind = classifyConnectionError(message);
+  const retraction = message === RETRACTION_ERROR || message === RETRACTION_AUTH;
+  const kind = retraction ? "service" : classifyConnectionError(message);
   const card = el("section", "connection-error");
   const titleRow = el("div", "connection-title-row");
-  titleRow.append(icon("cloud-error", "connection-icon"), el("strong", "connection-error-title", ({ configuration: "请检查云端模型配置", auth: "模型认证失败，请检查 API Key", network: "网络连接失败，请稍后重试", service: UI_COPY.error.title })[kind]));
+  titleRow.append(icon("cloud-error", "connection-icon"), el("strong", "connection-error-title", retraction ? "正在等待记忆同步" : ({ configuration: "请检查云端模型配置", auth: "模型认证失败，请检查 API Key", network: "网络连接失败，请稍后重试", service: UI_COPY.error.title })[kind]));
   card.appendChild(titleRow);
-  card.appendChild(el("div", "connection-error-copy", UI_COPY.error.message));
+  card.appendChild(el("div", "connection-error-copy", retraction ? message : UI_COPY.error.message));
   const actions = el("div", "connection-error-actions");
   const retryButton = el("button", "connection-retry", UI_COPY.error.retry); retryButton.type = "button";
   retryButton.addEventListener("click", () => retry && retry());
@@ -1137,7 +1197,7 @@ function renderTrainScheduleCards(container, results, requestMeta = {}) {
       continue;
     }
     if (result.kind === "rail_route") {
-      container.appendChild(renderRailRouteCard(result));
+      container.appendChild(renderRailRouteCard(result, { el, appendCardSources }));
       continue;
     }
     if (result.kind === "data_export") {
@@ -1582,117 +1642,6 @@ function renderStationScreenCard(result) {
   renderRows();
   card.appendChild(listEl);
   card.appendChild(toggleBtn);
-  if (data.error) card.appendChild(el("div", "error-box", data.error));
-  if (data.note) card.appendChild(el("div", "schedule-note", data.note));
-  appendCardSources(card, data.sources);
-  return card;
-}
-
-function renderRailRouteCard(result) {
-  const data = normalizeRailRoute(result) || {
-    from_station: "", to_station: "", mode: "shortest", mode_label: "铁路最短径路",
-    line_name: "", total_distance_km: null, segments: [], stations: [], sources: [], note: "", error: "",
-  };
-  const card = el("section", "schedule-card rail-route-card");
-
-  const head = el("div", "schedule-head");
-  const titleWrap = el("div", "schedule-code-wrap");
-  const hasOd = !!(data.from_station || data.to_station);
-  const titleText = hasOd
-    ? `${data.from_station || "—"} → ${data.to_station || "—"}`
-    : (data.line_name || "铁路径路");
-  titleWrap.appendChild(el("strong", "schedule-code", titleText));
-  head.appendChild(titleWrap);
-  if (data.total_distance_km != null) {
-    head.appendChild(el("span", "rail-route-km-badge", `${data.total_distance_km} km`));
-  }
-  card.appendChild(head);
-
-  const metaRow = el("div", "rail-route-meta");
-  if (data.mode_label) {
-    metaRow.appendChild(el("span", "rail-route-mode", data.mode_label));
-  }
-  if (data.line_name && hasOd) {
-    metaRow.appendChild(el("span", "reform-pill", data.line_name));
-  }
-  if (metaRow.childNodes.length) card.appendChild(metaRow);
-
-  if (data.segments.length) {
-    const timeline = el("ol", "route-timeline");
-    data.segments.forEach((seg, idx) => {
-      const item = el("li", "route-timeline-item");
-      const axis = el("span", "route-node-axis");
-      axis.setAttribute("aria-hidden", "true");
-      const line = el("span", "route-node-line");
-      if (idx === 0) line.classList.add("first");
-      if (idx === data.segments.length - 1) line.classList.add("last");
-      axis.append(line, el("span", "route-node-dot"));
-
-      const body = el("div", "route-node-body");
-      const top = el("div", "route-node-head");
-      top.appendChild(el("strong", "route-seg-line", seg.line_name));
-      if (seg.distance_km != null) {
-        top.appendChild(el("span", "route-seg-km", `${seg.distance_km} km`));
-      }
-      body.appendChild(top);
-
-      const subParts = [];
-      if (seg.from_station || seg.to_station) {
-        subParts.push(`${seg.from_station || "—"} → ${seg.to_station || "—"}`);
-      }
-      if (seg.stations.length) {
-        subParts.push(`${seg.stations.length} 站`);
-      }
-      if (subParts.length) {
-        body.appendChild(el("div", "route-node-sub", subParts.join(" · ")));
-      }
-      item.append(axis, body);
-      timeline.appendChild(item);
-    });
-    card.appendChild(timeline);
-  } else if (data.stations.length) {
-    const timeline = el("ol", "route-timeline");
-    const limit = 10;
-    let expanded = false;
-    const toggleBtn = el("button", "station-screen-toggle", "");
-    toggleBtn.type = "button";
-    toggleBtn.hidden = data.stations.length <= limit;
-
-    const renderStations = () => {
-      timeline.replaceChildren();
-      const visible = expanded ? data.stations : data.stations.slice(0, limit);
-      visible.forEach((stationName, idx) => {
-        const item = el("li", "route-timeline-item");
-        const axis = el("span", "route-node-axis");
-        axis.setAttribute("aria-hidden", "true");
-        const line = el("span", "route-node-line");
-        if (idx === 0) line.classList.add("first");
-        if (idx === visible.length - 1) line.classList.add("last");
-        axis.append(line, el("span", "route-node-dot"));
-
-        const body = el("div", "route-node-body");
-        body.appendChild(el("strong", "route-seg-line", stationName));
-        item.append(axis, body);
-        timeline.appendChild(item);
-      });
-      if (data.stations.length > limit) {
-        toggleBtn.textContent = expanded
-          ? `收起（仅显示前 ${limit} 站）`
-          : `展开全部 ${data.stations.length} 站`;
-        toggleBtn.setAttribute("aria-expanded", String(expanded));
-      }
-    };
-    toggleBtn.addEventListener("click", () => {
-      expanded = !expanded;
-      renderStations();
-    });
-    renderStations();
-    card.appendChild(timeline);
-    card.appendChild(toggleBtn);
-  } else if (!data.error) {
-    card.appendChild(el("div", "schedule-note", "暂无径路明细。"));
-  }
-
   if (data.error) card.appendChild(el("div", "error-box", data.error));
   if (data.note) card.appendChild(el("div", "schedule-note", data.note));
   appendCardSources(card, data.sources);
@@ -2457,7 +2406,7 @@ function showChatError(message) {
   scrollBottom();
 }
 
-function renderChat() {
+function renderChat(pendingReplyId = null) {
   state.autoFollow = true;
   state.pendingBottom = false;
   state.readingAnchor = null;
@@ -2472,6 +2421,7 @@ function renderChat() {
     return;
   }
   conv.messages.forEach((m, i) => {
+    if (pendingReplyId && m.id === pendingReplyId) return;
     if (m.role === "user") {
       chatEl.appendChild(renderUserRow(m, i));
     } else {
@@ -2496,7 +2446,30 @@ function setGenerating(on) {
   inputEl.placeholder = UI_COPY.loading.followupPlaceholder;
 }
 
-async function send(messageOverride = null, displayAction = null) {
+function turnSaved(status, convId, editText = "") {
+  if (status === "ok" || status === "trimmed") return true;
+  if (status === "failed") {
+    toast("对话保存失败，请检查本机存储后重试。", 3500);
+    return false;
+  }
+  if (status === "deleted") agentFiles.delete(convId);
+  // 原生端已改动历史。普通发送的原文还在输入栏，内联编辑框重绘前另存其中的文字。
+  if (editText && inputEl.value.trim() !== editText) {
+    inputEl.value = inputEl.value ? inputEl.value + "\n" + editText : editText;
+    autoGrow();
+  }
+  state.convId = store.currentId;
+  if (viewChat.classList.contains("active")) {
+    history.replaceState(null, "", "#/c/" + state.convId);
+    renderChat();
+    renderConvList();
+    updateHeaderTitle();
+  }
+  toast(status === "deleted" ? "原对话已删除，请确认当前对话后再发送。" : "对话已有更新，请查看最新内容后重试。", 3500);
+  return false;
+}
+
+async function send(messageOverride = null, displayAction = null, edit = null) {
   if (state.generating) { stopGeneration(); return; }
   const text = String(messageOverride == null ? inputEl.value : messageOverride).trim();
   if (!text) return;
@@ -2504,19 +2477,22 @@ async function send(messageOverride = null, displayAction = null) {
   if (!displayAction) {
     const theme = themeCommand(text);
     if (theme) {
-      let answer;
+      let answer, target;
       if (theme === "undo" && previousAgentTheme == null) answer = "没有可撤销的主题切换。";
       else {
-        const target = theme === "undo" ? previousAgentTheme : theme;
-        const previous = store.theme();
-        store.setTheme(target);
-        previousAgentTheme = theme === "undo" ? null : previous;
+        target = theme === "undo" ? previousAgentTheme : theme;
         answer = theme === "undo" ? "已撤销主题切换。" : `已切换为${{ dark: "深色", light: "浅色", auto: "跟随系统" }[target]}模式。`;
       }
       const conv = store.current();
-      store.addMessage(conv.id, { role: "user", content: text });
-      store.addMessage(conv.id, { role: "assistant", content: answer });
-      inputEl.value = ""; autoGrow(); renderChat(); updateHeaderTitle(); renderConvList(); return;
+      const turn = await store.beginTurn(conv.id, { text, ...edit, answer, meta: {} });
+      if (!turnSaved(turn.status, conv.id, edit ? text : "")) return;
+      retryMemoryInBackground();
+      if (target) {
+        previousAgentTheme = theme === "undo" ? null : store.theme();
+        store.setTheme(target);
+      }
+      if (messageOverride == null) { inputEl.value = ""; autoGrow(); }
+      renderChat(); updateHeaderTitle(); renderConvList(); return;
     }
     if (/^(请|帮我)?(导入|打开|选择|上传)(文件|图片)[。！!]?$/u.test(text)) {
       const convId = store.current().id;
@@ -2544,40 +2520,39 @@ async function send(messageOverride = null, displayAction = null) {
     return;
   }
 
-  if (messageOverride == null) { inputEl.value = ""; autoGrow(); }
-
-  const conv = store.current();
-  state.convId = conv.id;
-  if (!conv.messages.length) chatEl.innerHTML = "";
-
-  const stored = store.addMessage(conv.id, { role: "user", content: text });
-  const userIndex = conv.messages.length - 1;
-  chatEl.appendChild(renderUserRow(stored, userIndex));
-  updateCtxInfo(conv.messages);
-  updateHeaderTitle();
-  renderConvList();
-
-  await runAssistant(conv.id, userIndex, displayAction);
+  await runAssistant(store.current().id, { text, ...edit, clearInput: messageOverride == null }, displayAction);
 }
 
 function sendStructuredAction(action, message) {
   return send(message, action);
 }
 
-/** 为第 userIndex 条用户消息生成回答（history 取其之前的所有消息）。 */
-async function runAssistant(convId, userIndex, displayAction = null) {
-  const conv = store.get(convId);
-  if (!conv) return;
-  const userText = conv.messages[userIndex].content;
-  const history = buildHistory(conv.messages, userIndex);
-
+/** 以同一次提交中的提问为准，history 取其之前的所有消息。 */
+async function runAssistant(convId, options, displayAction = null) {
+  if (state.generating || state.convId !== convId) return;
   // streaming 这个标记是"这条回答还没写完"的落盘证据：应用在生成途中被系统回收时，
   // 进程里涨到一半的正文会丢，本地留下的就是这个标记 + 已经落盘的那部分内容。
   // 下次打开据此如实提示"被打断了"，而不是让用户对着一个空气泡猜发生了什么。
   const assistant = { role: "assistant", content: "", meta: { streaming: true,
     ...(agentFiles.has(convId) && !displayAction ? {attachmentInput: true} : {}) } };
-  store.addMessage(convId, assistant);
+  const previousLength = store.get(convId)?.messages.length;
+  const { status, replyId, memorySourceId } = await store.beginTurn(convId, { ...options, meta: assistant.meta });
+  if (!turnSaved(status, convId, options.replaceIndex != null ? options.text : "")) return;
+  if (options.clearInput) { inputEl.value = ""; autoGrow(); }
+  const conv = store.get(convId);
   const aIndex = conv.messages.length - 1;
+  const userIndex = aIndex - 1;
+  const userText = conv.messages[userIndex].content;
+  const history = buildHistory(conv.messages, userIndex);
+  if (options.replaceIndex != null || conv.messages.length !== previousLength + 2) {
+    renderChat(replyId);
+  } else {
+    if (!previousLength) chatEl.innerHTML = "";
+    chatEl.appendChild(renderUserRow(conv.messages[userIndex], userIndex));
+  }
+  updateCtxInfo(conv.messages);
+  updateHeaderTitle();
+  renderConvList();
   // 登记"这一条正在生成"。渲染时靠它区分"活着"与"上次被打断"——
   // 只看 meta.streaming 是不行的：生成开始时那条消息的标记本来就是 true，
   // 于是每生成一次都会立刻挂上"被系统中断"的提示（用户实测就是这个现象）。
@@ -2600,7 +2575,19 @@ async function runAssistant(convId, userIndex, displayAction = null) {
   let toolSteps = [];
   let liveCards = [];
   let finished = false;
-  const persist = () => store.updateMessage(convId, aIndex, { content: answerRaw, meta: assistant.meta });
+  const retry = () => {
+    if (state.convId === convId) regenerate(aIndex, replyId, displayAction);
+  };
+  let conflict;
+  const persist = () => {
+    if (conflict) return conflict;
+    const result = store.updateMessage(convId, aIndex, { content: answerRaw, meta: assistant.meta, replyId });
+    if (result === "deleted" || result === "changed") {
+      conflict = result;
+      controller.abort();
+    }
+    return result;
+  };
   // 流式途中**定期落盘**。不这么做的话，进程在生成到一半时被系统回收（本应用刻意不用
   // 前台服务，切到后台久了就会被杀），那条回答在本地就是空的 —— 正文原先只在结束时写一次。
   // 节流到约 1.5 秒：每来一个 delta 就序列化整份状态没必要，代价也不小。
@@ -2630,6 +2617,7 @@ async function runAssistant(convId, userIndex, displayAction = null) {
 
   try {
     if (!displayAction && (fileCommand(userText) || agentFiles.has(convId))) {
+      retryMemoryInBackground();
       const fileStarted = performance.now();
       assistant.meta.intent = "file_tool";
       syncStructuredPresentation(refs, assistant.meta);
@@ -2663,14 +2651,8 @@ async function runAssistant(convId, userIndex, displayAction = null) {
       return;
     }
     const caps = clientCapabilities();
-    let memoryMode = "off";
-    try {
-      const ms = await fetch(API_BASE + "/api/memory/v2/settings");
-      if (ms.ok) {
-        const mj = await ms.json();
-        if (mj && mj.enabled === true) memoryMode = "local";
-      }
-    } catch { /* fallback off */ }
+    const memoryMode = await memoryModeForTurn();
+    if (controller.signal.aborted) throw new DOMException("已取消", "AbortError");
     const resp = await fetch(API_BASE + "/api/chat/stream", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -2678,6 +2660,7 @@ async function runAssistant(convId, userIndex, displayAction = null) {
         message: userText, history,
         session_id: convId,
         memory_mode: memoryMode,
+        memory_source_id: memorySourceId,
         ...(caps.length ? { client_capabilities: caps } : {}),
         ...(displayAction ? { display_action: displayAction } : {}),
         // 供应商覆盖（BYOK）：未选择时为空对象，服务端用自身配置
@@ -2924,8 +2907,7 @@ async function runAssistant(convId, userIndex, displayAction = null) {
             refs.progress.hidden = false;
             refs.loadingCard.hidden = true;
             if (!refs.errorBox) {
-              refs.errorBox = buildConnectionError(assistant.meta.error,
-                () => runAssistant(convId, userIndex, displayAction));
+              refs.errorBox = buildConnectionError(assistant.meta.error, retry);
               refs.bubble.appendChild(refs.errorBox);
             }
             syncStructuredPresentation(refs, assistant.meta);
@@ -2946,15 +2928,14 @@ async function runAssistant(convId, userIndex, displayAction = null) {
       refs.progress.hidden = false;
       refs.loadingCard.hidden = true;
       if (answerRaw) refs.bubble.appendChild(el("div", "stopped-tag", "⏹ 已停止生成（内容可能不完整）"));
-      toast("已停止生成");
+      if (!conflict) toast("已停止生成");
     } else {
       assistant.meta = { ...assistant.meta, error: sanitizeConnectionError((e && e.message) || "网络/服务错误") };
       renderIntentLine(refs, assistant.meta);
       refs.progress.textContent = "";
       refs.progress.hidden = false;
       refs.loadingCard.hidden = true;
-      refs.bubble.appendChild(buildConnectionError(assistant.meta.error,
-        () => runAssistant(convId, userIndex, displayAction)));
+      refs.bubble.appendChild(buildConnectionError(assistant.meta.error, retry));
       syncStructuredPresentation(refs, assistant.meta);
     }
   } finally {
@@ -2963,8 +2944,7 @@ async function runAssistant(convId, userIndex, displayAction = null) {
     renderAnswer.cancel();
     if (!finished && !assistant.meta.stopped && !assistant.meta.error) {
       assistant.meta = { ...assistant.meta, error: sanitizeConnectionError("连接中断，回答可能不完整") };
-      refs.bubble.appendChild(buildConnectionError("连接中断，回答可能不完整",
-        () => runAssistant(convId, userIndex, displayAction)));
+      refs.bubble.appendChild(buildConnectionError("连接中断，回答可能不完整", retry));
     }
     // 收尾做一次**完整**渲染（流式期间渲染是节流的，这里必须补上不带 caret 的最终版本）。
     // ⚠️ 判据是 `answerRaw`（有没有正文），**不能**是"DOM 里有没有 caret"：
@@ -2984,9 +2964,9 @@ async function runAssistant(convId, userIndex, displayAction = null) {
     // —— 偏保守，但不会骗人。
     delete assistant.meta.streaming;
     state.live = null;             // 生成结束：这条不再是「活的」
-    persist();                     // 流式结束后一次性落盘（含 meta）
+    turnSaved(persist(), convId);
     refreshTotal();
-    updateCtxInfo(conv.messages);
+    updateCtxInfo();
     updateHeaderTitle();
     renderConvList();
     restoreReadingAnchor();
@@ -3016,6 +2996,8 @@ function refreshTotal() {
 // ---------- 编辑 / 重新生成 ----------
 function startEdit(index, row, msg) {
   if (state.generating) { toast("请先停止当前生成"); return; }
+  const expected = store.get(state.convId)?.messages;
+  if (expected?.[index] !== msg) { toast("对话已有更新，请重新选择消息。"); return; }
   row.classList.add("pinned");
   const original = msg.content;
 
@@ -3032,7 +3014,7 @@ function startEdit(index, row, msg) {
   wrap.appendChild(acts);
 
   const bubble = row.querySelector(".bubble");
-  row.replaceChild(wrap, bubble);
+  bubble.parentElement.replaceChild(wrap, bubble);
   ta.focus();
   ta.setSelectionRange(ta.value.length, ta.value.length);
 
@@ -3041,20 +3023,19 @@ function startEdit(index, row, msg) {
     const newText = ta.value.trim();
     if (!newText) { toast("内容不能为空"); return; }
     if (newText === original) { renderChat(); return; }
-    const conv = store.get(state.convId);
-    store.truncate(conv.id, index);        // 丢弃该条及其后所有消息
-    renderChat();
-    inputEl.value = newText;
-    autoGrow();
-    await send();
+    if (state.generating) { toast("请先停止当前生成"); return; }
+    await send(newText, null, { replaceIndex: index, expected });
   });
 }
 
-async function regenerate(index) {
+async function regenerate(index, replyId = null, displayAction = null) {
   if (state.generating) { toast("请先停止当前生成"); return; }
   const conv = store.get(state.convId);
   const msg = conv && conv.messages[index];
-  if (!msg || msg.role !== "assistant") return;
+  if (!msg || msg.role !== "assistant" || (replyId && msg.id !== replyId)) {
+    toast("对话已有更新，请重新选择回复。");
+    return;
+  }
   if (msg.meta?.attachmentInput) {
     toast("这条回复使用了附件，请重新导入原附件后发送问题。", 3500);
     return;
@@ -3062,9 +3043,7 @@ async function regenerate(index) {
   let userIdx = index - 1;
   while (userIdx >= 0 && conv.messages[userIdx].role !== "user") userIdx--;
   if (userIdx < 0) { toast("找不到对应的提问"); return; }
-  store.truncate(conv.id, userIdx + 1);
-  renderChat();
-  await runAssistant(conv.id, userIdx);
+  await runAssistant(conv.id, { replaceIndex: userIdx, expected: conv.messages }, displayAction);
 }
 
 // ---------- 输入框 ----------
@@ -3142,6 +3121,7 @@ window.addEventListener("resize", () => {
 
 // ---------- 初始化 ----------
 store.load();
+retryMemoryInBackground();
 // 外观：应用存下来的模式，并在系统切换深浅色时实时跟随（默认模式是"跟随系统"）。
 // 首屏那一下由 index.html 里的内联脚本负责（模块脚本是 defer 的，来不及防闪烁）。
 store.initTheme();

@@ -82,7 +82,8 @@ class AgentInputIntegrationTest {
         }
         try {
             val spec = JSONObject().put("input_types", if (vision) JSONArray().put("text").put("image") else JSONArray().put("text"))
-            ChatRepository("http://127.0.0.1:${server.localPort}").stream(ChatStreamRequest("读取图片", sessionId = "test", llmSpec = spec, agentFiles = JSONArray().put(image()))) {}
+            val repo = ChatRepository("http://127.0.0.1:${server.localPort}", InstrumentationRegistry.getInstrumentation().targetContext)
+            repo.stream(ChatStreamRequest("读取图片", sessionId = "test", llmSpec = spec, agentFiles = JSONArray().put(image()))) {}
             return capture.get(90, TimeUnit.SECONDS)
         } finally { server.close(); executor.shutdownNow() }
     }
@@ -119,6 +120,23 @@ class AgentInputIntegrationTest {
             fail("Cancelled OCR must not continue to the API")
         } catch (_: InterruptedException) {
             // Expected: cancellation interrupts local OCR before any HTTP request exists.
+        } finally { Thread.interrupted() }
+    }
+
+    @Test fun aClearedInterruptDoesNotRestartCancelledOcr() {
+        val repository = ChatRepository("http://127.0.0.1:1")
+        var cancelled = false
+        try {
+            val request = ChatStreamRequest("识别", sessionId = "cancel-after-event", agentFiles = JSONArray().put(image()))
+            repository.stream(request, "cancel-me") { event ->
+                if (event.optString("stage") == "local_ocr") {
+                    repository.cancel("cancel-me")
+                    cancelled = Thread.interrupted() // emulate an SDK consuming the interrupt
+                }
+            }
+            fail("The cancelled request reached the transport")
+        } catch (_: InterruptedException) {
+            assertTrue(cancelled)
         } finally { Thread.interrupted() }
     }
 

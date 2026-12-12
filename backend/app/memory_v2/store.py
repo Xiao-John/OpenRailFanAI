@@ -108,15 +108,15 @@ class Store(AdvancedStore):
         self.path.parent.mkdir(parents=True, exist_ok=True)
         with self.connection() as db:
             version = db.execute('PRAGMA user_version').fetchone()[0]
-            if version == 4:
+            if version == 5:
                 return
-            if version not in (0, 1, 2, 3):
+            if version not in (0, 1, 2, 3, 4):
                 raise ValueError('记忆数据库版本不受支持')
             # Recheck after taking the writer lock: requests can open the same
             # older database concurrently during its first use after an upgrade.
             db.execute('BEGIN IMMEDIATE')
             version = db.execute('PRAGMA user_version').fetchone()[0]
-            if version == 4:
+            if version == 5:
                 return
             if version == 0:
                 for statement in (
@@ -131,14 +131,21 @@ class Store(AdvancedStore):
                     db.execute(statement)
             elif version == 1:
                 db.execute('ALTER TABLE settings ADD COLUMN advanced_enabled INTEGER NOT NULL DEFAULT 0')
-            elif version not in (2, 3):
+            elif version not in (2, 3, 4):
                 raise ValueError('记忆数据库版本不受支持')
-            if version != 3:
+            if version < 3:
                 db.execute('ALTER TABLE settings ADD COLUMN cross_session_enabled INTEGER NOT NULL DEFAULT 0')
                 db.execute('ALTER TABLE settings ADD COLUMN generation INTEGER NOT NULL DEFAULT 0')
                 install_advanced(db)
-            db.execute('CREATE TABLE memory_source_epochs (session_id TEXT NOT NULL, source_id TEXT NOT NULL, epoch INTEGER NOT NULL, PRIMARY KEY(session_id,source_id))')
-            db.execute('PRAGMA user_version=4')
+            if version < 4:
+                db.execute('CREATE TABLE memory_source_epochs (session_id TEXT NOT NULL, source_id TEXT NOT NULL, epoch INTEGER NOT NULL, PRIMARY KEY(session_id,source_id))')
+            db.execute('CREATE TABLE memory_session_epochs (session_id TEXT PRIMARY KEY, epoch INTEGER NOT NULL)')
+            db.execute('''CREATE TABLE memory_retractions (
+                session_id TEXT NOT NULL, operation_id TEXT NOT NULL,
+                request_hash TEXT NOT NULL, result TEXT NOT NULL,
+                PRIMARY KEY(session_id,operation_id))''')
+            db.execute('CREATE INDEX memory_evidence_source ON memory_evidence(session_id,source_id)')
+            db.execute('PRAGMA user_version=5')
 
     @contextmanager
     def connection(self):
@@ -174,9 +181,14 @@ class Store(AdvancedStore):
 
     @staticmethod
     def _source_guard(db, session_id, source_id):
-        row = db.execute('SELECT epoch FROM memory_source_epochs WHERE session_id=? AND source_id=?', (session_id, source_id)).fetchone()
-        return {'generation': db.execute('SELECT generation FROM settings WHERE id=1').fetchone()[0],
-                'epoch': row['epoch'] if row else 0}
+        row = db.execute('''SELECT generation,
+            (SELECT epoch FROM memory_source_epochs WHERE session_id=? AND source_id=?) AS source_epoch,
+            (SELECT epoch FROM memory_session_epochs WHERE session_id=?) AS session_epoch
+            FROM settings WHERE id=1''', (session_id, source_id, session_id)).fetchone()
+        guard = {'generation': row['generation'], 'epoch': row['source_epoch'] or 0}
+        if row['session_epoch']:
+            guard['session_epoch'] = row['session_epoch']
+        return guard
 
     def source_guard(self, session_id, source_id):
         session(session_id)

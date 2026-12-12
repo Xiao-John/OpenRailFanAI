@@ -481,12 +481,20 @@ export function renderSettingsPage(deps) {
     }));
     c.appendChild(addRow);
 
-    // 记住 Key：全局开关（属于设备偏好，不属于某一家）
-    const rk = switchControl(!!s.rememberKey, "记住 API Key");
-    rk.addEventListener("change", () => store.setLlmRemember(rk.checked));
+    // 原生端可能已按供应商分别设置。仅在明确更改这个开关时统一选择。
+    const secure = native.secure.available;
+    const remembered = s.entries.filter(entry => entry.remember_key ?? s.rememberKey).length;
+    const all = s.entries.length ? remembered === s.entries.length : !!s.rememberKey;
+    const rk = switchControl(secure && all, "加密记住全部 API Key", !secure);
     const rkRow = el("div", "form-row");
     rkRow.appendChild(rk);
-    const rkLabel = el("label", null, "记住 API Key（存本机浏览器；关闭则刷新后需重填）");
+    const rkLabel = el("label", null, !secure ? "API Key 仅在当前页面使用，刷新后需要重新填写。"
+      : remembered && !all ? "已记住部分供应商。开启后在本机加密记住全部 API Key。"
+      : "在本机加密记住全部 API Key");
+    rk.addEventListener("change", () => {
+      store.setLlmRemember(rk.checked);
+      rkLabel.textContent = "在本机加密记住全部 API Key";
+    });
     rkLabel.addEventListener("click", () => rk.click());
     rkLabel.style.minWidth = "0";
     rkRow.appendChild(rkLabel);

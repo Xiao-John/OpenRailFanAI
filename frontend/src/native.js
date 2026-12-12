@@ -76,13 +76,21 @@ export const native = {
     return typeof v === "string" ? v : "";
   },
   writeState(json) {
-    call("writeState", String(json));
+    // 旧桥的 Java 方法返回 void（JS undefined）；调用异常由 call 统一返回 null。
+    const result = call("writeState", String(json));
+    return result !== null && result !== false;
   },
   get statePatchAvailable() {
     return has("applyStatePatch");
   },
   applyStatePatch(json) {
     return call("applyStatePatch", String(json)) === true;
+  },
+  get conversationPatchAvailable() {
+    return has("applyConversationPatch");
+  },
+  applyConversationPatch(json, expectedRows, expectedId) {
+    return call("applyConversationPatch", json, expectedRows, expectedId);
   },
 
   // ---------- Key 的静态加密（Android Keystore）----------

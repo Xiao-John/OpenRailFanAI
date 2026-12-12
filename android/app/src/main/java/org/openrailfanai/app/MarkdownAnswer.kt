@@ -75,7 +75,7 @@ private fun MarkdownBlock(node: Node, depth: Int = 0) {
             node.children().forEachIndexed { index, item ->
                 Row(Modifier.fillMaxWidth()) {
                     BasicText(
-                        if (node is OrderedList) "${node.startNumber + index}." else "•",
+                        if (node is OrderedList) "${(node.markerStartNumber ?: 1) + index}." else "•",
                         Modifier.widthIn(min = 22.dp).padding(end = 6.dp),
                         style = bodyStyle().copy(
                             color = RailTheme.inkTertiary,
@@ -207,7 +207,7 @@ private fun inlineText(node: Node): AnnotatedString = buildAnnotatedString {
         when (n) {
             is Text -> append(n.literal)
             is SoftLineBreak, is HardLineBreak -> append("\n")
-            is StrongEmphasis -> withStyle(SpanStyle(fontWeight = FontWeight.SemiBold)) { children() }
+            is StrongEmphasis -> withStyle(SpanStyle(fontWeight = FontWeight.Bold)) { children() }
             is Emphasis -> withStyle(SpanStyle(fontStyle = FontStyle.Italic)) { children() }
             is Strikethrough -> withStyle(SpanStyle(textDecoration = TextDecoration.LineThrough)) { children() }
             is Code -> withStyle(
