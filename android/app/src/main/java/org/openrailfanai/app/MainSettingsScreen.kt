@@ -936,6 +936,7 @@ internal fun SettingsSwitchRow(
 ) {
     Row(
         Modifier.fillMaxWidth().heightIn(min = if (compact) 48.dp else 56.dp)
+            .testTag("settings-switch-row-$title")
             .clip(RoundedCornerShape(12.dp))
             .toggleable(value = checked, enabled = enabled, role = Role.Switch, onValueChange = onChange)
             .padding(horizontal = if (compact) 0.dp else 16.dp, vertical = 6.dp),

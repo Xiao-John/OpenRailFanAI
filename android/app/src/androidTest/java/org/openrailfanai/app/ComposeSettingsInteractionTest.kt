@@ -10,6 +10,8 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
@@ -63,13 +65,14 @@ class ComposeSettingsInteractionTest {
                 compose.waitUntil(10_000) { fixture.testRequests.get() == 1 }
                 compose.onNodeWithText("正在连接…").assertIsNotEnabled()
                 fixture.releaseTest.countDown()
-                compose.waitUntil(10_000) { compose.onAllNodesWithText("controlled authentication failure").fetchSemanticsNodes().isNotEmpty() }
-                compose.onNodeWithText("controlled authentication failure").performScrollTo().assertIsDisplayed()
+                compose.waitUntil(10_000) { compose.onAllNodesWithText("API Key 认证失败，请检查后重试。").fetchSemanticsNodes().isNotEmpty() }
+                compose.onNodeWithText("API Key 认证失败，请检查后重试。").performScrollTo().assertIsDisplayed()
                 compose.onNodeWithTag("usability-capture-root").logUsabilityCapture("settings-connection-failure")
                 assertEquals("temporary-fixture-key", fixture.lastTestBody.get()?.getString("api_key"))
                 assertEquals("second", fixture.lastTestBody.get()?.getString("provider"))
                 compose.onNodeWithText("记住 API Key").performScrollTo().assertIsOff().performClick().assertIsOn()
-                compose.onNodeWithTag("remember-key-switch", useUnmergedTree = true).performTouchInput { swipeLeft() }
+                compose.onNode(hasTestTag("remember-key-switch") and hasAnyAncestor(hasTestTag("settings-switch-row-记住 API Key")),
+                    useUnmergedTree = true).performTouchInput { swipeLeft() }
                 compose.onNodeWithText("记住 API Key").assertIsOff()
                 compose.onNodeWithText("高级选项").performScrollTo().performClick()
                 compose.onNodeWithText("Responses").performScrollTo().performClick()
@@ -128,7 +131,7 @@ private class SettingsHttpFixture : AutoCloseable {
                         lastTestBody.set(JSONObject(String(body, 0, read)))
                         testRequests.incrementAndGet()
                         if (delayNextTest.getAndSet(false)) releaseTest.await(10, TimeUnit.SECONDS)
-                        if (succeed.get()) """{"ok":true}""" else """{"ok":false,"error":"controlled authentication failure"}"""
+                        if (succeed.get()) """{"ok":true}""" else """{"ok":false,"error":"HTTP 401"}"""
                     } else {
                         catalogRequests.incrementAndGet()
                         """{"providers":[{"id":"first","label":"第一提供商","base_url":"https://first.invalid/v1","model":"fixture-model"},{"id":"second","label":"第二提供商","base_url":"https://second.invalid/v1","model":"fixture-model"}]}"""
