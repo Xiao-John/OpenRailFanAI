@@ -107,17 +107,24 @@ async def chat_stream(req: ChatRequest, request: Request) -> StreamingResponse:
         snapshot = {"answer": "", "thinking": "", "display_results": [], "tool_steps": [],
                     "sources": [], "usage": {}, "usage_available": False, "latency_ms": 0, "answer_policy": "knowledge"}
 
+        closing = False
+
         async def watch_disconnect():
             nonlocal disconnected
             while True:
-                if await request.is_disconnected():
+                lost = await request.is_disconnected()
+                # Starlette's nonblocking poll uses its own cancellation scope.
+                # If it also consumes watcher.cancel(), never start another poll.
+                if closing:
+                    return
+                if lost:
                     disconnected = True
                     owner.cancel()
                     return
                 await asyncio.sleep(0.025)
 
-        watcher = asyncio.create_task(watch_disconnect())
         stream = _runtime().run_stream(req.message, **_arguments(req))
+        watcher = asyncio.create_task(watch_disconnect())
         try:
             while True:
                 try:
@@ -167,6 +174,7 @@ async def chat_stream(req: ChatRequest, request: Request) -> StreamingResponse:
                 yield _sse_encode({"type": "error", "message": message, "category": "internal"})
                 yield _sse_encode({"type": "done", **snapshot, "assistant": identity_state.get("profile", default_profile()), "personality": {k:personality_state.get("personality", default_snapshot())[k] for k in ("revision","sha256","is_default")}, "error": message, "error_category": "internal"})
         finally:
+            closing = True
             watcher.cancel()
             with suppress(asyncio.CancelledError):
                 await watcher
@@ -181,6 +189,6 @@ async def chat_stream(req: ChatRequest, request: Request) -> StreamingResponse:
 async def sessions_info() -> dict:
     capabilities = []
     if os.environ.get("APP_VARIANT", "main").lower() != "lm":
-        capabilities = ["ticket_fare_availability_v1", "agent_v2", "rail_code_lookup_v1", "display_schema_v2", "ui_context_v1", "station_screen_v2", "rail_route_v2", "raillog_v1", "ocr_extract_v1", "spotting_window_v1", "transfer_plan_v1", "interaction_timing_v1", "capability_stream_v1", "personal_memory_v2", "advanced_memory_v1", "cross_session_memory_v1", "assistant_profile_v1", "assistant_personality_v1", "prompt_bundle_v1"]
+        capabilities = ["ticket_fare_availability_v1", "agent_v2", "rail_code_lookup_v1", "display_schema_v2", "ui_context_v1", "station_screen_v2", "rail_route_v2", "rail_news_v1", "raillog_v1", "ocr_extract_v1", "spotting_window_v1", "transfer_plan_v1", "interaction_timing_v1", "capability_stream_v1", "personal_memory_v2", "advanced_memory_v1", "cross_session_memory_v1", "assistant_profile_v1", "assistant_personality_v1", "prompt_bundle_v1"]
     return {**({"supported_client_capabilities": capabilities} if capabilities else {}), "multi_turn": True,
             "cancellable": True, "max_history_turns": 6, "auth_required": False, "billing_enabled": False}

@@ -24,7 +24,7 @@ from app.llm import client
 MAX_STEPS = 6
 TOTAL_TIMEOUT = 90
 CONCURRENCY = 4
-REALTIME = frozenset({"train_schedule", "ticket_query", "emu_routing", "station_screen"})
+REALTIME = frozenset({"train_schedule", "ticket_query", "emu_routing", "station_screen", "rail_news"})
 
 
 def _compact(value, limit=24000):
@@ -169,6 +169,8 @@ async def _batch(raw_calls, seen, steps, cards, sources, user_context, *, defer_
 
 
 async def _produce(queue, message, history, llm, display_action, client_capabilities, ui_context=None):
+    if display_action is None and ui_context is None:
+        display_action = actions.news_command(message)
     client.set_active_provider(llm)
     client.reset_run_metrics()
     started = time.perf_counter()
@@ -288,6 +290,15 @@ async def _produce(queue, message, history, llm, display_action, client_capabili
                     await batch.aclose()
                 if direct:
                     answer = "\n".join(step["summary"] for step in steps if step["summary"])
+                    if len(cards) == 1 and cards[0].get("kind") == "rail_news":
+                        answer = cards[0].get("message") or answer
+                    if "rail_news_v1" not in (client_capabilities or []):
+                        for card in cards:
+                            if card.get("kind") == "rail_news":
+                                answer += "".join(
+                                    f"\n- {item['published_at']} · {item['source']} · {item['title']} [原文]({item['url']})"
+                                    for item in card.get("items", [])
+                                )
                     if answer:
                         await queue.put({"type": "answer", "delta": answer})
                     break
@@ -326,7 +337,8 @@ async def _produce(queue, message, history, llm, display_action, client_capabili
     if len(used) == 1:
         intent = {"train_schedule": "schedule", "ticket_query": "ticket", "emu_routing": "emu_routing",
                   "photo_spot_search": "photo_spot", "rail_route_mileage": "rail_line",
-                  "station_lookup": "station", "station_screen": "station", "web_search": "news"}.get(next(iter(used)), "agent_v2")
+                  "station_lookup": "station", "station_screen": "station", "rail_news": "news",
+                  "web_search": "news"}.get(next(iter(used)), "agent_v2")
     if intent == "photo_spot":
         args = next(c["arguments"] for c in executed_calls if c["name"] == "photo_spot_search")
         scope = args.get("station") or args.get("location") or args.get("scope")

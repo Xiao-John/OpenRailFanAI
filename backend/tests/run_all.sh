@@ -96,6 +96,8 @@ SUITES=(
   # 按线路名查站序/里程（F06+F05）
   test_rail_line_stations
   test_rail_graph
+  test_rail_news
+  test_route_spots
   test_route_explorer
   test_emu_archive
   # 车次经停站（2026-09-15：search 权威 train_no + 图定表直查）

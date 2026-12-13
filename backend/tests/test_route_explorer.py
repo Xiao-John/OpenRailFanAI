@@ -184,6 +184,137 @@ class RouteExplorer(unittest.TestCase):
         self.assertIn('相邻站点相同', result['summary'])
         self.fetch.assert_not_awaited()
 
+    def _comparison(self, **fields):
+        args = dict(mode='compare', from_station='甲', to_station='丁', **fields)
+        result = self.client.get('/api/rail-route', params=args)
+        self.assertEqual(result.status_code, 200, result.text[:300])
+        data = result.json()
+        self.fetch.assert_not_awaited()
+        return data, data['cards'][0]
+
+    def _line(self):
+        with sqlite3.connect(self.db) as conn:
+            conn.execute('CREATE TABLE line_station(line, seq, station, telecode, dist_from_start, dist_adjacent, region)')
+            conn.executemany("INSERT INTO line_station VALUES ('甲丁线',?,?,NULL,?,NULL,'osm')",
+                             [(1, '甲', 0), (2, '乙', 12.0), (3, '丙', 27.1), (4, '丁', 41.1)])
+            conn.execute("UPDATE rail_graph_edge SET line_name='甲丁线' WHERE line_name != '捷径'")
+
+    def test_compare_exact_original_edges_and_preserve_the_card_only_geometry(self):
+        self._line()
+        data, card = self._comparison(via_stations=['乙'], line_name='甲丁线')
+        self.assertEqual(card['mode'], 'compare')
+        self.assertEqual(card['status'], 'success')
+        base, via, named = card['options']
+        self.assertEqual((base['total_km'], via['total_km'], named['total_km']), (23.1, 41.1, 41.1))
+        self.assertEqual(via['shared_km'], 14.0)
+        self.assertEqual(via['delta_km'], 18.0)
+        self.assertIn('丙', via['difference_note'])
+        self.assertEqual([piece['role'] for piece in via['overlay']], ['baseline', 'shared', 'alternative'])
+        self.assertEqual(via['overlay'][1]['points'], [[31.0, 115.0], [30.0, 116.0]])
+        self.assertEqual(named['shared_km'], via['shared_km'])
+        self.assertEqual(named['geometry'], via['geometry'])
+        self.assertEqual(len(named['sources']), 2)
+        evidence = data['observation']['results'][0]['data']['options']
+        self.assertTrue(all('overlay' not in row and 'geometry' not in row for row in evidence))
+        self.assertEqual(evidence[1]['stations'], list('甲乙丙丁'))
+        self.assertEqual(evidence[1]['shared_km'], via['shared_km'])
+        self.assertFalse(data['observation']['partial'])
+
+    def test_two_station_hubs_on_one_track_vertex_keep_line_alignment(self):
+        self._line()
+        with sqlite3.connect(self.db) as conn:
+            conn.execute("INSERT INTO rail_graph_node VALUES(6, 30.001, 113, '乙东', NULL)")
+            conn.execute("INSERT INTO rail_graph_edge VALUES(6,2,0.1,'',0,0,0)")
+            conn.execute("UPDATE line_station SET seq=seq+1 WHERE seq>2")
+            conn.execute("INSERT INTO line_station VALUES('甲丁线',3,'乙东',NULL,12.0,NULL,'osm')")
+        _, card = self._comparison(line_name='甲丁线')
+        named = card['options'][1]
+        self.assertEqual(named['shared_km'], 14.0)
+        self.assertTrue(named['overlay'])
+        self.assertFalse(named['geometry'])
+        self.assertEqual([n['station'] for n in named['nodes']], ['甲', '乙', '乙东', '丙', '丁'])
+
+    def test_tied_platform_alignments_keep_mileage_without_unverified_overlay(self):
+        self._line()
+        with sqlite3.connect(self.db) as conn:
+            conn.execute("INSERT INTO rail_graph_node VALUES(6, 32.001, 114, NULL, NULL)")
+            conn.execute("INSERT INTO rail_graph_edge VALUES(1,6,0.1,'',0,0,0)")
+            conn.execute("INSERT INTO rail_graph_edge VALUES(6,2,12.04,'甲丁线',0,0,0)")
+        _, card = self._comparison(line_name='甲丁线')
+        named = card['options'][1]
+        self.assertEqual(named['total_km'], 41.1)
+        self.assertEqual(named['delta_km'], 18)
+        self.assertNotIn('overlay', named)
+        self.assertNotIn('shared_km', named)
+        self.assertIn('未能逐站核对', named['difference_note'])
+
+    def test_comparison_only_shows_confirmed_same_basis_and_complete_distances(self):
+        self._line()
+        with sqlite3.connect(self.db) as conn:
+            conn.execute("UPDATE line_station SET region='社区'")
+        _, card = self._comparison(line_name='甲丁线')
+        named = card['options'][1]
+        self.assertIn('口径不同', named['difference_note'])
+        self.assertEqual(named['total_km'], 41.1)
+        self.assertNotIn('delta_km', named)
+        self.assertNotIn('overlay', named)
+        with sqlite3.connect(self.db) as conn:
+            conn.execute("UPDATE line_station SET region='osm'")
+            conn.execute('UPDATE line_station SET seq=6 WHERE station="丁"')
+        _, card = self._comparison(line_name='甲丁线')
+        self.assertEqual(card['status'], 'partial')
+        self.assertNotIn('delta_km', card['options'][1])
+        self.assertNotIn('overlay', card['options'][1])
+        with sqlite3.connect(self.db) as conn:
+            conn.execute('UPDATE line_station SET seq=4 WHERE station="丁"')
+            conn.execute('UPDATE line_station SET dist_from_start=15 WHERE station="乙"')
+        _, card = self._comparison(line_name='甲丁线')
+        self.assertEqual(card['options'][1]['delta_km'], 18)
+        self.assertNotIn('overlay', card['options'][1])
+        self.assertIn('逐站核对', card['options'][1]['difference_note'])
+
+    def test_compare_missing_alternatives_do_not_erase_baseline_and_invalid_queries_are_local(self):
+        data, card = self._comparison(via_stations=['不存在'], line_name='缺失线')
+        self.assertEqual([o['status'] for o in card['options']], ['success', 'failed', 'failed'])
+        self.assertTrue(data['observation']['partial'])
+        self.assertEqual(card['status'], 'partial')
+        self.assertEqual(card['options'][0]['total_km'], 23.1)
+        for args in ({}, {'from_station': '甲', 'to_station': '丁'},
+                     {'from_station': '甲', 'to_station': '甲', 'via_stations': ['乙']},
+                     {'from_station': '甲', 'to_station': '丁', 'via_stations': ['乙'] * 4}):
+            self.assertEqual(self.client.get('/api/rail-route', params=dict(mode='compare', **args)).status_code, 422)
+        self.fetch.assert_not_awaited()
+
+    def test_compare_same_course_and_backtrack_count_each_directed_edge_once(self):
+        _, same = self._comparison(via_stations=['丙'])
+        option = same['options'][1]
+        self.assertEqual((option['delta_km'], option['shared_km']), (0.0, 23.1))
+        self.assertEqual([piece['role'] for piece in option['overlay']], ['shared'])
+        self.assertIn('完全重合', option['difference_note'])
+        _, detour = self._comparison(via_stations=['丙', '甲'])
+        option = detour['options'][1]
+        self.assertEqual(option['shared_km'], 23.1)
+        self.assertEqual(option['delta_km'], 18.1)
+        self.assertEqual([piece['role'] for piece in option['overlay']], ['shared', 'alternative'])
+        self.assertIn('绕行', option['difference_note'])
+
+    def test_compare_retries_when_graph_and_line_versions_change(self):
+        self._line()
+        read = rail_graph.local_line_stations
+        calls = []
+        def change_once(*args, **kwargs):
+            value = read(*args, **kwargs)
+            calls.append(True)
+            if len(calls) == 1:
+                with sqlite3.connect(self.db) as conn:
+                    conn.execute("UPDATE rail_graph_edge SET dist_km=11.0 WHERE line_name='捷径'")
+            return value
+        with patch.object(rail_graph, 'local_line_stations', side_effect=change_once):
+            _, card = self._comparison(line_name='甲丁线')
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(card['options'][0]['total_km'], 25.0)
+        self.assertEqual(card['options'][1]['delta_km'], 16.1)
+
 
 class NamedLines(unittest.TestCase):
     def setUp(self):

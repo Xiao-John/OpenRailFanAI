@@ -133,6 +133,23 @@ class AuditFixRegressionTest {
         assertEquals(listOf(update), machine.state.results)
     }
 
+    @Test fun newsDoneCompletesWithoutConsumingTrailingEvents() {
+        val data = listOf(
+            """{"type":"done","answer":"铁路新闻","error":null}""",
+            """{"type":"error","message":"late error"}""",
+            """{"type":"done","answer":"late snapshot"}""",
+        ).joinToString("") { "data: $it\n\n" }
+        HttpFixture(data).use { fixture ->
+            val events = mutableListOf<String>()
+            val result = ChatRepository(fixture.base).stream(ChatStreamRequest("铁路新闻", sessionId = "one")) {
+                events.add(it.getString("type"))
+            }
+            assertEquals(listOf("done"), events)
+            assertEquals("铁路新闻", result.answer)
+            assertNull(result.error)
+        }
+    }
+
     @Test fun prematureEofFailsAndRetainsPartialAnswerAndCards() {
         val card = """{"schema_version":2,"kind":"train_schedule","status":"success","train_code":"G1","date":"2026-12-11","stops":[]}"""
         val data = "data: {\"type\":\"display_result\",\"card\":$card}\n\n" +

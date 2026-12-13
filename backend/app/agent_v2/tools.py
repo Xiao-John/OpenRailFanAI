@@ -1,4 +1,4 @@
-"""Nine public tools backed by the existing data-source implementations."""
+"""Public tools backed by the shared data-source implementations."""
 from __future__ import annotations
 
 from app.prompts.descriptions import describe
@@ -24,6 +24,7 @@ LABELS = {
     'ticket_query': '12306 余票与票价', 'emu_routing': '动车组交路查询',
     'station_screen': '12306 车站大屏', 'station_lookup': '车站与电报码查询',
     'rail_route_mileage': '铁路径路与里程', 'photo_spot_search': '拍车机位检索',
+    'rail_news': '铁路新闻',
     'rail_knowledge_lookup': '铁路知识与黑话词典', 'local_data_export': '本地数据筛选导出',
     'web_search': '公开资料检索',
 }
@@ -52,10 +53,13 @@ _SPECS = {
         'window_start': text('窗口起始 HH:MM，与after_time等价'), 'window_end': text('窗口结束 HH:MM，与before_time等价'), 'train_type': text('车次前缀过滤'),
         'align_now': {'type': 'boolean'}, 'include_route': {'type': 'boolean'}, 'limit': _LIMIT}, ['station']),
     'station_lookup': ({'name': text('车站名、拼音或电报码'), 'limit': _LIMIT}, ['name']),
-    'rail_route_mileage': ({'mode': text(enum=['shortest', 'designated', 'high_speed_shortest', 'designated_line']), **_OD,
+    'rail_news': ({'channel': text(enum=['all', 'report', 'notice']),
+                   'keyword': text('标题关键词', maxLength=40), 'refresh': {'type': 'boolean'},
+                   'limit': {'type': 'integer', 'minimum': 1, 'maximum': 20}}, []),
+    'rail_route_mileage': ({'mode': text(enum=['shortest', 'designated', 'compare', 'high_speed_shortest', 'designated_line']), **_OD,
         'via_stations': {'type': 'array', 'minItems': 1, 'maxItems': MAX_VIA_STATIONS,
                          'items': text('经由车站名', maxLength=64),
-                         'description': '仅 shortest，按给定顺序经过用户明确要求的车站，仅查本地轨网'},
+                         'description': 'shortest 或 compare，按给定顺序经过用户明确要求的车站，仅查本地轨网'},
         'line': text('指定线路名称，兼容字段'), 'line_name': text('指定线路名称')}, []),
     'photo_spot_search': ({'location': text('车站或地点范围'), 'line': text('可选线路或拍摄目标'), 'limit': _LIMIT}, ['location']),
     'rail_knowledge_lookup': ({'query': text('关键词、外号或铁路术语'), 'category': text(enum=['emu_nickname', 'loco_nickname', 'bureau_depot', 'railfan_slang', 'rail_basics', 'rail_meme']), 'limit': {'type': 'integer', 'minimum': 1, 'maximum': 15}}, ['query']),
@@ -198,6 +202,11 @@ def validate(name: str, arguments: dict) -> dict:
     if name == 'web_search' and bool(args.get('query')) == bool(args.get('url')):
         raise ValueError('请提供 query 或 url 中的一项')
     if name == 'rail_route_mileage':
+        if args['mode'] == 'compare':
+            if not all(args.get(k) for k in _OD) or not (args.get('via_stations') or args.get('line')):
+                raise ValueError('径路对比需要起终点，以及经由站或指定线路')
+            if args['from_station'] == args['to_station'] or any(len(args.get(k, '')) > 64 for k in (*_OD, 'line')):
+                raise ValueError('请核对起终点和线路名，名称最长 64 个字')
         if args['mode'] == 'high_speed_shortest' and not all(args.get(k) for k in _OD):
             raise ValueError('最短径路查询需要出发站和到达站')
         if args['mode'] == 'high_speed_shortest' and args.get('line'):
@@ -228,6 +237,9 @@ def validate(name: str, arguments: dict) -> dict:
         args.setdefault('limit', 5)
     if name == 'photo_spot_search':
         args.setdefault('limit', 3)
+    if name == 'rail_news':
+        args.setdefault('channel', 'all')
+        args.setdefault('limit', 10)
     if name == 'rail_knowledge_lookup':
         args.setdefault('limit', 6)
     if name == 'local_data_export':
@@ -379,12 +391,13 @@ async def _execute(name: str, args: dict, user_context) -> list[dict]:
                     await asyncio.gather(*tasks, return_exceptions=True)
     target = {'emu_routing': 'emu.routing', 'station_screen': 'station.screen', 'station_lookup': 'station.lookup',
               'photo_spot_search': 'photo.spot', 'rail_knowledge_lookup': 'rail.lore',
-              'local_data_export': 'data.export'}.get(name)
+              'rail_news': 'rail.news', 'local_data_export': 'data.export'}.get(name)
     if name == 'station_screen' and args['direction'] == 'all':
         return await asyncio.gather(*(_receipt('station.screen', {**args, 'direction': direction, '_requested_direction': 'all'})
                                       for direction in ('departure', 'arrival')))
     if name == 'rail_route_mileage':
-        target = 'rail.line' if args['mode'] == 'high_speed_shortest' else 'rail.line_stations'
+        target = {'high_speed_shortest': 'rail.line', 'designated_line': 'rail.line_stations',
+                  'compare': 'rail.compare'}[args['mode']]
     if name == 'web_search':
         target = 'web.fetch' if 'url' in args else 'web.search'
     return [await _receipt(target, args)]
@@ -422,11 +435,22 @@ async def execute(name: str, arguments: dict, *, user_context=None) -> dict:
             data = receipt.get('data')
             if isinstance(data, dict):
                 data.pop('geometry', None)
+                if args.get('mode') == 'compare':
+                    # Feed the model the distances and station order. Keep track
+                    # samples and segment detail exclusively on the interactive card.
+                    data['options'] = [
+                        {**{k: v for k, v in option.items() if k not in {'geometry', 'overlay', 'route', 'stations'}},
+                         'stations': [row['station'] for row in option.get('route', [])]}
+                        for option in data.get('options', [])
+                    ]
     sources = list(dict.fromkeys(s for r in receipts for s in r.get('sources', [])))
     summaries = [r.get('error') or r.get('note') or r.get('text') or r['status'] for r in receipts]
     summary = '；'.join(dict.fromkeys(s.splitlines()[0] for s in summaries if s))[:500]
+    if name == 'rail_news' and status == 'ok' and receipts[0].get('total') is not None:
+        summary = f"近 30 天匹配 {receipts[0]['total']} 条，按发布日期排序"
+    partial = len(set(statuses)) > 1 or any(card.get('partial') for card in cards)
     return {'status': status, 'summary': summary, 'sources': sources, 'cards': cards,
-            'observation': {'status': status, 'partial': len(set(statuses)) > 1, 'results': receipts}}
+            'observation': {'status': status, 'partial': partial, 'results': receipts}}
 
 
 def failure(message: str, tool: str = '') -> dict:

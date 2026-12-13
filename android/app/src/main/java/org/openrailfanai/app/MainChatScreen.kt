@@ -50,7 +50,6 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.layout
-import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -216,9 +215,6 @@ internal fun MainChatScreen(
     LaunchedEffect(edit?.index, editStillAnchored) {
         if (edit != null && !editStillAnchored) listState.scrollToItem(messages.size)
     }
-    var lastListHeight by remember { mutableStateOf(0) }
-    // 仅在“贴底/接近底部”时跟随 IME 上推；否则保持用户当前阅读位置。
-    var followBottom by remember { mutableStateOf(true) }
     val density = LocalDensity.current
     fun nearBottom(): Boolean {
         val info = listState.layoutInfo
@@ -312,11 +308,6 @@ internal fun MainChatScreen(
             }
         }
     }
-    LaunchedEffect(listState) {
-        snapshotFlow { listState.isScrollInProgress }.collect { scrolling ->
-            if (!scrolling) followBottom = nearBottom()
-        }
-    }
     val canFollow = autoScrollToLatest && !chatState.reading && edit == null && showLiveReply
     LaunchedEffect(canFollow) {
         if (!canFollow) return@LaunchedEffect
@@ -324,12 +315,15 @@ internal fun MainChatScreen(
             // Observe actual layout state, including the first turn after the empty welcome.
             val layout = listState.layoutInfo
             val tail = layout.visibleItemsInfo.lastOrNull()?.takeIf { it.index == layout.totalItemsCount - 1 }
-            layout.totalItemsCount to tail?.size
+            Triple(layout.totalItemsCount, tail?.size, layout.viewportSize.height)
         }.collect {
+            // A restored card, streaming output and the IME may all change the viewport
+            // in one layout pass. Scroll once, after it completes, and yield to user input.
+            withFrameNanos { }
             if (!latestReading && !listState.isScrollInProgress && listState.layoutInfo.totalItemsCount > 0) {
                 scrollingToLatest = true
                 try {
-                    followBottom = scrollToActualBottom()
+                    scrollToActualBottom()
                 } finally { scrollingToLatest = false }
             }
         }
@@ -401,27 +395,7 @@ internal fun MainChatScreen(
                 RailStatusPill(status, tone = RailTone.WARNING, dot = true)
             }
         }
-        var imeScrollJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
         Box(Modifier.weight(1f).fillMaxWidth()
-            .onSizeChanged { size ->
-                val previous = lastListHeight
-                lastListHeight = size.height
-                // 视口随 IME 缩放时直接按像素差平滑跟底，避免每帧重复起协程卡住 IME 动画。
-                if (previous > 0 && previous != size.height && canFollow && followBottom && listState.layoutInfo.totalItemsCount > 0) {
-                    val delta = (previous - size.height).toFloat()
-                    imeScrollJob?.cancel()
-                    imeScrollJob = scope.launch {
-                        scrollingToLatest = true
-                        try {
-                            if (delta > 0f) {
-                                listState.scrollBy(delta)
-                            }
-                            followBottom = nearBottom()
-                            if (followBottom) onReadingChange(false)
-                        } finally { scrollingToLatest = false }
-                    }
-                }
-            }
             .captureLayoutConstraints("main-list-container", onLayoutDiagnostics).testTag("main-list-container")) {
         if (messages.isEmpty() && !chatState.busy && edit == null) {
             ChatWelcome(
@@ -743,7 +717,6 @@ internal fun MainChatScreen(
                             scrollingToLatest = true
                             try {
                                 val atBottom = scrollToActualBottom()
-                                followBottom = atBottom
                                 onReadingChange(!atBottom)
                             } finally { scrollingToLatest = false }
                         }
@@ -1308,9 +1281,19 @@ private fun replyClipboardText(result: DisplayResult): String = when (result) {
             if (!row.toStation.isNullOrBlank()) append(" → ").append(row.toStation)
         }
     }
+    is RailNewsDisplay -> result.value.items.joinToString("\n\n") {
+        "${it.published} · ${it.source}\n${it.title}\n${it.url}"
+    }.ifBlank { result.value.message }
     is RailRouteDisplay -> buildString {
         val route = result.value
         append(route.itinerary)
+        route.options.forEach { option ->
+            append("\n").append(option.label)
+            option.route.totalDistanceKm?.let { append(" ").append(formatRailRouteKm(it)).append(" km（").append(option.route.distanceLabel).append("）") }
+            option.deltaLabel?.let { append(" · ").append(it) }
+            option.sharedKm?.let { append(" · 同向共用 ").append(formatRailRouteKm(it)).append(" km") }
+            (option.route.error ?: option.differenceNote)?.let { append("\n").append(it) }
+        }
         route.totalDistanceKm?.let {
             append("（").append(route.distanceLabel).append(if (route.confident) " " else "约 ")
             append(formatRailRouteKm(it)).append(" km）")

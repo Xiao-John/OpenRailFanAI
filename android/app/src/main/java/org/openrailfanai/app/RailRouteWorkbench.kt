@@ -37,11 +37,15 @@ internal fun parseViaStations(input: String) = input.trim().split(viaSeparator).
 
 private enum class RouteField { FROM, TO, VIA, LINE }
 
-private class RouteQuery(val from: String, val to: String, val line: String?, val via: List<String>) {
-    val mode get() = if (line == null) "shortest" else "designated"
+private class RouteQuery(
+    val from: String, val to: String, val line: String?, val via: List<String>, val mode: String,
+) {
     val stations get() = listOf(from) + via + to
 
     fun validationError(): String? = when {
+        mode == "compare" && (from.isBlank() || to.isBlank() || from == to) -> "请填写不同的起点和终点"
+        mode == "compare" && line == null && via.isEmpty() -> "请填写经由站、指定线路，或同时填写两项"
+        mode == "compare" && (line?.length ?: 0) > 64 -> "请核对线路名"
         line != null && line.isBlank() -> "请输入线路名，例如京沪线"
         from.isBlank() != to.isBlank() -> "请同时填写起点和终点。查整条线路时，两站均可留空。"
         line == null && from.isBlank() -> "请输入起点站和终点站"
@@ -56,6 +60,22 @@ private class RouteQuery(val from: String, val to: String, val line: String?, va
 internal fun RailRouteResult.followUpContext(): UiContextPayload {
     val from = fromStation.orEmpty().take(64)
     val to = toStation.orEmpty().take(64)
+    if (options.isNotEmpty()) {
+        val alternatives = JSONArray()
+        options.forEach { o ->
+            val entry = JSONObject().put("label", o.label.take(128)).put("status", o.route.status)
+                .put("total_km", o.route.totalDistanceKm).put("mileage_basis", o.route.mileageBasis)
+                .put("is_partial", o.route.partial).put("total_km_confident", o.route.confident)
+                .put("delta_km", o.deltaKm).put("shared_km", o.sharedKm)
+                .put("note", (o.route.error ?: o.differenceNote)?.take(160))
+                .put("via_stations", JSONArray(o.route.viaStations.take(3).map { it.take(64) }))
+                .put("line_name", o.route.lineName?.take(64))
+            alternatives.put(entry)
+        }
+        return UiContextPayload("rail_route", "$from → $to（径路对比）",
+            JSONObject().put("from_station", from).put("to_station", to)
+                .put("mode", "compare").put("options", alternatives))
+    }
     val via = viaStations.take(3).map { it.take(64) }
     val route = (listOf(from) + via + to).joinToString(" → ")
     val summary = "$route（${modeLabel.orEmpty().take(32)}）"
@@ -101,7 +121,9 @@ internal fun RailRouteToolView(
     var line by rememberSaveable { mutableStateOf("") }
     var via by rememberSaveable { mutableStateOf("") }
     var viaVisible by rememberSaveable { mutableStateOf(false) }
-    var designated by rememberSaveable { mutableStateOf(false) }
+    var mode by rememberSaveable { mutableStateOf("shortest") }
+    val designated = mode == "designated"
+    val compare = mode == "compare"
     var pending by remember(baseUrl) { mutableStateOf<RouteQuery?>(null) }
     var error by remember(baseUrl) { mutableStateOf<String?>(null) }
     var result by remember(baseUrl) { mutableStateOf<RailRouteResult?>(null) }
@@ -118,8 +140,8 @@ internal fun RailRouteToolView(
 
     fun submit() {
         invalidate()
-        val request = RouteQuery(from.trim(), to.trim(), line.trim().takeIf { designated },
-            if (!designated && viaVisible) parseViaStations(via) else emptyList())
+        val request = RouteQuery(from.trim(), to.trim(), line.trim().takeIf { designated || (compare && it.isNotEmpty()) },
+            if (compare || (!designated && viaVisible)) parseViaStations(via) else emptyList(), mode)
         error = request.validationError() ?: if (baseUrl == null) "设备内服务尚未就绪，请稍后重试" else null
         if (error == null) {
             focus.clearFocus()
@@ -155,7 +177,9 @@ internal fun RailRouteToolView(
             askAiEnabled = answer != null,
             onAskAi = {
                 val context = answer?.followUpContext() ?: return@WorkbenchToolTopBar
-                onAskWithContext("分析一下${context.summary}的沿途线路和区间里程", context)
+                val question = if (compare) "比较${context.summary}各方案的里程和共用区段"
+                    else "分析一下${context.summary}的沿途线路和区间里程"
+                onAskWithContext(question, context)
             },
         )
         Column(
@@ -182,14 +206,15 @@ internal fun RailRouteToolView(
                     container = RailTheme.surfaceVariant, iconSize = 18.dp, tag = "rail-route-swap-btn",
                 )
                 RouteInput(to, { invalidate(RouteField.TO); to = it }, "终点站", "rail-route-to-input",
-                    Modifier.weight(1f), next = designated || viaVisible, submit = ::submit)
+                    Modifier.weight(1f), next = designated || compare || viaVisible, submit = ::submit)
             }
-            if (designated) {
-                RouteInput(line, { invalidate(RouteField.LINE); line = it }, "线路名，查全线可留空两站", "rail-route-line-input",
-                    icon = "track", submit = ::submit)
-            } else if (viaVisible) {
-                RouteInput(via, { invalidate(RouteField.VIA); via = it }, "经由站，最多 3 站，用逗号分隔", "rail-route-via-input",
-                    icon = "map-pin", submit = ::submit)
+            if (compare || (!designated && viaVisible)) {
+                RouteInput(via, { invalidate(RouteField.VIA); via = it }, if (compare) "经由站，可选，最多 3 站" else "经由站，最多 3 站，用逗号分隔",
+                    "rail-route-via-input", icon = "map-pin", next = compare, submit = ::submit)
+            }
+            if (designated || compare) {
+                RouteInput(line, { invalidate(RouteField.LINE); line = it }, if (compare) "指定线路，可选，如京沪高铁" else "线路名，查全线可留空两站",
+                    "rail-route-line-input", icon = "track", submit = ::submit)
             }
             editing?.let { field ->
                 val text = when (field) {
@@ -218,13 +243,16 @@ internal fun RailRouteToolView(
                     Modifier.weight(1f).horizontalScroll(rememberScrollState()).testTag("rail-route-mode-switcher"),
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    RailChip("铁路最短", !designated, tag = "rail-route-mode-shortest", onClick = {
-                        if (designated) { invalidate(); designated = false }
+                    RailChip("最短", mode == "shortest", tag = "rail-route-mode-shortest", onClick = {
+                        if (mode != "shortest") { invalidate(); mode = "shortest" }
                     })
                     RailChip("指定线路", designated, tag = "rail-route-mode-designated", onClick = {
-                        if (!designated) { invalidate(); designated = true }
+                        if (!designated) { invalidate(); mode = "designated" }
                     })
-                    if (!designated) {
+                    RailChip("对比", compare, tag = "rail-route-mode-compare", onClick = {
+                        if (!compare) { invalidate(); mode = "compare" }
+                    })
+                    if (!designated && !compare) {
                         RailChip("经由", viaVisible, icon = if (viaVisible) "close" else "plus",
                             tag = "rail-route-via-toggle", onClick = {
                                 invalidate()
@@ -245,9 +273,17 @@ internal fun RailRouteToolView(
                 error != null -> RailCard {
                     RailEmptyState(icon = "warning", title = "暂时无法查询", body = error.orEmpty(), tone = RailTone.DANGER)
                 }
-                result != null -> RailRouteCard(result!!)
+                result != null -> RailRouteCard(result!!, baseUrl = baseUrl)
                 else -> {
-                    if (!designated && !viaVisible && editing == null) {
+                    if (compare && editing == null) {
+                        RailButton("试试京沪三方案", {
+                            from = "北京南"
+                            to = "上海虹桥"
+                            via = "南京南"
+                            line = "京沪高铁"
+                            submit()
+                        }, style = RailButtonStyle.TONAL, icon = "route", tag = "rail-compare-example")
+                    } else if (!designated && !compare && !viaVisible && editing == null) {
                         Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                             horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             QUICK_ROUTE_PAIRS.forEach { (a, b) ->
@@ -258,8 +294,9 @@ internal fun RailRouteToolView(
                     RailCard {
                         RailEmptyState(
                             icon = if (designated) "track" else "route",
-                            title = if (designated) "按线路查站序" else "按轨网公里查最短径路",
+                            title = if (compare) "与最短径路对比" else if (designated) "按线路查站序" else "按轨网公里查最短径路",
                             body = when {
+                                compare -> "填入经由站或线路名。两项都填时分别计算，查看各方案的里程差和共用轨道。"
                                 designated -> "输入京沪线等线路名。填写起点和终点可查询其中一段。"
                                 viaVisible -> "按输入顺序经过指定车站，可填写相同起终点查折返径路。经由查询使用本地轨网。"
                                 else -> "选择起终点，可加经由站。轨网径路展示线路走向，不表示列车运行方案。"

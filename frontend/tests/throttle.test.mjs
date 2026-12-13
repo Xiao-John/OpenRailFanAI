@@ -27,12 +27,48 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 // ---------- 2. 最小间隔：渲染次数被限频 ----------
 {
-  let n = 0;
-  const f = rafThrottle(() => n++, 30);
-  for (let i = 0; i < 20; i++) { f(); await sleep(2); }   // 40ms 内 20 次调用
-  await sleep(60);
-  ok(n <= 3, "40ms 内的 20 次调用渲染不超过 3 次（间隔 30ms），实测 " + n);
-  ok(n >= 1, "但至少渲染了一次（不能把更新吞掉）");
+  // 高负载下，连续 20 次 sleep(2) 的实际耗时可能远超 40ms。
+  // 用可控时钟驱动同一段生产代码，覆盖定时器等待和下一帧两段延迟。
+  const original = { now: Date.now, setTimeout: globalThis.setTimeout, clearTimeout: globalThis.clearTimeout };
+  let now = 1000;
+  const timers = new Set();
+  const advance = (ms) => {
+    const end = now + ms;
+    while (timers.size) {
+      const next = [...timers].sort((a, b) => a.at - b.at)[0];
+      if (next.at > end) break;
+      timers.delete(next);
+      now = next.at;
+      next.fn();
+    }
+    now = end;
+  };
+  try {
+    Date.now = () => now;
+    globalThis.setTimeout = (fn, delay) => {
+      const timer = { fn, at: now + delay };
+      timers.add(timer);
+      return timer;
+    };
+    globalThis.clearTimeout = (timer) => timers.delete(timer);
+    const renders = [];
+    const f = rafThrottle(() => renders.push(now), 30);
+    for (let i = 0; i < 20; i++) { f(); advance(2); }
+    advance(60);
+    ok(renders.length === 2, "40ms 内的 20 次调用合并为首帧和一次尾帧，实测 " + renders.length);
+    ok(renders[1] - renders[0] >= 30, "两次实际渲染至少相隔 30ms");
+    f();
+    advance(16);
+    f();
+    advance(30);
+    f.cancel();
+    advance(16);
+    ok(renders.length === 3 && !timers.size, "等待间隔结束后仍能取消下一帧渲染");
+  } finally {
+    Date.now = original.now;
+    globalThis.setTimeout = original.setTimeout;
+    globalThis.clearTimeout = original.clearTimeout;
+  }
 }
 
 // ---------- 3. cancel：排队中的那一次不再执行 ----------

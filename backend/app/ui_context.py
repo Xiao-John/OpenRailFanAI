@@ -7,12 +7,12 @@ from typing import Literal
 from pydantic import BaseModel, Field, root_validator
 
 PAGES = ('station_screen', 'rail_route', 'rail_code_lookup', 'raillog', 'photo_spot',
-         'ocr_extract', 'spotting_window', 'transfer_plan', 'favorites')
+         'ocr_extract', 'spotting_window', 'transfer_plan', 'favorites', 'rail_news')
 
 
 class UIContext(BaseModel):
     source_page: Literal['station_screen','rail_route','rail_code_lookup','raillog','photo_spot',
-                         'ocr_extract','spotting_window','transfer_plan','favorites']
+                         'ocr_extract','spotting_window','transfer_plan','favorites','rail_news']
     summary: str = Field('', max_length=1000)
     payload: dict = Field(default_factory=dict)
 

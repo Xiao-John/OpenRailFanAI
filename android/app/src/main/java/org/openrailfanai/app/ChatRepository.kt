@@ -282,6 +282,7 @@ class ChatRepository(private val baseUrl: String, context: Context? = null) {
                 "display_schema_v2",
                 "ui_context_v1",
                 "station_screen_v2",
+                "rail_news_v1",
                 "rail_route_v2",
                 "raillog_v1",
                 "ocr_extract_v1",
@@ -320,17 +321,22 @@ class ChatRepository(private val baseUrl: String, context: Context? = null) {
 
     private fun readSseEvents(reader: BufferedReader, consume: (JSONObject) -> Unit) {
         val dataLines = mutableListOf<String>()
-        fun dispatch() {
-            if (dataLines.isEmpty()) return
+        fun dispatch(): Boolean {
+            if (dataLines.isEmpty()) return false
             val payload = dataLines.joinToString("\n")
             dataLines.clear()
-            runCatching { JSONObject(payload) }.onSuccess(consume)
-                .onFailure { Log.w("RailFanChat", "Ignored malformed SSE JSON") }
+            val event = runCatching { JSONObject(payload) }.getOrElse {
+                Log.w("RailFanChat", "Ignored malformed SSE JSON")
+                return false
+            }
+            consume(event)
+            return event.optString("type") == "done"
         }
         while (true) {
             val line = reader.readLine() ?: break
             if (line.isEmpty()) {
-                dispatch()
+                // The final snapshot is authoritative even if the connection stays open.
+                if (dispatch()) return
             } else if (!line.startsWith(":")) {
                 when {
                     line.startsWith("data:") -> dataLines += line.removePrefix("data:").removePrefix(" ")

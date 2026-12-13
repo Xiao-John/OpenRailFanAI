@@ -5,7 +5,7 @@ import asyncio
 from typing import Literal, Optional
 from fastapi import APIRouter, Body, HTTPException, Query, Request, Response
 from app.agent_v2 import tools
-from app.data import data_export, rail_graph
+from app.data import data_export, photo_spots, rail_graph
 
 router = APIRouter(tags=['workbench'])
 
@@ -32,11 +32,34 @@ async def station_screen(station: str = Query(..., min_length=1, max_length=500)
     return await invoke('station_screen', {k: v for k, v in locals().items() if v is not None})
 
 
+@router.get('/rail-news')
+async def rail_news(channel: str = 'all', keyword: Optional[str] = None,
+                    limit: int = Query(10, ge=1, le=20), refresh: bool = False):
+    return await invoke('rail_news', {k: v for k, v in locals().items() if v is not None})
+
+
 @router.get('/rail-route')
 async def rail_route(from_station: Optional[str] = None, to_station: Optional[str] = None,
                      mode: str = 'shortest', line_name: Optional[str] = None, line: Optional[str] = None,
                      via_stations: Optional[list[str]] = Query(None)):
     return await invoke('rail_route_mileage', {k: v for k, v in locals().items() if v is not None})
+
+
+@router.post('/rail-route/spots')
+async def rail_route_spots(arguments: dict = Body(...)):
+    """Only user-selected route nodes are matched, without additional network queries."""
+    if set(arguments) - {'stations', 'lines', 'limit'}:
+        raise HTTPException(422, detail='沿线机位查询参数无效')
+    stations = arguments.get('stations')
+    lines = arguments.get('lines', [])
+    limit = arguments.get('limit', 24)
+    if (not isinstance(stations, list) or not 1 <= len(stations) <= 1024 or
+            not isinstance(lines, list) or len(lines) > 1024 or
+            type(limit) is not int or not 1 <= limit <= 60 or
+            any(not isinstance(s, str) or not s.strip() or len(s) > 64 for s in stations + lines)):
+        raise HTTPException(422, detail='请核对沿途车站和线路，每次最多查询 1024 个节点')
+    return await asyncio.to_thread(photo_spots.route_spots, [s.strip() for s in stations],
+                                  [s.strip() for s in lines], limit)
 
 
 @router.get('/rail-route/suggestions')

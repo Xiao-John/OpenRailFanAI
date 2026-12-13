@@ -256,6 +256,52 @@ def normalize_line_name(raw: str) -> str:
     return alias.get(s, s)
 
 
+def _local_line_name(raw: str) -> str:
+    local_name = re.sub(r"^(老|原|既有)", "", raw)
+    return local_name if local_name.endswith(("高铁", "高速铁路")) else normalize_line_name(raw)
+
+
+class RailComparisonTool(Tool):
+    name = "rail.compare"
+    description = "按同一份本地轨网对比最短、经由和指定线路的径路"
+
+    async def invoke(self, params: dict) -> ToolResult:
+        from app.data.rail_comparison import compare_routes
+        try:
+            options = await asyncio.to_thread(
+                compare_routes, params["from_station"], params["to_station"],
+                params.get("via_stations", []), _local_line_name(params.get("line", "")),
+            )
+        except (ValueError, KeyError) as exc:
+            return ToolResult(ok=False, status="error", error=str(exc))
+        available = [o for o in options if not o.get("error")]
+        partial = len(available) < len(options) or any(o.get("is_partial") for o in options)
+        parts = []
+        for option in options:
+            name = option.get("line") or ("经" + "、".join(option["via_stations"]) if option.get("via_stations") else "最短径路")
+            option["label"] = name
+            if option.get("error"):
+                parts.append(f"{name}暂不可用")
+                continue
+            total = option["total_km"]
+            distance = f"{total:g} km" if total is not None else "里程待核对"
+            if option.get("is_partial"):
+                distance = "已收录区间 " + distance
+            if option.get("mileage_basis") == "passenger_tariff_route":
+                distance += "（客运运价）"
+            if "delta_km" in option:
+                delta = option["delta_km"]
+                distance += f"（{delta:+g} km）" if delta else "（同里程）"
+            parts.append(f"{name} {distance}")
+        return ToolResult(
+            ok=bool(available), status="ok" if available else "error",
+            error="" if available else "本地暂未找到可用径路，请核对起终点和离线资料。",
+            text="，".join(parts) + "。", total=len(options), shown=len(available),
+            sources=list(dict.fromkeys(src for o in available for src in o["sources"])),
+            data={"options": options, "partial": partial},
+        )
+
+
 class RailLineStationsTool(Tool):
     """按线路名查站序与里程（黄河铁路网「指定径路查询」）。
 
@@ -305,10 +351,9 @@ class RailLineStationsTool(Tool):
         # answer. A dictionary update can add coverage or change mileage basis.
         if from_st and to_st and _same_station(from_st, to_st):
             return ToolResult(ok=False, error="发站与到站相同")
-        local_name = re.sub(r"^(老|原|既有)", "", line_raw)
         local = await asyncio.to_thread(
             _rail_graph.local_line_stations,
-            local_name if local_name.endswith(("高铁", "高速铁路")) else normalize_line_name(line_raw),
+            _local_line_name(line_raw),
             from_station=from_st,
             to_station=to_st,
         )

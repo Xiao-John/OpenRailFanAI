@@ -1,7 +1,18 @@
 """Validated card actions use the same tools without a model round trip."""
 from __future__ import annotations
 
+import re
+
 from .tools import validate
+
+
+def news_command(message: str) -> dict | None:
+    """Only a standalone command bypasses the model. Leave prose and questions to it."""
+    match = re.fullmatch(r'铁路新闻(?:[：:][ \t]*([^\r\n]{1,40}))?', message.strip())
+    if not match:
+        return None
+    keyword = (match[1] or '').strip()
+    return {'kind': 'rail_news', **({'keyword': keyword} if keyword else {})}
 
 
 def resolve(action: dict) -> list[dict]:
@@ -15,7 +26,8 @@ def resolve(action: dict) -> list[dict]:
             raise ValueError('能力名称应为字符串')
         return [{'name': name, 'arguments': validate(name, action.get('arguments', {}))}]
     kind = action.get('kind')
-    allowed = {'train_schedule': {'kind', 'train', 'train_code', 'date'},
+    allowed = {'rail_news': {'kind', 'keyword', 'channel', 'limit', 'refresh'},
+               'train_schedule': {'kind', 'train', 'train_code', 'date'},
                'train_schedule_batch': {'kind', 'trains', 'date'},
                'emu_routing': {'kind', 'query', 'query_kind', 'train', 'emu_no', 'date', 'recent'},
                'ticket_fare': {'kind', 'train', 'train_code', 'date', 'from_station', 'to_station', 'operation', 'fare_basis'},

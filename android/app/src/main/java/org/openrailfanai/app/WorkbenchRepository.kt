@@ -77,6 +77,12 @@ class WorkbenchRepository(private val baseUrl: String) {
         return DisplayResultParser.stationScreen(cardObj)
     }
 
+    fun railNews(channel: String, keyword: String, refresh: Boolean): RailNewsResult {
+        val query = "channel=$channel&limit=20&refresh=$refresh" +
+            if (keyword.isEmpty()) "" else "&keyword=${URLEncoder.encode(keyword, "UTF-8")}"
+        return RailNewsResult.parse(extractCard(getJson("$baseUrl/api/rail-news?$query", "铁路新闻")))
+    }
+
     fun railRoute(
         fromStation: String,
         toStation: String,
@@ -97,6 +103,12 @@ class WorkbenchRepository(private val baseUrl: String) {
         val json = getJson("$baseUrl/api/rail-route?$query", "径路里程接口（/api/rail-route）")
         val cardObj = extractCard(json)
         return DisplayResultParser.railRoute(cardObj)
+    }
+
+    fun routeSpots(value: RailRouteResult, limit: Int): JSONObject {
+        val lines = value.segments.map { it.lineName }.filter { it.isNotBlank() && it != "未命名线路" }.distinct()
+        val body = JSONObject().put("stations", JSONArray(value.stations)).put("lines", JSONArray(lines)).put("limit", limit)
+        return postJson("$baseUrl/api/rail-route/spots", body, "沿线机位")
     }
 
     fun invokeCapability(name: String, arguments: JSONObject): CapabilityInvokeResult {

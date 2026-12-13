@@ -128,7 +128,10 @@ fun DisplayResultCard(
         is RoutingDisplay -> RoutingCard(result.value, request, onAction, modifier.padding(top = 4.dp))
         is RailCodeAliasDisplay -> RailCodeAliasCard(result.value, onQueryTrain = onFollowup, modifier = modifier)
         is StationScreenDisplay -> StationScreenCard(result.value, onTrainTap = onTrainTap, modifier = modifier)
-        is RailRouteDisplay -> RailRouteCard(result.value, modifier = modifier)
+        is RailNewsDisplay -> RailNewsCard(result.value, modifier) {
+            onAction(result.value.refreshAction(), "刷新${result.value.heading}", false)
+        }
+        is RailRouteDisplay -> RailRouteCard(result.value, modifier = modifier, baseUrl = memoryBaseUrl)
         is DataExportDisplay -> DataExportCard(JSONObject(result.snapshotJson), memoryBaseUrl, modifier)
         is RailLogSummaryDisplay -> RailLogSummaryCard(result.value, onTrainTap = onTrainTap, modifier = modifier)
         is RailLogDraftDisplay -> RailLogDraftCard(result.value, onConfirmSave = onSaveRailLogEntry, modifier = modifier)

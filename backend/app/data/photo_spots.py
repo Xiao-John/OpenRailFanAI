@@ -1,4 +1,8 @@
 """Shared photo dictionary schema and independent UTC data revisions."""
+from contextlib import closing
+import json
+import sqlite3
+from urllib.parse import urlsplit
 from datetime import datetime, timezone, timedelta
 
 TABLES = ('photo_spot_doc', 'photo_spot_seed', 'photo_spot_clean')
@@ -138,10 +142,37 @@ def _norm_key(raw: str) -> str:
     return s
 
 
+def _jlist(val):
+    try:
+        v = json.loads(val or '[]')
+        return v if isinstance(v, list) else []
+    except (ValueError, TypeError):
+        return []
+
+
+def _clean_row(r) -> dict:
+    return {
+        'spot_id': r['spot_id'],
+        'name': r['name'],
+        'city': r['city'],
+        'location_hint': r['location_hint'] or '',
+        'stations': _jlist(r['stations_json']),
+        'lines': _jlist(r['lines_json']),
+        'subjects': _jlist(r['subjects_json']),
+        'lighting': r['lighting'] or '',
+        'focal_length': r['focal_length'] or '',
+        'access_and_safety': r['access_and_safety'] or '',
+        'status': r['status'] or 'uncertain',
+        'confidence': r['confidence'] or 'L3_needs_review',
+        'evidence': _jlist(r['evidence_json']),
+        'url': r['url'] or '',
+        'article_title': r['article_title'] or '',
+        'pub_time': r['pub_time'] or '',
+    }
+
+
 def query_clean_spots(conn, keys: list[str], limit: int = 8) -> list[dict]:
     """Query structured dual-model-verified photo spots by city, station, line, or landmark."""
-    import json as _json
-
     if not keys or not clean_table_exists(conn):
         return []
 
@@ -193,31 +224,92 @@ def query_clean_spots(conn, keys: list[str], limit: int = 8) -> list[dict]:
             continue
         seen_name.add(dedup_key)
 
-        def _jlist(val):
-            try:
-                v = _json.loads(val or '[]')
-                return v if isinstance(v, list) else []
-            except (ValueError, TypeError):
-                return []
-
-        out.append({
-            'spot_id': r['spot_id'],
-            'name': r['name'],
-            'city': r['city'],
-            'location_hint': r['location_hint'] or '',
-            'stations': _jlist(r['stations_json']),
-            'lines': _jlist(r['lines_json']),
-            'subjects': _jlist(r['subjects_json']),
-            'lighting': r['lighting'] or '',
-            'focal_length': r['focal_length'] or '',
-            'access_and_safety': r['access_and_safety'] or '',
-            'status': r['status'] or 'uncertain',
-            'confidence': r['confidence'] or 'L3_needs_review',
-            'evidence': _jlist(r['evidence_json']),
-            'url': r['url'] or '',
-            'article_title': r['article_title'] or '',
-            'pub_time': r['pub_time'] or '',
-        })
+        out.append(_clean_row(r))
         if len(out) >= limit:
             break
     return out
+
+
+def _station_key(value: str) -> str:
+    # Keep administrative suffixes and direction words. 上海, 上海南, 上海虹桥
+    # are different stations. A connector may supply the generic 站 suffix.
+    return value.strip().removesuffix("站")
+
+
+def _article_url(value: str) -> str:
+    try:
+        url = urlsplit(value)
+    except (ValueError, TypeError):
+        return ""
+    return value if url.scheme in ("https", "http") and url.hostname and url.username is None else ""
+
+
+def _spots_by_station(conn, stations: list[str], lines: list[str], limit: int) -> dict:
+    order, aliases = {}, {}
+    for index, station in enumerate(stations):
+        order.setdefault(station, (index, station))
+        key = _station_key(station)
+        if key:
+            aliases.setdefault(key, (index, station))
+    route_lines = set(lines)
+    # One bounded scan of the small offline catalogue avoids SQLite parameter
+    # limits on long routes and prevents substring hits or cross-city matches.
+    candidates = []
+    # Conflicting reports about the same named place are common. Do not
+    # recommend it based on an older or less precise "active" duplicate.
+    closed = {(str(city or "").strip(), str(name or "").strip()) for city, name in conn.execute(
+        "SELECT city,name FROM photo_spot_clean WHERE status='fenced_or_closed'")}
+    excluded = set()
+    for row in conn.execute("SELECT * FROM photo_spot_clean ORDER BY pub_time DESC, spot_id"):
+        matches = []
+        for name in _jlist(row["stations_json"]):
+            if isinstance(name, str):
+                match = order.get(name.strip()) or aliases.get(_station_key(name))
+                if match:
+                    matches.append(match)
+        if not matches:
+            continue
+        identity = (str(row["city"] or "").strip(), str(row["name"] or "").strip())
+        if identity in closed:
+            excluded.add(identity)
+            continue
+        if not identity[1]:
+            continue
+        index, station = min(matches)
+        line = next((s for s in _jlist(row["lines_json"]) if isinstance(s, str) and s in route_lines), None)
+        # Publication time breaks ties after confidence and line evidence.
+        score = (index, row["confidence"] != "L2_verified", not line, row["status"] != "active")
+        candidates.append((score, identity, station, line, row))
+
+    seen = set()
+    items = []
+    for (index, *_), identity, station, line, row in sorted(candidates, key=lambda item: item[0]):
+        if identity in seen:
+            continue
+        seen.add(identity)
+        if len(items) >= limit:
+            continue
+        item = _clean_row(row)
+        item.pop("evidence", None)
+        item.update(matched_station=station, station_index=index, matched_line=line,
+                    url=_article_url(item["url"]), cleaned_at=row["cleaned_at"])
+        items.append(item)
+    return {"status": "success" if items else "empty", "items": items, "total": len(seen),
+            "shown": len(items), "truncated": len(seen) > len(items), "excluded_closed": len(excluded),
+            "message": "按原文关联车站排列，实际位置和开放情况请以现场为准。" if items
+            else "当前机位库没有与沿途车站匹配的可展示记录。"}
+
+
+def route_spots(stations: list[str], lines: list[str], limit: int = 24, *, db_path=None) -> dict:
+    from app.data import dict as dictionary
+    try:
+        path = (db_path or dictionary.db_path()).resolve()
+        with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=2)) as conn:
+            conn.row_factory = sqlite3.Row
+            conn.execute("BEGIN")
+            if clean_table_exists(conn):
+                return _spots_by_station(conn, stations, lines, limit)
+    except (sqlite3.Error, OSError, IndexError):
+        # Some older dictionary packages contain only a subset of the columns.
+        pass
+    return {"status": "failed", "items": [], "message": "本地机位资料暂不可用，请检查离线词典。"}

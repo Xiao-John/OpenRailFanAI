@@ -6,6 +6,7 @@ const KINDS = new Set([
   "emu_routing",
   "rail_code_alias",
   "station_screen",
+  "rail_news",
   "rail_route",
   "data_export",
   "raillog_summary",

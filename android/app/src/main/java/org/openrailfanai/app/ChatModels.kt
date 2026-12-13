@@ -278,11 +278,22 @@ data class RailRouteStop(
     val geometryIndex: Int?,
 )
 
+data class RailRouteOverlay(val role: String, val points: List<RailRoutePoint>)
+
+data class RailRouteOption(
+    val label: String,
+    val route: RailRouteResult,
+    val deltaKm: Double?,
+    val sharedKm: Double?,
+    val differenceNote: String?,
+    val overlay: List<RailRouteOverlay>,
+)
+
 data class RailRouteResult(
     val status: String,
     val fromStation: String?,
     val toStation: String?,
-    val mode: String, // "shortest" | "designated"
+    val mode: String, // "shortest" | "designated" | "compare"
     val modeLabel: String?,
     val lineName: String?,
     val totalDistanceKm: Double?,
@@ -297,6 +308,7 @@ data class RailRouteResult(
     val viaStations: List<String> = emptyList(),
     val stops: List<RailRouteStop> = emptyList(),
     val geometry: List<RailRoutePoint> = emptyList(),
+    val options: List<RailRouteOption> = emptyList(),
 )
 
 data class RailLogEntry(
@@ -459,6 +471,7 @@ data class UnsupportedDisplay(val value: UnsupportedResult) : DisplayResult
 data class TicketFareDisplay(val value: FareResult) : DisplayResult
 data class RailCodeAliasDisplay(val value: RailCodeAliasResult) : DisplayResult
 data class StationScreenDisplay(val value: StationScreenResult) : DisplayResult
+data class RailNewsDisplay(val value: RailNewsResult) : DisplayResult
 data class RailRouteDisplay(val value: RailRouteResult) : DisplayResult
 data class RailLogSummaryDisplay(val value: RailLogSummaryResult) : DisplayResult
 data class RailLogDraftDisplay(val value: RailLogDraftResult) : DisplayResult
@@ -546,6 +559,7 @@ object DisplayResultParser {
             )
             "rail_code_alias" -> RailCodeAliasDisplay(aliasCard(item))
             "station_screen" -> StationScreenDisplay(stationScreen(item))
+            "rail_news" -> RailNewsDisplay(RailNewsResult.parse(item))
             "rail_route" -> RailRouteDisplay(railRoute(item))
             "data_export" -> DataExportDisplay(item.toString())
             "raillog_summary" -> RailLogSummaryDisplay(railLogSummary(item))
@@ -668,7 +682,22 @@ object DisplayResultParser {
         return points.takeIf { it.any { point -> point != points.first() } }.orEmpty()
     }
 
-    internal fun railRoute(item: JSONObject): RailRouteResult {
+    private fun routeOverlay(raw: JSONArray?): List<RailRouteOverlay> {
+        if (raw == null || raw.length() !in 1..128 ||
+            raw.optJSONObject(0)?.string("role") !in setOf("baseline", "shared")) return emptyList()
+        var count = 0
+        return List(raw.length()) { index ->
+            val part = raw.optJSONObject(index) ?: return emptyList()
+            val role = part.string("role") ?: return emptyList()
+            if (role !in setOf("shared", "baseline", "alternative")) return emptyList()
+            val points = routeGeometry(part.optJSONArray("points"))
+            count += points.size
+            if (points.isEmpty() || count > 640) return emptyList()
+            RailRouteOverlay(role, points)
+        }
+    }
+
+    internal fun railRoute(item: JSONObject, allowCompare: Boolean = true): RailRouteResult {
         fun JSONObject.kilometers(vararg keys: String): Double? = keys.firstNotNullOfOrNull { key ->
             if (has(key) && !isNull(key)) optDouble(key, Double.NaN).takeIf { it.isFinite() && it >= 0 } else null
         }
@@ -697,7 +726,34 @@ object DisplayResultParser {
                 )
             }
         }
-        val mode = if (item.string("mode") in setOf("designated", "designated_line")) "designated" else "shortest"
+        val mode = when (item.string("mode")) {
+            "compare" -> if (allowCompare) "compare" else "shortest"
+            "designated", "designated_line" -> "designated"
+            else -> "shortest"
+        }
+        val options: List<RailRouteOption> = if (mode == "compare") {
+            val raw = item.optJSONArray("options")
+            if (raw == null || raw.length() !in 2..3) emptyList() else buildList<RailRouteOption> {
+                for (i in 0 until raw.length()) {
+                    val option = raw.optJSONObject(i) ?: return@buildList clear()
+                    val route = railRoute(option, allowCompare = false)
+                    val base = firstOrNull()?.route
+                    val comparable = base?.status == "success" && route.status == "success" &&
+                        base.confident && route.confident && !base.partial && !route.partial &&
+                        base.totalDistanceKm != null && route.totalDistanceKm != null &&
+                        base.fromStation == route.fromStation && base.toStation == route.toStation &&
+                        base.mileageBasis == "osm_track_geometry" && base.mileageBasis == route.mileageBasis
+                    add(RailRouteOption(
+                        label = option.string("label") ?: route.modeLabel.orEmpty(),
+                        route = route,
+                        deltaKm = (option.opt("delta_km") as? Number)?.toDouble()?.takeIf { comparable && it.isFinite() },
+                        sharedKm = option.kilometers("shared_km").takeIf { comparable },
+                        differenceNote = option.string("difference_note"),
+                        overlay = if (comparable) routeOverlay(option.optJSONArray("overlay")) else emptyList(),
+                    ))
+                }
+            }
+        } else emptyList()
         val points = routeGeometry(item.optJSONArray("geometry"))
         val stops = nodes.map { node ->
             RailRouteStop(
@@ -737,6 +793,7 @@ object DisplayResultParser {
             viaStations = item.stringArray("via_stations").ifEmpty { stops.filter { it.isVia }.map { it.name } },
             stops = stops,
             geometry = geometry,
+            options = options,
         )
     }
 

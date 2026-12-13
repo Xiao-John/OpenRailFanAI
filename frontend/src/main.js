@@ -16,6 +16,7 @@
 import { safeHttpSource, routingSourceUrl } from "./source-links.js";
 import { store, pendingMemoryRetractions, confirmMemoryRetraction } from "./store.js";
 import { themeCommand, fileCommand, fileHistory, inputTypes, pickTextFile, downloadArtifact } from "./agent.js";
+import { newsCommand, newsRefreshAction, newsText, renderRailNewsCard } from "./rail-news.js";
 import { renderRailRouteCard } from "./rail-route.js";
 import { renderDataExportCard } from "./data-export.js";
 const agentFiles = new Map();
@@ -217,6 +218,7 @@ const SUPPORTED_WEB_CAPABILITIES = [
   "rail_code_lookup_v1",
   "display_schema_v2",
   "station_screen_v2",
+  "rail_news_v1",
   "rail_route_v2",
   "raillog_v1",
   "spotting_window_v1",
@@ -351,9 +353,10 @@ async function copyText(text) {
 /** 分享一条回答：正文与「复制」保持一致（避免"复制到的是 A、分享出去的是 B"），
  *  再附上来源链接 —— 收到的人想核对出处时不必回头找。 */
 async function shareText(msg) {
-  let text = String((msg && msg.content) || "");
-  const sources = (msg && msg.meta && msg.meta.sources) || [];
-  if (Array.isArray(sources) && sources.length) text += "\n\n数据来源：\n" + sources.join("\n");
+  let text = newsText(msg);
+  const sources = msg?.meta?.sources;
+  const extra = Array.isArray(sources) ? sources.filter(url => !text.includes(url)) : [];
+  if (extra.length) text += "\n\n数据来源：\n" + extra.join("\n");
   try {
     const ok = await native.share(text);
     // 返回值只表示"分享面板有没有被唤起"：用户在系统面板上按返回取消是正常操作，
@@ -627,6 +630,7 @@ function historySubtitle(conversation) {
     const dt = result.date || result.train_date || "";
     return dt ? `${st}大屏 · ${dt}` : `${st}大屏`;
   }
+  if (result?.kind === "rail_news") return ["铁路新闻", result.keyword].filter(Boolean).join(" · ");
   if (result?.kind === "rail_route") {
     const from = result.from_station || result.origin || "";
     const to = result.to_station || result.destination || "";
@@ -730,7 +734,8 @@ function buildHistory(messages, upto) {
   return messages.slice(0, upto)
     .filter((m) => (m.role === "user" || m.role === "assistant") && String(m.content || "").trim())
     .filter((m) => !(m.role === "assistant" && m.meta && (m.meta.stopped || m.meta.error)))
-    .map((m) => ({ role: m.role, content: m.content }));
+    .slice(-40)
+    .map((m) => ({ role: m.role, content: m === messages[upto - 1] ? newsText(m, true) : m.content }));
 }
 function updateCtxInfo(messages) {
   if (!ctxEl) return;
@@ -942,7 +947,7 @@ function renderAssistantRow(msg, index) {
   row.appendChild(bubble);
 
   const actions = el("div", "actions");
-  actions.appendChild(actionBtn("复制", "复制回答", () => copyText(msg.content || "")));
+  actions.appendChild(actionBtn("复制", "复制回答", () => copyText(newsText(msg))));
   actions.appendChild(actionBtn("分享", "分享这条回答（调起系统分享面板）", () => shareText(msg)));
   const regen = actionBtn("重新生成", "丢弃这条回答并重新生成", () => regenerate(index));
   regen.disabled = state.generating;
@@ -969,6 +974,7 @@ function syncStructuredPresentation(refs, meta) {
   const isFareResult = results.some((result) => result.kind === "ticket_fare");
   const isStationScreenResult = results.some((result) => result.kind === "station_screen");
   const isRailRouteResult = results.some((result) => result.kind === "rail_route");
+  const isNewsResult = results.some((result) => result.kind === "rail_news");
   const isRailLogResult = results.some((result) =>
     result.kind === "raillog_summary" || result.kind === "raillog_draft");
   const isSpottingResult = results.some((result) => result.kind === "spotting_window");
@@ -985,6 +991,7 @@ function syncStructuredPresentation(refs, meta) {
   refs.row.classList.toggle("has-fare-result", isFareResult);
   refs.row.classList.toggle("has-station-screen-result", isStationScreenResult);
   refs.row.classList.toggle("has-rail-route-result", isRailRouteResult);
+  refs.row.classList.toggle("has-news-result", isNewsResult);
   refs.row.classList.toggle("has-raillog-result", isRailLogResult);
   refs.row.classList.toggle("has-spotting-window-result", isSpottingResult);
   refs.row.classList.toggle("has-transfer-plan-result", isTransferResult);
@@ -1005,10 +1012,11 @@ function syncStructuredPresentation(refs, meta) {
   if (hasStructured && genericIntro) refs.ans.hidden = true;
   else refs.ans.hidden = false;
   if (hasStructured) {
+    const before = isNewsResult || isRailRouteResult ? refs.bubble : refs.actions;
     if (refs.agentTrace && !refs.agentTrace.hidden) {
-      refs.row.insertBefore(refs.agentTrace, refs.actions);
+      refs.row.insertBefore(refs.agentTrace, before);
     }
-    refs.row.insertBefore(refs.structuredBox, refs.actions);
+    refs.row.insertBefore(refs.structuredBox, before);
     if (refs.followupBox) refs.row.insertBefore(refs.followupBox, refs.actions.nextSibling);
     if (genericIntro && !meta.error) refs.bubble.hidden = true;
   } else if (!isLoading) {
@@ -1196,8 +1204,12 @@ function renderTrainScheduleCards(container, results, requestMeta = {}) {
       container.appendChild(renderStationScreenCard(result));
       continue;
     }
+    if (result.kind === "rail_news") {
+      container.appendChild(renderRailNewsCard(result, { el, sendStructuredAction }));
+      continue;
+    }
     if (result.kind === "rail_route") {
-      container.appendChild(renderRailRouteCard(result, { el, appendCardSources }));
+      container.appendChild(renderRailRouteCard(result, { el, appendCardSources, apiBase: API_BASE }));
       continue;
     }
     if (result.kind === "data_export") {
@@ -2515,7 +2527,8 @@ async function send(messageOverride = null, displayAction = null, edit = null) {
 
   // 用户主动关掉了引导条、却仍未配置任何 Key：不要在对话里默默失败，
   // 直接给一条可操作的错误（并保留「去配置」入口）。
-  if (!llmConfigured()) {
+  if (!displayAction && !agentFiles.has(store.current().id)) displayAction = newsCommand(text);
+  if (displayAction?.kind !== "rail_news" && !llmConfigured()) {
     showChatError("尚未配置模型 API，无法生成回答。请先在「⚙️ 设置」里选择供应商并填入 API Key。");
     return;
   }
@@ -2534,6 +2547,7 @@ async function runAssistant(convId, options, displayAction = null) {
   // 进程里涨到一半的正文会丢，本地留下的就是这个标记 + 已经落盘的那部分内容。
   // 下次打开据此如实提示"被打断了"，而不是让用户对着一个空气泡猜发生了什么。
   const assistant = { role: "assistant", content: "", meta: { streaming: true,
+    ...(displayAction?.kind === "rail_news" && displayAction.refresh ? {newsRefresh: newsRefreshAction(displayAction)} : {}),
     ...(agentFiles.has(convId) && !displayAction ? {attachmentInput: true} : {}) } };
   const previousLength = store.get(convId)?.messages.length;
   const { status, replyId, memorySourceId } = await store.beginTurn(convId, { ...options, meta: assistant.meta });
@@ -2543,7 +2557,8 @@ async function runAssistant(convId, options, displayAction = null) {
   const aIndex = conv.messages.length - 1;
   const userIndex = aIndex - 1;
   const userText = conv.messages[userIndex].content;
-  const history = buildHistory(conv.messages, userIndex);
+  if (!displayAction && !agentFiles.has(convId)) displayAction = newsCommand(userText);
+  const history = displayAction?.kind === "rail_news" ? [] : buildHistory(conv.messages, userIndex);
   if (options.replaceIndex != null || conv.messages.length !== previousLength + 2) {
     renderChat(replyId);
   } else {
@@ -2664,7 +2679,7 @@ async function runAssistant(convId, options, displayAction = null) {
         ...(caps.length ? { client_capabilities: caps } : {}),
         ...(displayAction ? { display_action: displayAction } : {}),
         // 供应商覆盖（BYOK）：未选择时为空对象，服务端用自身配置
-        ...llmSpec(),
+        ...(displayAction?.kind === "rail_news" ? {} : llmSpec()),
       }),
       signal: controller.signal,
     });
@@ -2685,7 +2700,7 @@ async function runAssistant(convId, options, displayAction = null) {
     const decoder = new TextDecoder("utf-8");
     let buf = "";
 
-    for (;;) {
+    stream: for (;;) {
       const { done, value } = await reader.read();
       if (done) break;
       buf += decoder.decode(value, { stream: true });
@@ -2899,7 +2914,9 @@ async function runAssistant(convId, options, displayAction = null) {
                     + "「最大输出」，或让问题更聚焦后重问。"));
             }
             renderSources(refs.sourcesBox, assistant.meta.sources);
-            break;
+            // A terminal snapshot completes the turn, even on a lingering connection.
+            void reader.cancel().catch(() => {});
+            break stream;
           }
           case "error":
             assistant.meta = { ...assistant.meta, error: sanitizeConnectionError(ev.message || "生成失败") };
@@ -3043,6 +3060,9 @@ async function regenerate(index, replyId = null, displayAction = null) {
   let userIdx = index - 1;
   while (userIdx >= 0 && conv.messages[userIdx].role !== "user") userIdx--;
   if (userIdx < 0) { toast("找不到对应的提问"); return; }
+  if (!displayAction && msg.meta?.newsRefresh?.kind === "rail_news") {
+    displayAction = newsRefreshAction(msg.meta.newsRefresh);
+  }
   await runAssistant(conv.id, { replaceIndex: userIdx, expected: conv.messages }, displayAction);
 }
 

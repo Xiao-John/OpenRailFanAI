@@ -22,7 +22,8 @@ from app.tools.extra_sources import (
     KmRailTool,
     SytljTicketTool,
 )
-from app.tools.rail_line import RailLineStationsTool, RailLineTool
+from app.tools.rail_line import RailComparisonTool, RailLineStationsTool, RailLineTool
+from app.tools.rail_news import RailNewsTool
 from app.tools.rail_mileage import RailMileageTool
 from app.tools.railre import RailReTool
 from app.tools.station_lookup import StationLookupTool
@@ -147,8 +148,10 @@ def _register_all() -> None:
     # 铁路专有数据源
     register(CnRailTool())
     register(RailReTool())
+    register(RailComparisonTool())
     register(RailLineTool())
     register(RailLineStationsTool())
+    register(RailNewsTool())
     register(EmuRoutingTool())
     register(StationLookupTool())
     register(StationScreenTool())

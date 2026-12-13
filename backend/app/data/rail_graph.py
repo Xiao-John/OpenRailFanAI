@@ -336,7 +336,9 @@ def remote_station_names(start: str, end: str) -> tuple[str, str]:
     return canonical(start), canonical(end)
 
 
-def _shortest_leg(g: _LoadedGraph, src: int, dst: int, highspeed: bool) -> list[_Step] | None:
+def _shortest_leg(
+    g: _LoadedGraph, src: int, dst: int, highspeed: bool, *, only_line: str | None = None,
+) -> list[_Step] | None:
     """Bidirectional Dijkstra over undirected, nonnegative, non-freight edges."""
     queues = ([(0.0, src)], [(0.0, dst)])
     distances = ({src: 0.0}, {dst: 0.0})
@@ -357,7 +359,7 @@ def _shortest_leg(g: _LoadedGraph, src: int, dst: int, highspeed: bool) -> list[
         if distance > cost[u]:
             continue
         for v, km, line, fast in g.adj[u]:
-            if highspeed and not fast:
+            if (highspeed and not fast) or (only_line is not None and line != only_line):
                 continue
             candidate = distance + km
             if candidate >= cost.get(v, math.inf):
@@ -521,13 +523,21 @@ def query_route(
     g = _load_graph(db_path)
     if g is None:
         return None, "本地轨网尚未就绪，请先更新离线词典"
+    result, _, error = _solve_route(g, names, include_geometry, prefer_highspeed)
+    return result, error
+
+
+def _solve_route(
+    g: _LoadedGraph, names: Sequence[str], include_geometry: bool, prefer_highspeed: bool = False,
+) -> tuple[dict | None, list[_Step], str]:
+    """Solve against one supplied snapshot. Comparison needs the unsimplified edge sequence."""
     stops = []
     for name in names:
         stop = _resolve_station_node(g, name)
         if stop is None:
-            return None, f"本地轨网未收录车站“{name.strip()}”"
+            return None, [], f"本地轨网未收录车站“{name.strip()}”"
         if stops and stop == stops[-1]:
-            return None, f"{DUPLICATE_STATION_ERROR}（{stop[1]}）"
+            return None, [], f"{DUPLICATE_STATION_ERROR}（{stop[1]}）"
         stops.append(stop)
 
     path = []
@@ -535,11 +545,11 @@ def query_route(
     for i, ((a, start), (b, end)) in enumerate(zip(stops, stops[1:])):
         leg = _shortest_leg(g, a, b, prefer_highspeed)
         if not leg:
-            return None, f"本地轨网中 {start} → {end} 暂无连通径路"
+            return None, [], f"本地轨网中 {start} → {end} 暂无连通径路"
         path.extend(leg)
-        if i < len(via_stations):
+        if i < len(names) - 2:
             via.add(len(path))
-    return _route_result(g, stops, path, via, include_geometry), ""
+    return _route_result(g, stops, path, via, include_geometry), path, ""
 
 
 def shortest_route(

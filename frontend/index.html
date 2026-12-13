@@ -600,6 +600,40 @@
                              font-weight:600; cursor:pointer; transition:all .2s ease;
     }
     .station-screen-toggle:hover { border-color:var(--accent); background:var(--accent-container); color:var(--accent-on-container); }
+    .row.assistant.has-news-result > .actions button,
+    .row.assistant.has-rail-route-result > .actions button { min-height:44px; }
+    .row.assistant.has-news-result .md, .row.assistant.has-rail-route-result .md { margin-top:8px; }
+    .rail-news-card { overflow-wrap:anywhere; }
+    .rail-news-card .schedule-head { gap:12px; align-items:center; }
+    .rail-news-card .btn { min-height:44px; flex:none; }
+    .rail-news-item,.news-warning { display:flex; flex-direction:column; justify-content:center;
+      min-height:44px; gap:4px; padding:12px 2px; border-bottom:1px solid var(--outline-subtle);
+      font-weight:500; line-height:1.55; color:var(--ink-primary); text-decoration:none; }
+    .news-warning { font-size:13px; color:var(--warning); }
+    .rail-news-item:hover,.news-warning:hover,.rail-news-more summary { color:var(--accent-strong); }
+    .news-meta { font-size:12px; font-weight:400; color:var(--ink-secondary); line-height:1.5; }
+    .rail-news-card > .news-meta { margin:8px 0; }
+    .rail-news-more summary { cursor:pointer; padding:12px 2px; min-height:44px; font-size:14px; }
+    .route-spots-body { margin:14px 0; font-size:14px; overflow-wrap:anywhere; }
+    .route-spot-group { margin:5px 0; }
+    .route-spot-group summary,.route-spot-source { cursor:pointer; min-height:44px; padding:12px 2px;
+      color:var(--accent-strong); font-size:14px; font-weight:500; }
+    .route-spot-source { display:block; }
+    .route-spot { padding:14px; margin-bottom:10px; border-radius:12px; background:var(--surface-variant); }
+    .route-spot p { margin:6px 0; line-height:1.55; }
+    .rail-comparison { display:grid; gap:12px; min-width:0; }
+    .comparison-choice { width:100%; display:flex; gap:12px; justify-content:space-between; align-items:center;
+      min-height:48px; margin:8px 0; padding:10px 12px; border:1px solid transparent; border-radius:12px;
+      background:var(--surface-variant); text-align:left; color:var(--ink-primary); font:inherit; font-size:14px; cursor:pointer; }
+    .comparison-choice span { display:grid; gap:3px; overflow-wrap:anywhere; }
+    .comparison-choice span:last-child { flex:none; font-variant-numeric:tabular-nums; text-align:right; }
+    .comparison-choice small { font-size:12px; }
+    .comparison-choice:hover { border-color:var(--accent); }
+    .comparison-choice[aria-pressed="true"] { color:var(--accent-on-container); background:var(--accent-container); border-color:var(--accent); }
+    .rail-comparison .route-comparison-map svg { cursor:default; }
+    .route-shared { color:var(--positive); }
+    .route-baseline { color:var(--accent); }
+    .route-alternative { color:var(--warning); }
     .rail-route-km-badge { display:inline-flex; align-items:center; padding:5px 11px;
                            border-radius:999px; background:var(--accent-container);
                            border:1px solid var(--accent); color:var(--accent);
@@ -1002,7 +1036,7 @@
       .row.assistant.has-routing-result .routing-batch { margin-left:0; margin-right:0; }
       #chat > .row.assistant.has-schedule-result { margin-top:6px; }
       #chat > .row.assistant.has-routing-result { margin-top:3px; }
-      .row.assistant.has-structured:not(.has-schedule-result) .actions,
+      .row.assistant.has-structured:not(.has-schedule-result):not(.has-news-result):not(.has-rail-route-result) .actions,
       .row.assistant.has-structured:not(.has-schedule-result) > .followups { display:none !important; }
       .row.assistant.has-structured .schedule-card { margin-top:0; }
       .row.assistant.has-structured .routing-card { margin-top:7px; }

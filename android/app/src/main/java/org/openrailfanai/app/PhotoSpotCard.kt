@@ -107,13 +107,14 @@ internal fun PhotoSpotResults(
 }
 
 @Composable
-internal fun CleanPhotoSpotCard(spot: JSONObject) {
+internal fun CleanPhotoSpotCard(spot: JSONObject, alongRoute: Boolean = false) {
     val uriHandler = LocalUriHandler.current
     val name = spot.optString("name").ifBlank { "机位" }
     val city = spot.optString("city")
     val status = spot.optString("status", "uncertain")
     val (statusLabel, statusTone, statusIcon) = when (status) {
-        "active" -> Triple("近期可用", RailTone.POSITIVE, "check")
+        "active" -> if (alongRoute) Triple("原文称可拍", RailTone.INFO, "info")
+            else Triple("近期可用", RailTone.POSITIVE, "check")
         "fenced_or_closed" -> Triple("疑似封网/停用", RailTone.DANGER, "alert")
         else -> Triple("待现场核实", RailTone.WARNING, "info")
     }
@@ -134,6 +135,8 @@ internal fun CleanPhotoSpotCard(spot: JSONObject) {
     RailCard(
         modifier = Modifier.fillMaxWidth(),
         contentPadding = PaddingValues(14.dp),
+        color = if (alongRoute) RailTheme.surfaceVariant else RailTheme.surface,
+        elevation = if (alongRoute) 0 else 1,
         tag = "clean-photo-spot-card",
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -156,6 +159,16 @@ internal fun CleanPhotoSpotCard(spot: JSONObject) {
                     style = RailTheme.headlineStyle(RailTheme.inkPrimary),
                 )
                 RailStatusPill(text = statusLabel, tone = statusTone, icon = statusIcon)
+            }
+
+            if (alongRoute) {
+                val date = pubTime.ifBlank { "日期未知" }
+                val verified = spot.optString("confidence") == "L2_verified"
+                val matchingLine = spot.opt("matched_line") as? String
+                val evidence = if (matchingLine.isNullOrBlank()) "关联车站" else "关联车站及$matchingLine"
+                val review = if (verified) "已交叉核对" else "待复核"
+                BasicText("原文 $date · $review · $evidence",
+                    style = RailTheme.captionStyle(if (verified) RailTheme.inkSecondary else RailTheme.warning))
             }
 
             if (city.isNotBlank() || stations.isNotEmpty() || lines.isNotEmpty()) {
@@ -211,7 +224,7 @@ internal fun CleanPhotoSpotCard(spot: JSONObject) {
                         text = buildString {
                             append("来源：")
                             append(articleTitle.ifBlank { url })
-                            if (pubTime.isNotBlank()) append("（$pubTime）")
+                            if (!alongRoute && pubTime.isNotBlank()) append("（$pubTime）")
                         },
                         modifier = Modifier.weight(1f),
                         maxLines = 1,

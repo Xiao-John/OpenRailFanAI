@@ -48,7 +48,12 @@ internal val RailRouteResult.itinerary: String
 fun RailRouteCard(
     value: RailRouteResult,
     modifier: Modifier = Modifier,
+    baseUrl: String? = null,
 ) {
+    if (value.options.isNotEmpty()) {
+        RailRouteComparison(value, modifier, baseUrl)
+        return
+    }
     var expanded by remember(value) { mutableStateOf(false) }
     val trackColor = if (value.mode == "designated") RailTheme.positive else RailTheme.accent
     val modeTone = if (value.mode == "designated") RailTone.POSITIVE else RailTone.ACCENT
@@ -119,6 +124,11 @@ fun RailRouteCard(
             }
             if (value.status in setOf("success", "partial") && value.geometry.isNotEmpty()) {
                 RailRouteDiagram(value)
+            }
+
+            if (!baseUrl.isNullOrBlank() && value.error == null && value.stations.isNotEmpty() &&
+                value.status in setOf("success", "partial")) {
+                RailRouteSpots(value, baseUrl)
             }
 
             // Visual rail track timeline

@@ -70,8 +70,9 @@ class ComposeChatUsabilityTest {
             UsabilityCaptureRoot {
                 var draft by remember { mutableStateOf("") }
                 MainChatScreen("", true, ChatUiState(), emptyList(), draft,
-                    { draft = it }, {}, null, {}, { submits++ }, {}, {}, { _, _, _ -> }, { sidebar++ },
-                    {}, onFollowup = { draft = it }, applySystemInsets = false)
+                    onInputChange = { draft = it }, onOpenHistory = { sidebar++ }, onNewConversation = {},
+                    onSubmit = { submits++ }, onStop = {}, onReadingChange = {}, onAction = { _, _, _ -> },
+                    onRetry = {}, onSettings = {}, onFollowup = { draft = it }, applySystemInsets = false)
             }
         }
         compose.onNodeWithTag("chat-welcome").assertIsDisplayed()

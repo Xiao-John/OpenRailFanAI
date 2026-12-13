@@ -149,6 +149,30 @@ def _rail_route(receipts: list[dict]) -> dict:
     return card
 
 
+def _comparison(receipt: dict) -> dict:
+    card = _receipt_base('rail_route', [receipt])
+    context = receipt.get('query_context', {})
+    data = receipt.get('data') or {}
+    options = []
+    for option in data.get('options', []):
+        child = _rail_route([{
+            'status': 'error' if option.get('error') else 'ok', 'query_context': option,
+            'data': option, 'sources': option['sources'], 'note': option.get('note'),
+            'error': option.get('error'), 'total': len(option.get('route', [])),
+        }])
+        for key in ('label', 'delta_km', 'shared_km', 'difference_note', 'overlay'):
+            if key in option:
+                child[key] = option[key]
+        options.append(child)
+    partial = bool(data.get('partial'))
+    if partial and card['status'] == 'success':
+        card['status'] = 'partial'
+    card.update(mode='compare', mode_label='径路对比', from_station=context.get('from_station'),
+                to_station=context.get('to_station'), options=options, partial=partial,
+                message=receipt.get('error') or receipt.get('text'))
+    return card
+
+
 def _photo_spots(receipts: list[dict]) -> list[dict]:
     clean_spots: list[dict] = []
     seen_spots: set[str] = set()
@@ -228,6 +252,17 @@ def _data_export(receipt: dict) -> dict:
 
 
 def project(name: str, receipts: list[dict]) -> list[dict]:
+    if name == 'rail_news':
+        card = _receipt_base('rail_news', receipts)
+        receipt = receipts[0]
+        data = receipt.get('data') or {}
+        card.update(items=data.get('items', []), feeds=data.get('feeds', []),
+                    keyword=data.get('keyword', ''), channel=data.get('channel', 'all'), limit=data.get('limit', 10),
+                    partial=bool(data.get('partial')), total=receipt.get('total'), shown=receipt.get('shown'),
+                    message=data.get('message') or receipt.get('error'), truncated=bool(receipt.get('truncated')))
+        if card['partial'] and card['status'] == 'success':
+            card['status'] = 'partial'
+        return [card]
     if name == 'local_data_export':
         return [_data_export(receipt) for receipt in receipts]
     if name == 'photo_spot_search':
@@ -235,6 +270,8 @@ def project(name: str, receipts: list[dict]) -> list[dict]:
     if name == 'station_screen':
         return [_station_screen(receipts)]
     if name == 'rail_route_mileage':
+        if receipts[0].get('query_context', {}).get('mode') == 'compare':
+            return [_comparison(receipts[0])]
         return [_rail_route(receipts)]
     if name == 'train_code_lookup':
         receipt = receipts[0]

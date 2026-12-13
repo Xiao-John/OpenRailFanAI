@@ -47,6 +47,7 @@ import org.json.JSONObject
 private enum class WorkbenchTool {
     HOME,
     STATION_SCREEN,
+    RAIL_NEWS,
     RAIL_ROUTE,
     TRAIN_SCHEDULE,
     TICKET_QUERY,
@@ -91,6 +92,7 @@ fun ToolsWorkbenchScreen(
             WorkbenchTool.HOME -> ToolsWorkbenchHome(
                 onOpenRailCodeLookup = onOpenRailCodeLookup,
                 onOpenStationScreen = { activeTool = WorkbenchTool.STATION_SCREEN },
+                onOpenRailNews = { activeTool = WorkbenchTool.RAIL_NEWS },
                 onOpenRailRoute = { activeTool = WorkbenchTool.RAIL_ROUTE },
                 onOpenTrainSchedule = { activeTool = WorkbenchTool.TRAIN_SCHEDULE },
                 onOpenTicketQuery = { activeTool = WorkbenchTool.TICKET_QUERY },
@@ -106,6 +108,12 @@ fun ToolsWorkbenchScreen(
                 onBack = { activeTool = WorkbenchTool.HOME },
                 onAskWithContext = onAskWithContext,
                 onTrainTap = onTrainTap,
+            )
+
+            WorkbenchTool.RAIL_NEWS -> RailNewsToolView(
+                baseUrl = cleanBaseUrl,
+                onBack = { activeTool = WorkbenchTool.HOME },
+                onAskWithContext = onAskWithContext,
             )
 
             WorkbenchTool.RAIL_ROUTE -> RailRouteToolView(
@@ -160,6 +168,7 @@ fun ToolsWorkbenchScreen(
 private fun ToolsWorkbenchHome(
     onOpenRailCodeLookup: () -> Unit,
     onOpenStationScreen: () -> Unit,
+    onOpenRailNews: () -> Unit,
     onOpenRailRoute: () -> Unit,
     onOpenTrainSchedule: () -> Unit,
     onOpenTicketQuery: () -> Unit,
@@ -343,7 +352,7 @@ private fun ToolsWorkbenchHome(
             ) {
                 WorkbenchToolGridCard(
                     title = "径路里程",
-                    description = "最短径路、经由站与指定线路",
+                    description = "对比最短、经由与指定线路",
                     icon = "route",
                     tone = RailTone.POSITIVE,
                     tag = "tool-card-rail-route",
@@ -383,6 +392,10 @@ private fun ToolsWorkbenchHome(
                     modifier = Modifier.weight(1f),
                 )
             }
+        }
+
+        RailCard(Modifier.fillMaxWidth(), onClick = onOpenRailNews, tag = "tool-card-rail-news") {
+            RailCardHeader("铁路新闻", icon = "radio-tower", subtitle = "人民铁道网 · 铁路12306")
         }
 
         // Compact VIOLET sparkles row

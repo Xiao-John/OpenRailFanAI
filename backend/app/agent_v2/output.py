@@ -115,6 +115,8 @@ def summary(cards, observations=()):
             lines.append({'spotting_window': '拍车窗口', 'transfer_plan': '联程方案',
                           'rail_route': '线路路径', 'station_screen': '车站大屏'}[kind] +
                          '的已取得结果、缺失项及来源见卡片。')
+        elif kind == 'rail_news':
+            lines.append(card.get('message') or '铁路新闻及原文链接见卡片。')
         elif kind == 'rail_code_alias' and _valid(card):
             lines.append(f'{card.get("query") or "本次车次"}：新旧号候选及区间见对照卡片。')
         elif kind == 'photo_spots' and _valid(card):

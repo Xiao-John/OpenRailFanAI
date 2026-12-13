@@ -1,5 +1,6 @@
 // The sketch uses only the bounded, ordered graph supplied by the route card.
 // Never request map tiles or infer a missing vertex from a station name.
+import { renderRouteSpots } from "./route-spots.js";
 import { normalizeRailRoute } from "./display-result.js";
 
 const WIDTH = 320;
@@ -115,7 +116,106 @@ function diagram(data, el) {
   return panel;
 }
 
-export function renderRailRouteCard(result, { el, appendCardSources }) {
+const trackColors = new Map([["baseline", "var(--accent)"], ["alternative", "var(--warning)"], ["shared", "var(--positive)"]]);
+
+function compareDiagram(pieces, el) {
+  if (!Array.isArray(pieces) || !pieces.length || pieces.length > 128 || pieces[0]?.role === "alternative") return null;
+  const all = [];
+  for (const piece of pieces) {
+    if (!trackColors.has(piece?.role) || !Array.isArray(piece.points) || piece.points.length < 2 ||
+        piece.points.length > 256 || all.length + piece.points.length > 640 ||
+        !piece.points.every(p => Array.isArray(p) && p.length === 2 && p.every(Number.isFinite) &&
+          Math.abs(p[0]) <= 90 && Math.abs(p[1]) <= 180)) return null;
+    all.push(...piece.points);
+  }
+  const points = projectRailRoute(all);
+  if (!points.length) return null;
+  const panel = el("div", "route-diagram route-comparison-map");
+  const head = el("div", "route-diagram-heading");
+  head.append(el("span", "", "轨道对比示意"), el("span", "", "北 ↑"));
+  const svg = svgElement("svg", {viewBox: "0 0 320 148", role: "img", "aria-label": "所选方案与最短径路的共用和分离区段"});
+  let cursor = 0;
+  let end;
+  for (const piece of pieces) {
+    const path = points.slice(cursor, cursor + piece.points.length);
+    cursor += piece.points.length;
+    if (piece.role !== "alternative") end = path[path.length - 1];
+    svg.appendChild(svgElement("polyline", {
+      points: path.map(([x, y]) => x.toFixed(2) + "," + y.toFixed(2)).join(" "), fill: "none",
+      stroke: trackColors.get(piece.role), "stroke-width": piece.role === "alternative" ? 2.5 : 3.5,
+      "stroke-linejoin": "round", "stroke-linecap": "round",
+      ...(piece.role === "alternative" ? {"stroke-dasharray": "5 5"} : {}),
+    }));
+  }
+  [points[0], end].forEach(([cx, cy], i) => svg.appendChild(svgElement("circle", {
+    cx, cy, r: 4, fill: i ? "var(--accent)" : "var(--surface)", stroke: i ? "var(--surface)" : "var(--accent)", "stroke-width": 2,
+  })));
+  const key = el("div", "route-diagram-heading");
+  key.append(el("span", "route-shared", "━ 共用"), el("span", "route-baseline", "━ 最短"), el("span", "route-alternative", "┅ 所选"));
+  panel.append(head, svg, key);
+  return panel;
+}
+
+function comparison(result, helpers) {
+  const { el } = helpers;
+  const card = el("section", "rail-comparison");
+  const summary = el("div", "schedule-card rail-route-card");
+  summary.appendChild(el("strong", "", (result.from_station || "起点") + " → " + (result.to_station || "终点") + " · 径路对比"));
+  const raw = result.options;
+  if (!Array.isArray(raw) || raw.length < 2 || raw.length > 3 || raw.some(o => !o || typeof o !== "object")) {
+    summary.appendChild(el("div", "error-box", result.message || "没有取得可对比的方案。"));
+    card.appendChild(summary);
+    return card;
+  }
+  const routes = raw.map(normalizeRailRoute);
+  const comparable = routes.map((r, i) => i > 0 && r.from_station === routes[0].from_station &&
+    r.to_station === routes[0].to_station && [0, i].every(j => raw[j].mileage_basis === "osm_track_geometry" &&
+      routes[j].status === "success" && !raw[j].is_partial && !routes[j].approximate && routes[j].total_distance_km != null));
+  const info = el("div", "comparison-detail");
+  info.setAttribute("aria-live", "polite");
+  const details = el("div", "comparison-route");
+  const buttons = raw.map((row, i) => {
+    const route = routes[i];
+    const button = el("button", "comparison-choice");
+    button.type = "button";
+    const left = el("span", "");
+    const right = el("span", "");
+    left.append(el("strong", "", row.label || route.mode_label), el("small", "",
+      route.error ? "未取得径路" : [route.mileage_label, route.stations.length + " 站"].filter(Boolean).join(" · ")));
+    const delta = comparable[i] && Number.isFinite(row.delta_km) ?
+      (row.delta_km === 0 ? "同里程" : (row.delta_km > 0 ? "+" : "") + row.delta_km + " km") : "单独列示";
+    right.append(el("strong", "", route.total_distance_km == null ? "—" : route.total_distance_km + " km"),
+      el("small", "", i ? delta : "基准"));
+    button.append(left, right);
+    button.addEventListener("click", () => select(i));
+    return button;
+  });
+  function select(index) {
+    buttons.forEach((button, i) => button.setAttribute("aria-pressed", String(index === i)));
+    const choice = raw[index];
+    info.replaceChildren();
+    if (comparable[index]) {
+      const chart = compareDiagram(choice.overlay, el);
+      if (chart) info.appendChild(chart);
+      if (Number.isFinite(choice.shared_km) && choice.shared_km >= 0) {
+        info.appendChild(el("div", "route-via", "同向共用轨道 " + choice.shared_km + " km"));
+      }
+    }
+    if (choice.difference_note) info.appendChild(el("div", "schedule-note", choice.difference_note));
+    details.replaceChildren(singleRoute(choice, helpers));
+  }
+  summary.append(...buttons, info);
+  card.append(summary, details);
+  const initial = routes.findIndex((r, i) => i > 0 && !r.error && r.stations.length);
+  select(Math.max(initial, 0));
+  return card;
+}
+
+export function renderRailRouteCard(result, helpers) {
+  return result?.mode === "compare" ? comparison(result, helpers) : singleRoute(result, helpers);
+}
+
+function singleRoute(result, { el, appendCardSources, apiBase, fetchImpl }) {
   const data = normalizeRailRoute(result || {});
   const card = el("section", "schedule-card rail-route-card");
   const head = el("div", "schedule-head");
@@ -136,6 +236,9 @@ export function renderRailRouteCard(result, { el, appendCardSources }) {
   if (!data.error) {
     const sketch = diagram(data, el);
     if (sketch) card.appendChild(sketch);
+  }
+  if (!data.error && data.stations.length && ["success", "partial"].includes(data.status)) {
+    card.appendChild(renderRouteSpots(data, {el, apiBase, fetchImpl}));
   }
   const segmented = !!data.segments.length;
   const rows = segmented ? data.segments : data.stations;

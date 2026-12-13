@@ -104,6 +104,53 @@ try {
   assert.equal(card.find("route-now-km").textContent, "累计 0 km");
   assert.equal(render({ ...route, status: "failed" }).find("route-diagram"), undefined);
   assert.equal(render({ ...route, geometry: [] }).find("route-diagram"), undefined);
+  const via = { ...route, delta_km: 3, shared_km: 400, label: "经济南西", overlay: [
+    {role: "shared", points: route.geometry.slice(0, 2)}, {role: "baseline", points: route.geometry.slice(1)},
+    {role: "alternative", points: route.geometry.slice(1)},
+  ]};
+  const compare = { ...route, mode: "compare", options: [{ ...route, label: "最短径路", total_km: 1294 }, via,
+    { ...via, label: "京沪高速线", mileage_basis: "passenger_tariff_route", delta_km: 999 }] };
+  const alternatives = render(compare);
+  const choices = alternatives.all().filter(n => n.className === "comparison-choice");
+  assert.equal(choices.length, 3);
+  assert.equal(choices[1]["aria-pressed"], "true");
+  assert.ok(alternatives.find("route-diagram route-comparison-map"));
+  assert.ok(alternatives.all().some(el => el.textContent === "+3 km"));
+  assert.ok(!alternatives.all().some(el => el.textContent === "+999 km"));
+  assert.ok(alternatives.all().some(el => el.textContent === "同向共用轨道 400 km"));
+  choices[2].listeners.click();
+  assert.equal(choices[2]["aria-pressed"], "true");
+  assert.equal(alternatives.find("route-diagram route-comparison-map"), undefined);
+  assert.equal(render({...compare, options: [route, {...via, overlay: [{role: "shared", points: [[10,20],[0,999]]}]}]})
+    .find("route-diagram route-comparison-map"), undefined);
+  let requests = 0;
+  const exploration = renderRailRouteCard(route, { el: (...args) => new Element(...args), appendCardSources: () => {},
+    apiBase: "http://localhost",
+    fetchImpl: async (url, options) => {
+      requests++;
+      assert.equal(url, "http://localhost/api/rail-route/spots");
+      assert.equal(options.method, "POST");
+      assert.deepEqual(JSON.parse(options.body).stations, ["北京南", "济南西", "上海虹桥"]);
+      assert.deepEqual(JSON.parse(options.body).lines, ["京沪高铁"]);
+      return {ok: true, json: async () => ({status: "success", total: 2, items: [
+        {matched_station: "北京南", name: "万芳桥", url: "https://www.bilibili.com/read/cv12", pub_time: "2021-02-09", status: "active"},
+        {matched_station: "上海虹桥", name: "线路所", url: "javascript:void(0)", status: "uncertain"},
+        {matched_station: "北京南", name: "旧桥", status: "fenced_or_closed"},
+        {matched_station: "上海南", name: "其他站"},
+      ]})};
+    }});
+  const toggle = exploration.find("station-screen-toggle route-spots-toggle");
+  assert.equal(requests, 0);
+  await toggle.listeners.click();
+  assert.equal(requests, 1);
+  assert.equal(exploration.all().filter(n => n.className === "route-spot-group").length, 2);
+  assert.equal(exploration.all().filter(n => n.className === "route-spot-source").length, 1);
+  assert.ok(exploration.all().some(n => n.textContent.includes("2021-02-09") && n.textContent.includes("待复核")));
+  assert.ok(!exploration.all().some(n => n.textContent === "旧桥" || n.textContent === "其他站"));
+  await toggle.listeners.click();
+  assert.equal(exploration.find("route-spots-body").hidden, true);
+  await toggle.listeners.click();
+  assert.equal(requests, 1);
   const long = render({ segments: Array(14).fill({ line_name: "甲乙线", distance_km: 4 }) });
   const expand = long.find("station-screen-toggle");
   assert.equal(long.find("route-timeline").children.length, 8);

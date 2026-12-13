@@ -8,6 +8,8 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
+from starlette.requests import Request as StarletteRequest
+
 from app.api import chat
 from app.models import ChatRequest
 from app.memory_v2.context import memory_prompt
@@ -55,6 +57,38 @@ class ChatTransport(unittest.IsolatedAsyncioTestCase):
             result = await events(response)
         self.assertEqual([e["type"] for e in result], ["done"])
         self.assertTrue(closed)
+
+    async def test_done_while_starlette_checks_disconnect_closes_stream(self):
+        # Starlette uses a cancelled AnyIO scope to poll receive(). Completing
+        # during that poll can consume the watcher task's cancellation as well.
+        polling = asyncio.Event()
+        closed = asyncio.Event()
+
+        async def receive():
+            polling.set()
+            await asyncio.Future()
+
+        request = StarletteRequest({"type": "http", "headers": [], "path": "/api/chat/stream"}, receive)
+
+        async def stream(*args, **kwargs):
+            try:
+                await polling.wait()
+                yield {"type": "done", "answer": "铁路新闻"}
+            finally:
+                closed.set()
+
+        with patch.object(chat, "_runtime", return_value=SimpleNamespace(run_stream=stream)):
+            response = await chat.chat_stream(ChatRequest(message="铁路新闻"), request)
+            task = asyncio.create_task(events(response))
+            try:
+                completed, _ = await asyncio.wait({task}, timeout=1)
+                self.assertIn(task, completed, "terminal event must release the response")
+                self.assertEqual(task.result(), [{"type": "done", "answer": "铁路新闻"}])
+                self.assertTrue(closed.is_set())
+            finally:
+                if not task.done():
+                    task.cancel()
+                    await asyncio.gather(task, return_exceptions=True)
 
     async def test_failure_keeps_cards_and_emits_one_done(self):
         card = {"kind": "train_schedule", "card_id": "c1:0", "status": "success"}

@@ -801,14 +801,18 @@ class MainComposeActivity : ComponentActivity(), BackendService.Listener {
         val client = repository ?: return false
         val requestBackendUrl = "http://127.0.0.1:$connectedPort"
         val requestConversationId = conversationId
-        val effectiveAction = displayAction ?: replay?.optJSONObject("display_action")
+        val savedAction = displayAction ?: replay?.optJSONObject("display_action")
         val attachmentRefs = replay?.optJSONArray("attachments") ?: org.json.JSONArray().also { refs ->
-            if (effectiveAction == null) agentFiles[requestConversationId]?.let { refs.put(org.json.JSONObject(it.toString())) }
+            if (savedAction == null) agentFiles[requestConversationId]?.let { refs.put(org.json.JSONObject(it.toString())) }
         }
+        val effectiveAction = savedAction
+            ?: if (pendingUiContext == null && attachmentRefs.length() == 0) railNewsAction(query) else null
+        val newsOnly = effectiveAction?.optString("kind") == "rail_news"
         val fileOperation = effectiveAction == null && (AppAgent.fileCommand(query) || attachmentRefs.length() > 0)
         val sourceMessages = editSnapshot ?: conversationStore.find(requestConversationId)?.messages.orEmpty()
-        val priorMessages = sourceMessages
-            .let { list -> if (truncateFromIndex != null) list.take(truncateFromIndex.coerceIn(0, list.size)) else list }
+        val previous = if (truncateFromIndex != null) sourceMessages.take(truncateFromIndex.coerceIn(0, sourceMessages.size))
+            else sourceMessages
+        val priorMessages = if (newsOnly) emptyList() else previous
             .filter { it.role == "user" || (it.role == "assistant" && it.meta?.has("error") != true && it.meta?.optBoolean("stopped") != true) }
             .takeLast(20).map {
                 val content = if (fileOperation && it.role == "assistant") {
@@ -816,13 +820,15 @@ class MainComposeActivity : ComponentActivity(), BackendService.Listener {
                         it.meta?.optJSONArray("displayResults")?.takeIf { data -> data.length() > 0 }?.let { data -> "[已展示的结构化结果]\n$data" },
                         it.meta?.optJSONArray("sources")?.takeIf { data -> data.length() > 0 }?.let { data -> "[来源]\n$data" },
                     ).joinToString("\n\n")
+                } else if (it === previous.lastOrNull() && it.role == "assistant") {
+                    railNewsHistory(it.content, it.meta?.optJSONArray("displayResults"))
                 } else it.content
                 ChatMessage(it.role, content)
             }
         val requestHistory = replay?.optJSONArray("history")?.let { saved ->
             (0 until saved.length()).map { index -> saved.getJSONObject(index).let { ChatMessage(it.getString("role"), it.getString("content")) } }
         } ?: priorMessages
-        val spec = settingsRepository.requestLlmSpec()?.let { org.json.JSONObject(it.toString()) }
+        val spec = if (newsOnly) null else settingsRepository.requestLlmSpec()?.let { org.json.JSONObject(it.toString()) }
         replay?.optJSONArray("input_types")?.let { spec?.put("input_types", it) }
         // Always respect the user's live thinking toggle within the conversation (including regenerate/edit).
         val requestThinking = thinkingEnabled
@@ -999,7 +1005,7 @@ class MainComposeActivity : ComponentActivity(), BackendService.Listener {
                         if (saved == ReplyPlacement.LATEST && consumed != null && agentFiles[requestConversationId]?.optString("id") == consumed) {
                             agentFiles.remove(requestConversationId)
                         }
-                        if (saved != ReplyPlacement.STALE && outcome.error == null) {
+                        if (saved != ReplyPlacement.STALE && outcome.error == null && !newsOnly) {
                             scheduleConversationTitle(requestConversationId, request.llmSpec)
                         }
                     }
