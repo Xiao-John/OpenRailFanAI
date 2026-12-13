@@ -18,6 +18,8 @@ internal fun mainErrorTitle(message: String): String = when (mainErrorCategory(m
 }
 
 internal fun providerFailureCopy(message: String): String = when {
+    message.contains("供应商拒绝此客户端") -> "供应商拒绝此客户端，请确认该供应商支持当前应用。"
+    message.contains("供应商已停用 Chat Completions") -> "供应商要求使用 Responses，请在高级选项中切换接口类型。"
     Regex("model.{0,30}(?:not found|does not exist)|模型.{0,10}(?:不存在|不可用)", RegexOption.IGNORE_CASE).containsMatchIn(message) -> "模型不存在或暂不可用，请检查模型名称。"
     else -> when (mainErrorCategory(message)) {
         "auth" -> "API Key 认证失败，请检查后重试。"

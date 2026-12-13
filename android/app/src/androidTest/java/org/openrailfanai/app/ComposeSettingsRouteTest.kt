@@ -26,7 +26,7 @@ class ComposeSettingsRouteTest {
         compose.waitUntil(30_000) {
             compose.onAllNodesWithText("模型服务").fetchSemanticsNodes().isNotEmpty()
         }
-        compose.onNodeWithText("模型服务").assertIsDisplayed()
+        compose.onNodeWithText("模型服务").performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("外观").performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("关于").performScrollTo().assertIsDisplayed()
     }

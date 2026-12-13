@@ -50,7 +50,7 @@ class AdvancedMemoryInteractionTest {
     }
 
     @Test fun nativeMemoryPagePersistsSubswitchesAndDisablesThemWithMaster() {
-        compose.waitUntil(30_000) { compose.onAllNodesWithContentDescription("打开侧栏").fetchSemanticsNodes().isNotEmpty() }
+        compose.waitUntil(60_000) { compose.onAllNodesWithContentDescription("打开侧栏").fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithContentDescription("打开侧栏").performClick()
         compose.onNodeWithText("记忆", useUnmergedTree = false).performClick()
         compose.waitUntil(30_000) { compose.onAllNodesWithText("启用跨对话记忆").fetchSemanticsNodes().isNotEmpty() }

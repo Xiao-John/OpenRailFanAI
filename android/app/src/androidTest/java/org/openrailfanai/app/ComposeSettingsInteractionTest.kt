@@ -20,6 +20,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import java.io.File
@@ -96,6 +97,53 @@ class ComposeSettingsInteractionTest {
             } finally { dir.deleteRecursively() }
         }
     }
+
+    @Test fun customProviderCanRecoverFromDeniedClientAndSaveWithoutPlaintextKey() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val dir = File(context.cacheDir, "settings-custom-${System.nanoTime()}").apply { mkdirs() }
+        val repo = MainSettingsRepository(dir, isolated = true)
+        val saved = AtomicBoolean(false)
+        SettingsHttpFixture().use { fixture ->
+            try {
+                compose.setContent { UsabilityCaptureRoot {
+                    MainSettingsScreen(repo, SettingsClient(fixture.url), onBack = {}, onCopy = {}, onPaste = { "" },
+                        keyError = false, onKeyEdited = {}, onShare = {}, onExport = {}, onOpenUrl = {},
+                        onThemeChanged = {}, onSaved = { saved.set(true) })
+                } }
+                compose.waitUntil(10_000) { fixture.catalogRequests.get() > 0 }
+                compose.onNodeWithText("手动添加").performClick()
+                compose.onNodeWithText("添加自定义提供商").performClick()
+                compose.onNodeWithContentDescription("API Key输入框").performScrollTo().performTextInput("temporary-custom-key")
+                compose.onNodeWithContentDescription("接口地址 输入框").performScrollTo().performTextInput("https://api.xingchiapi.com/v1")
+                compose.onNodeWithContentDescription("模型名称 输入框").performScrollTo().performTextInput("gpt-5.4-mini")
+                fixture.deniedClient.set(true)
+                repeat(3) { attempt ->
+                    compose.onNodeWithText("连接并使用").performScrollTo().performClick()
+                    compose.waitUntil(10_000) { fixture.testRequests.get() == attempt + 1 &&
+                        compose.onAllNodesWithText("供应商拒绝此客户端，请确认该供应商支持当前应用。").fetchSemanticsNodes().isNotEmpty() }
+                }
+                assertFalse(saved.get())
+                assertEquals("https://api.xingchiapi.com/v1", fixture.lastTestBody.get()?.getString("base_url"))
+                assertFalse(fixture.lastTestBody.get()?.has("provider") == true)
+                // Saving an explicitly entered provider remains available while
+                // the upstream service rejects the connection probe.
+                compose.onNodeWithText("保存").performClick()
+                compose.waitUntil(10_000) { saved.get() }
+                assertEquals("gpt-5.4-mini", MainSettingsRepository(dir, isolated = true).entries().single().model)
+                saved.set(false)
+                fixture.deniedClient.set(false)
+                compose.onNodeWithText("连接并使用").performScrollTo().performClick()
+                compose.waitUntil(10_000) { saved.get() }
+                val config = MainSettingsRepository(dir, isolated = true).entries().single()
+                assertTrue(config.custom)
+                assertEquals("https://api.xingchiapi.com/v1", config.baseUrl)
+                assertEquals("gpt-5.4-mini", config.model)
+                assertEquals("temporary-custom-key", config.key)
+                assertFalse(File(dir, "state.json").readText().contains("temporary-custom-key"))
+                assertFalse(File(dir, "secrets.json").readText().contains("temporary-custom-key"))
+            } finally { dir.deleteRecursively() }
+        }
+    }
 }
 
 private class SettingsHttpFixture : AutoCloseable {
@@ -104,6 +152,7 @@ private class SettingsHttpFixture : AutoCloseable {
     val catalogRequests = AtomicInteger()
     val testRequests = AtomicInteger()
     val succeed = AtomicBoolean(true)
+    val deniedClient = AtomicBoolean(false)
     val delayNextTest = AtomicBoolean(false)
     val releaseTest = CountDownLatch(1)
     val lastTestBody = AtomicReference<JSONObject?>()
@@ -131,7 +180,8 @@ private class SettingsHttpFixture : AutoCloseable {
                         lastTestBody.set(JSONObject(String(body, 0, read)))
                         testRequests.incrementAndGet()
                         if (delayNextTest.getAndSet(false)) releaseTest.await(10, TimeUnit.SECONDS)
-                        if (succeed.get()) """{"ok":true}""" else """{"ok":false,"error":"HTTP 401"}"""
+                        if (deniedClient.get()) """{"ok":false,"error":"LLM 供应商拒绝此客户端(HTTP 403)"}"""
+                        else if (succeed.get()) """{"ok":true}""" else """{"ok":false,"error":"HTTP 401"}"""
                     } else {
                         catalogRequests.incrementAndGet()
                         """{"providers":[{"id":"first","label":"第一提供商","base_url":"https://first.invalid/v1","model":"fixture-model"},{"id":"second","label":"第二提供商","base_url":"https://second.invalid/v1","model":"fixture-model"}]}"""

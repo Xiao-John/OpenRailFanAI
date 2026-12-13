@@ -488,6 +488,25 @@ def test_error_classification():
     # 401 不是"端点不存在"，不能触发方言切换（否则会白试一遍并掩盖鉴权问题）
     assert not llm._is_endpoint_missing(FakeStatusError(401, "Invalid API key"))
     assert not llm._is_endpoint_missing(FakeStatusError(400, "model not found"))
+    disabled = FakeStatusError(400, "do not disclose sk-hidden")
+    disabled.body["error"]["code"] = "chat_completions_disabled"
+    assert llm._is_endpoint_missing(disabled)
+    assert "Responses" in llm._err_diagnostic(disabled)
+    assert "sk-hidden" not in llm._err_diagnostic(disabled)
+    provider = pv.resolve_provider("deepseek", {"api_key": "x", "api": "auto"}, settings=_settings())
+    llm._DIALECT_CACHE.pop(llm._dialect_key(provider), None)
+    ladder = llm._Ladder(provider)
+    assert ladder.dialect == "chat_completions"
+    assert ladder.advance(disabled) == "" and ladder.dialect == "responses"
+    assert ladder.advance(disabled) is None  # never bounce back
+    llm._DIALECT_CACHE.pop(llm._dialect_key(provider), None)
+    explicit = pv.resolve_provider("deepseek", {"api_key": "x", "api": "chat_completions"}, settings=_settings())
+    assert llm._Ladder(explicit).advance(disabled) is None
+    denied = FakeStatusError(403, "do not disclose sk-hidden")
+    denied.body = {"code": "client_not_allowed", "message": "sk-hidden"}
+    assert "拒绝此客户端" in llm._err_diagnostic(denied)
+    assert "sk-hidden" not in llm._err_diagnostic(denied)
+    assert "拒绝此客户端" not in llm._err_diagnostic(FakeStatusError(403, "Forbidden"))
 
     assert llm._unsupported_param(FakeStatusError(400, "unsupported parameter: temperature")) == "temperature"
     assert llm._unsupported_param(FakeStatusError(400, "Unknown parameter: enable_thinking")) == "enable_thinking"

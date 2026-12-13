@@ -215,6 +215,16 @@ def _raw_message(e: Exception) -> str:
     return " ".join(p for p in parts if p).lower()
 
 
+def _upstream_error_code(e: Exception) -> str:
+    """Classify known structured codes without exposing upstream messages."""
+    body = getattr(e, "body", None)
+    if not isinstance(body, dict):
+        return ""
+    error = body.get("error")
+    code = error.get("code") if isinstance(error, dict) else body.get("code")
+    return code if isinstance(code, str) else ""
+
+
 # 可选参数 → 上游可能用来拒绝它的关键词（参数降级阶梯据此决定丢谁）
 _DROPPABLE_PARAMS: dict[str, tuple[str, ...]] = {
     "temperature": ("temperature",),
@@ -247,6 +257,8 @@ def _is_endpoint_missing(e: Exception) -> bool:
     status = _status_of(e)
     if status not in (400, 404, 405):
         return False
+    if status == 400 and _upstream_error_code(e) == "chat_completions_disabled":
+        return True
     text = _raw_message(e)
 
     # 提到模型、又没提任何"路由/端点"字样 → 是模型名问题，不是端点问题
@@ -321,8 +333,12 @@ def _err_diagnostic(e: Exception, *, provider: Provider | None = None, dialect: 
     if status == 401:
         return f"LLM 鉴权失败(HTTP 401)：{where}API Key 无效或被拒绝 —— 请核对该供应商平台的 Key（详细原因见服务端日志）。"
     if status == 403:
+        if _upstream_error_code(e) == "client_not_allowed":
+            return f"LLM 供应商拒绝此客户端(HTTP 403)：{where}请确认该供应商支持当前应用。"
         return f"LLM 拒绝访问(HTTP 403)：{where}Key 无权限或触发风控/地域限制（详细原因见服务端日志）。"
     if status in (400, 404, 405):
+        if status == 400 and _upstream_error_code(e) == "chat_completions_disabled":
+            return f"LLM 供应商已停用 Chat Completions：{where}请在高级选项中选择 Responses。"
         return (
             f"LLM 请求被拒绝(HTTP {status})：{where}常见原因 —— 模型名不正确、"
             "base_url 少写或多写了 /v1、或该供应商不支持所选 API 方言"
@@ -993,6 +1009,7 @@ class _Ladder:
             self.provider.api == "auto"
             and "dialect" not in self.dropped
             and _is_endpoint_missing(e)
+            and not (_upstream_error_code(e) == "chat_completions_disabled" and self.dialect != "chat_completions")
         ):
             self.dropped.add("dialect")
             self.dialect = _alternate(self.dialect)
