@@ -1,0 +1,32 @@
+{
+  "url": "https://github.com/Xiao-John/OpenRailFanAI/releases/tag/v2.2.3",
+  "id": 490665315,
+  "tag": "v2.2.3",
+  "latest": "v2.2.3",
+  "source_commit": "7b05291b70e27c4a43c818fae0f1658988bb6c85",
+  "build": {
+    "version": "2.2.3",
+    "commit": "7b05291",
+    "builtAt": "2026-12-21T11:31:29+08:00"
+  },
+  "local_size": 94250714,
+  "local_sha256": "3d2f6961cf5422e7f92519e1a2a7dad57a9b98f720f6de9b3c40ddca95bb28d2",
+  "signing_certificate_sha256": "5871d4aa10d686f7ac8545ddeb3968b883bbf0d65efe9ff446b46018729f473d",
+  "dictionary_bytes": 35500032,
+  "assets": [
+    {
+      "name": "OpenRailFanAI-2.2.3-arm64-release.apk",
+      "size": 94250714,
+      "digest": "sha256:3d2f6961cf5422e7f92519e1a2a7dad57a9b98f720f6de9b3c40ddca95bb28d2",
+      "browser_download_url": "https://github.com/Xiao-John/OpenRailFanAI/releases/download/v2.2.3/OpenRailFanAI-2.2.3-arm64-release.apk"
+    },
+    {
+      "name": "OpenRailFanAI-2.2.3-arm64-release.apk.sha256",
+      "size": 104,
+      "digest": "sha256:2c9c0ff0c402f9e0f3a73e533b5af7ea489a8138ed83ecacfb4cab5a087d3952",
+      "browser_download_url": "https://github.com/Xiao-John/OpenRailFanAI/releases/download/v2.2.3/OpenRailFanAI-2.2.3-arm64-release.apk.sha256"
+    }
+  ],
+  "verified_at": "2026-12-21T11:34:29.919406+08:00",
+  "validation": "Android 18 项单元测试和 30 项模拟器测试通过。后端与前端共 113 个离线套件，111 个完整通过，2 个含联网跳过项，已另行联网验证车次经停和车站大屏。新闻、径路、机位与聊天流 41 项专项通过。"
+}
