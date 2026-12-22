@@ -24,6 +24,9 @@ from pathlib import Path
 DEFAULT_BUCKET = os.environ.get("RAILFANAI_S3_BUCKET", "railfanai-data-694913395199-apse2")
 DEFAULT_CF_DIST = os.environ.get("RAILFANAI_CF_DIST_ID", "E3N1PPII4I4FPU")
 DEFAULT_CDN_HOST = os.environ.get("ORFA_CDN_HOST", "d3ozxrdoeaixxv.cloudfront.net")
+DEFAULT_CF_PAGES_HOST = os.environ.get("ORFA_CF_PAGES_HOST", "railfanai.pages.dev")
+DEFAULT_R2_BUCKET = os.environ.get("RAILFANAI_R2_BUCKET", "railfanai-releases")
+DEFAULT_R2_ENDPOINT = os.environ.get("RAILFANAI_R2_ENDPOINT", "https://a11a0179e3ff27146564df84ba2e1fad.r2.cloudflarestorage.com")
 
 REPO_SLUGS = {
     "Xiao-John/OpenRailFanAI": "openrailfanai",
@@ -149,8 +152,30 @@ def sync_repo(repo: str, *, bucket: str, cdn_host: str, limit: int, dry_run: boo
                             "--cache-control", "public, max-age=31536000, immutable",
                             "--metadata", f"sha256={final_sha}",
                         ], capture=False)
-                        local_file.unlink(missing_ok=True)
                         print(f"  [push] s3://{bucket}/{s3_key}")
+                        # Optional direct R2 S3-API dual-write when R2 profile is configured
+                        r2_profile = os.environ.get("RAILFANAI_R2_PROFILE", "").strip()
+                        if r2_profile and DEFAULT_R2_BUCKET and DEFAULT_R2_ENDPOINT:
+                            r2_key = f"releases/{slug}/{tag}/{name}"
+                            run([
+                                "aws", "--profile", r2_profile, "--endpoint-url", DEFAULT_R2_ENDPOINT,
+                                "s3", "cp", str(local_file), f"s3://{DEFAULT_R2_BUCKET}/{r2_key}",
+                                "--cache-control", "public, max-age=31536000, immutable",
+                                "--metadata", f"sha256={final_sha}",
+                            ], capture=False)
+                            print(f"  [r2]   r2://{DEFAULT_R2_BUCKET}/{r2_key}")
+                        local_file.unlink(missing_ok=True)
+                        # Trigger Cloudflare Pages Worker auto-hydration into R2 on first miss
+                        if DEFAULT_CF_PAGES_HOST and not r2_profile:
+                            warm_url = f"https://{DEFAULT_CF_PAGES_HOST}/releases/{slug}/{tag}/{name}"
+                            try:
+                                req = urllib.request.Request(warm_url, headers={"User-Agent": "OpenRailFanAI-r2-warm"})
+                                with urllib.request.urlopen(req, timeout=180) as wr:
+                                    while wr.read(1024 * 1024):
+                                        pass
+                                    print(f"  [r2]   hydrated via CF Pages ({wr.headers.get('X-Mirror-Source', 'ok')})")
+                            except Exception as exc:  # noqa: BLE001
+                                print(f"  [warn] R2 warm skipped for {name}: {exc}", file=sys.stderr)
 
                 asset_entry = {
                     "id": aid,

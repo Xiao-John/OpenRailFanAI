@@ -5,7 +5,7 @@ const REPO_MAP = {
   "chinese-railway-gtfs": "wensimehrp/chinese-railway-gtfs",
 };
 
-async function handleReleases(request, env, pathname) {
+async function handleReleases(request, env, ctx, pathname) {
   if (request.method !== "GET" && request.method !== "HEAD") {
     return new Response("Method Not Allowed", { status: 405 });
   }
@@ -19,11 +19,11 @@ async function handleReleases(request, env, pathname) {
   const joined = parts.join("/");
   const isIndex = parts.length === 2 && (parts[1] === "releases.json" || parts[1] === "latest.json");
   const cacheTtl = isIndex ? 120 : 86400;
+  const r2Key = `releases/${joined}`;
 
-  // 0. Primary zero-egress store: Cloudflare R2 binding (APAC)
-  if (env && env.RELEASES_BUCKET) {
+  // 0. Primary zero-egress store: Cloudflare R2 binding (APAC) for immutable release assets
+  if (!isIndex && env && env.RELEASES_BUCKET) {
     try {
-      const r2Key = `releases/${joined}`;
       const obj = request.method === "HEAD"
         ? await env.RELEASES_BUCKET.head(r2Key)
         : await env.RELEASES_BUCKET.get(r2Key);
@@ -34,13 +34,13 @@ async function handleReleases(request, env, pathname) {
         headers.set("Content-Length", String(obj.size));
         headers.set("Access-Control-Allow-Origin", "*");
         headers.set("X-Mirror-Source", "cloudflare-r2");
-        headers.set("Cache-Control", isIndex ? "public, max-age=120" : "public, max-age=86400, immutable");
+        headers.set("Cache-Control", "public, max-age=86400, immutable");
         return new Response(request.method === "HEAD" ? null : obj.body, { status: 200, headers });
       }
     } catch (_) {}
   }
 
-  // 1. Secondary upstream: CloudFront CDN
+  // 1. Secondary upstream: CloudFront CDN (auto-hydrates R2 on first GET of large assets!)
   try {
     const cfResp = await fetch(`${CF_ORIGIN}/releases/${joined}`, {
       method: request.method,
@@ -48,6 +48,23 @@ async function handleReleases(request, env, pathname) {
       cf: { cacheTtl, cacheEverything: true },
     });
     if (cfResp.ok) {
+      if (!isIndex && request.method === "GET" && env && env.RELEASES_BUCKET && ctx) {
+        const contentLen = Number(cfResp.headers.get("content-length") || "0");
+        if (contentLen > 0) {
+          const clone = cfResp.clone();
+          const ctype = cfResp.headers.get("content-type") || "application/octet-stream";
+          ctx.waitUntil((async () => {
+            try {
+              const fls = new FixedLengthStream(contentLen);
+              const pipePromise = clone.body.pipeTo(fls.writable);
+              await env.RELEASES_BUCKET.put(r2Key, fls.readable, {
+                httpMetadata: { contentType: ctype, cacheControl: "public, max-age=31536000, immutable" },
+              });
+              await pipePromise;
+            } catch (_) {}
+          })());
+        }
+      }
       const headers = new Headers(cfResp.headers);
       headers.set("Access-Control-Allow-Origin", "*");
       headers.set("X-Mirror-Source", "cloudfront");
@@ -103,10 +120,10 @@ async function handleDelays(request, pathname) {
 }
 
 export default {
-  async fetch(request, env) {
+  async fetch(request, env, ctx) {
     const url = new URL(request.url);
     if (url.pathname.startsWith("/releases/")) {
-      return handleReleases(request, env, url.pathname);
+      return handleReleases(request, env, ctx, url.pathname);
     }
     if (url.pathname.startsWith("/delays/")) {
       return handleDelays(request, url.pathname);
