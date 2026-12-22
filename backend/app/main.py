@@ -21,6 +21,7 @@ from fastapi.responses import HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from app.config import get_settings
+from app.error_journal import record_error
 from app.metrics import snapshot as metrics_snapshot
 
 _log = logging.getLogger("railfan.main")
@@ -117,6 +118,26 @@ app.add_middleware(
 app.add_middleware(GZipMiddleware, minimum_size=1024)
 
 
+@app.exception_handler(Exception)
+async def _unhandled_exception_handler(request: Request, exc: Exception) -> JSONResponse:
+    entry = record_error(
+        exc,
+        source=f"http:{request.method} {request.url.path}",
+        category="internal",
+        user_message="服务内部异常，请查看错误详情日志。",
+    )
+    return JSONResponse(
+        status_code=500,
+        content={
+            "detail": f"服务内部异常（{entry['error_id']}：{entry['exc_type']}）",
+            "error_id": entry["error_id"],
+            "error_type": entry["exc_type"],
+            "error_category": "internal",
+            "error_detail": entry["detail"],
+        },
+    )
+
+
 @app.get("/health")
 def health() -> dict:
     """健康检查。"""
@@ -145,9 +166,11 @@ def metrics() -> dict:
 
 def _include_routes() -> None:
     from app.api.chat import router as chat_router
+    from app.api.diagnostics import router as diagnostics_router
     from app.api.providers import router as providers_router
 
     app.include_router(chat_router, prefix="/api")
+    app.include_router(diagnostics_router, prefix="/api")
     app.include_router(providers_router, prefix="/api")
     if os.environ.get("APP_VARIANT", "main").lower() != "lm":
         from app.api.capability_stream import router as capability_stream_router

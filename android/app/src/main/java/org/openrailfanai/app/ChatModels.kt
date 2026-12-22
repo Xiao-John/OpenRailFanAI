@@ -444,7 +444,15 @@ data class ScheduleResult(
 data class BatchScheduleResult(val status: String, val items: List<DisplayResult>)
 data class RoutingResult(val status: String, val query: String?, val focusDate: String?, val timeSemantics: String?, val records: List<JSONObject>, val sources: List<String>, val sampleData: Boolean, val queryKind: String? = null, val trainMeta: TrainMeta? = null)
 data class EmptyResult(val status: String, val date: String?, val query: String?, val historicalRecords: List<JSONObject>, val sources: List<String>)
-data class ErrorResult(val status: String, val message: String?, val category: String?, val tool: String?)
+data class ErrorResult(
+    val status: String,
+    val message: String?,
+    val category: String?,
+    val tool: String?,
+    val errorId: String? = null,
+    val errorType: String? = null,
+    val errorDetail: String? = null,
+)
 data class UnsupportedResult(val kind: String?, val status: String?, val schemaVersion: Int?)
 data class FarePrice(val seat: String, val amount: String?, val currency: String)
 data class AvailabilitySeat(val seat: String, val availability: String?, val rawValue: String?, val status: String)
@@ -499,6 +507,9 @@ data class ChatStreamOutcome(
     val memoryContext: MemoryContextInfo? = null,
     val assistantProfile: JSONObject? = null,
     val assistantPersonality: JSONObject? = null,
+    val errorId: String? = null,
+    val errorType: String? = null,
+    val errorDetail: String? = null,
 )
 
 object ToolStepParser {
@@ -584,7 +595,17 @@ object DisplayResultParser {
             "empty" -> EmptyDisplay(
                 EmptyResult(status ?: "unknown", item.string("date"), item.string("query"), item.objectArray("historical_records"), item.stringArray("sources"))
             )
-            "error" -> ErrorDisplay(ErrorResult(status ?: "failed", item.string("message"), item.string("category"), item.string("tool")))
+            "error" -> ErrorDisplay(
+                ErrorResult(
+                    status ?: "failed",
+                    item.string("message"),
+                    item.string("category"),
+                    item.string("tool"),
+                    item.string("error_id"),
+                    item.string("error_type"),
+                    item.string("error_detail") ?: item.string("detail"),
+                ),
+            )
             else -> UnsupportedDisplay(UnsupportedResult(kind, status, version))
         }
     }

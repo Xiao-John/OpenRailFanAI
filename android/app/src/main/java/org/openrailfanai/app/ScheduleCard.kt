@@ -959,8 +959,9 @@ private fun ConnectionErrorCard(
                         Modifier.testTag("error-title"),
                         style = RailTheme.titleStyle(),
                     )
+                    val metaTag = listOfNotNull(value.errorId, value.errorType).joinToString(" · ")
                     BasicText(
-                        "你的提问已保留，可稍后重试。",
+                        if (metaTag.isNotBlank()) "错误追踪：$metaTag" else "你的提问已保留，可稍后重试。",
                         Modifier.testTag("error-explanation"),
                         style = RailTheme.captionStyle(),
                     )
@@ -1028,12 +1029,30 @@ private fun ConnectionErrorCard(
                     )
                 }
                 if (expanded) {
+                    val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
+                    var copied by remember(value) { mutableStateOf(false) }
+                    val logText = value.errorDetail?.takeIf(String::isNotBlank) ?: value.message ?: "查询失败"
                     RailDivider(inset = 12.dp)
-                    BasicText(
-                        value.message ?: "查询失败",
-                        Modifier.padding(12.dp),
-                        style = RailTheme.captionStyle(RailTheme.inkSecondary),
-                    )
+                    Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        BasicText(
+                            logText,
+                            style = RailTheme.captionStyle(RailTheme.inkSecondary).copy(
+                                fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
+                            ),
+                        )
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                            RailButton(
+                                label = if (copied) "已复制日志" else "复制错误日志",
+                                onClick = {
+                                    clipboard.setText(androidx.compose.ui.text.AnnotatedString(logText))
+                                    copied = true
+                                },
+                                style = RailButtonStyle.TONAL,
+                                compact = true,
+                                tag = "error-copy-log",
+                            )
+                        }
+                    }
                 }
             }
 

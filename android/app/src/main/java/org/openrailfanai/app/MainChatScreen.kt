@@ -573,7 +573,17 @@ internal fun MainChatScreen(
                                     }
                                 }
                                 DisplayResultCard(
-                                    ErrorDisplay(ErrorResult("failed", errorMessage, metadata.optString("errorCategory"), null)),
+                                    ErrorDisplay(
+                                        ErrorResult(
+                                            status = "failed",
+                                            message = errorMessage,
+                                            category = metadata.optString("errorCategory"),
+                                            tool = null,
+                                            errorId = metadata.optString("errorId").takeIf(String::isNotBlank),
+                                            errorType = metadata.optString("errorType").takeIf(String::isNotBlank),
+                                            errorDetail = metadata.optString("errorDetail").takeIf(String::isNotBlank),
+                                        ),
+                                    ),
                                     chatState, onAction,
                                     onRetry = { onRegenerateMessage?.invoke(message) ?: onRetryQuery(metadata.optString("query")) },
                                     onSettings = { onSettings(mainErrorCategory(errorMessage)) },

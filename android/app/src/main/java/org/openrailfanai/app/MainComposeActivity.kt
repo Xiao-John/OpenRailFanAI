@@ -997,7 +997,12 @@ class MainComposeActivity : ComponentActivity(), BackendService.Listener {
                                 outcome.assistantPersonality?.let { obj.put("personality", it) }
                             }
                         outcome.photoSpotJson?.let { meta.put("photoSpots", org.json.JSONObject(it)) }
-                        if (outcome.error != null) meta.put("error", outcome.error).put("errorCategory", mainErrorCategory(outcome.error))
+                        if (outcome.error != null) {
+                            meta.put("error", outcome.error).put("errorCategory", mainErrorCategory(outcome.error))
+                            outcome.errorId?.let { meta.put("errorId", it) }
+                            outcome.errorType?.let { meta.put("errorType", it) }
+                            outcome.errorDetail?.let { meta.put("errorDetail", it) }
+                        }
                         val consumed = if (outcome.intent == "file_tool" && replay == null) {
                             attachmentRefs.optJSONObject(0)?.optString("id")?.takeIf(String::isNotBlank)
                         } else null
@@ -1013,13 +1018,30 @@ class MainComposeActivity : ComponentActivity(), BackendService.Listener {
                     val message = when (error) {
                         is MemoryRetractionPendingException -> error.message.orEmpty()
                         is AttachmentInputException -> error.message.orEmpty()
-                        is ChatHttpException -> "请求失败（HTTP ${error.statusCode}）"
+                        is ChatHttpException -> error.serverMessage?.let { "请求失败（HTTP ${error.statusCode}）：$it" } ?: "请求失败（HTTP ${error.statusCode}）"
                         else -> "连接失败：${error.message ?: error.javaClass.simpleName}"
                     }
+                    val detailLog = when (error) {
+                        is ChatHttpException -> error.errorDetail ?: "HTTP ${error.statusCode}\n${error.serverMessage.orEmpty()}"
+                        else -> buildString {
+                            append("异常类型: ").append(error.javaClass.name).append('\n')
+                            append("错误信息: ").append(error.message.orEmpty()).append('\n')
+                            append("客户端堆栈:\n").append(error.stackTraceToString().take(2400))
+                        }
+                    }
                     if (sm.fail(requestId, message)) {
-                        finishQuery(requestConversationId, sm, sm.state.answer, org.json.JSONObject()
+                        val failMeta = org.json.JSONObject()
                             .put("thinking", sm.state.thinking)
-                            .put("error", message).put("errorCategory", mainErrorCategory(message)), message)
+                            .put("error", message)
+                            .put("errorCategory", mainErrorCategory(message))
+                            .put("errorDetail", detailLog)
+                        if (error is ChatHttpException) {
+                            error.errorId?.let { failMeta.put("errorId", it) }
+                            error.errorType?.let { failMeta.put("errorType", it) }
+                        } else {
+                            failMeta.put("errorType", error.javaClass.simpleName)
+                        }
+                        finishQuery(requestConversationId, sm, sm.state.answer, failMeta, message)
                     }
                 }
             }

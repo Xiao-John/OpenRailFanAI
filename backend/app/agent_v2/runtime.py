@@ -8,6 +8,7 @@ import time
 from contextlib import suppress
 
 from app.query_cache import scope_context
+from app.error_journal import record_error
 from app.metrics import record_request, record_stage
 from httpx import TransportError
 
@@ -103,8 +104,17 @@ async def _batch(raw_calls, seen, steps, cards, sources, user_context, *, defer_
                     result = await tools.execute(call["name"], call["arguments"], user_context=user_context)
             except asyncio.CancelledError:
                 raise
-            except Exception:
-                result = _failure("数据工具执行失败，请稍后重试。")
+            except Exception as exc:
+                entry = record_error(
+                    exc,
+                    source=f"tool:{call['name']}",
+                    category="tool",
+                    user_message="数据工具执行失败",
+                    context={"tool": call["name"]},
+                )
+                result = _failure(f"数据工具执行失败（{entry['error_id']} · {entry['exc_type']}）")
+                result["error_id"] = entry["error_id"]
+                result["error_detail"] = entry["detail"]
         return index, call, result, round((time.perf_counter() - started) * 1000, 2)
 
     try:
@@ -180,7 +190,7 @@ async def _produce(queue, message, history, llm, display_action, client_capabili
     observations = []
     output_degraded = repeated = False
     answer = ""
-    error = error_category = None
+    error = error_category = error_id = error_type = error_detail = None
     usage_available = True
     direct = display_action is not None
     cards_emitted = direct
@@ -322,12 +332,29 @@ async def _produce(queue, message, history, llm, display_action, client_capabili
             "auth": "模型服务认证失败，请检查服务商设置。", "network": "本次请求超时或连接中断，请重试。",
             "config": "请求或模型配置无效，请检查参数。", "upstream": "模型服务暂时不可用，请稍后重试。",
             "internal": "本次处理未能完成，请重试。"}[error_category]
+        err_entry = record_error(
+            exc,
+            source="agent_runtime",
+            category=error_category,
+            user_message=error,
+            context={"steps_done": len(steps), "cards_count": len(cards)},
+        )
+        error_id = err_entry["error_id"]
+        error_type = err_entry["exc_type"]
+        error_detail = err_entry["detail"]
         for step in steps:
             if step["status"] == "running":
                 step.update(status="error", summary="本次查询已中断。", sources=[],
                             duration_ms=round((time.perf_counter() - step.pop("_started")) * 1000, 2))
                 await queue.put({"type": "tool_result", **deepcopy(step)})
-        await queue.put({"type": "error", "message": error, "category": error_category})
+        await queue.put({
+            "type": "error",
+            "message": error,
+            "category": error_category,
+            "error_id": error_id,
+            "error_type": error_type,
+            "detail": error_detail,
+        })
         answer = ("已保留取得的查询结果。" if cards else "") + error
         await queue.put({"type": "replace", "text": answer})
     used = {s["tool"] for s in steps}
@@ -358,7 +385,9 @@ async def _produce(queue, message, history, llm, display_action, client_capabili
                      "usage": {k: metrics.get(k, 0) for k in ("prompt_tokens", "completion_tokens", "total_tokens")},
                      "usage_available": usage_available and error is None,
                      "latency_ms": round((time.perf_counter() - started) * 1000, 2),
-                     "error": error, "error_category": error_category, "intent": intent, "slots": slots, "question_type": policy,
+                     "error": error, "error_category": error_category,
+                     "error_id": error_id, "error_type": error_type, "error_detail": error_detail,
+                     "intent": intent, "slots": slots, "question_type": policy,
                      "process_logs": [s["label"] + "：" + s["summary"] for s in steps],
                      "truncated": client.was_truncated() or repeated, "truncate_reason": "repetition" if repeated else "length" if client.was_truncated() else None,
                      "degraded": error is not None or output_degraded,

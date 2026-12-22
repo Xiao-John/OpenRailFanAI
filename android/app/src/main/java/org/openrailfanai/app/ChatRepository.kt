@@ -100,6 +100,9 @@ class ChatRepository(private val baseUrl: String, context: Context? = null) {
         var memoryContext: MemoryContextInfo? = null
         var assistantProfile: JSONObject? = null
         var assistantPersonality: JSONObject? = null
+        var errorId: String? = null
+        var errorType: String? = null
+        var errorDetail: String? = null
         val streamedResults = mutableListOf<Pair<String?, DisplayResult>>()
         val streamedResultsRaw = mutableListOf<Pair<String?, JSONObject>>()
         try {
@@ -109,7 +112,19 @@ class ChatRepository(private val baseUrl: String, context: Context? = null) {
             val effectiveRequest = request.copy(clientCapabilities = capabilities)
             connection.outputStream.use { it.write(effectiveRequest.toJson().toString().toByteArray(StandardCharsets.UTF_8)) }
             val code = connection.responseCode
-            if (code !in 200..299) throw ChatHttpException(code)
+            if (code !in 200..299) {
+                val errBody = runCatching {
+                    connection.errorStream?.bufferedReader(StandardCharsets.UTF_8)?.use { it.readText().take(4096) }
+                }.getOrNull().orEmpty()
+                val errJson = runCatching { JSONObject(errBody) }.getOrNull()
+                throw ChatHttpException(
+                    statusCode = code,
+                    serverMessage = errJson?.string("detail") ?: errBody.take(300).ifBlank { null },
+                    errorId = errJson?.string("error_id"),
+                    errorType = errJson?.string("error_type"),
+                    errorDetail = errJson?.string("error_detail") ?: errBody.ifBlank { null },
+                )
+            }
             InputStreamReader(connection.inputStream, StandardCharsets.UTF_8).buffered().use { reader ->
                 readSseEvents(reader) { event ->
                     handle.checkActive()
@@ -156,7 +171,12 @@ class ChatRepository(private val baseUrl: String, context: Context? = null) {
                         "answer", "delta" -> answer.append(event.streamText())
                         "think", "thinking" -> thinking.append(event.streamText())
                         "replace" -> { answer.setLength(0); answer.append(event.streamText()) }
-                        "error" -> error = event.optString("message").takeIf(String::isNotBlank)
+                        "error" -> {
+                            error = event.optString("message").takeIf(String::isNotBlank)
+                            errorId = event.string("error_id") ?: errorId
+                            errorType = event.string("error_type") ?: errorType
+                            errorDetail = event.string("detail") ?: event.string("error_detail") ?: errorDetail
+                        }
                         "done" -> {
                             receivedDone = true
                             if (event.has("answer") && !event.isNull("answer")) {
@@ -193,6 +213,9 @@ class ChatRepository(private val baseUrl: String, context: Context? = null) {
                                 assistantPersonality = pers
                             }
                             if (event.has("error") && !event.isNull("error")) error = event.optString("error")
+                            errorId = event.string("error_id") ?: errorId
+                            errorType = event.string("error_type") ?: errorType
+                            errorDetail = event.string("error_detail") ?: event.string("detail") ?: errorDetail
                         }
                     }
                     onEvent(event)
@@ -208,7 +231,7 @@ class ChatRepository(private val baseUrl: String, context: Context? = null) {
                 PhotoSpotRepository(baseUrl).snapshot(photoScope(slots), sources).toString()
             } else null
             val resolvedSteps = if (finalToolSteps.isNotEmpty()) finalToolSteps else streamedToolSteps.toList()
-            return ChatStreamOutcome(answer.toString(), error, intent, sources, results, usage, latency, processLogs, displayResultsJson, photoSpotJson, thinking.toString(), resolvedSteps, answerPolicy, memoryContext, assistantProfile, assistantPersonality)
+            return ChatStreamOutcome(answer.toString(), error, intent, sources, results, usage, latency, processLogs, displayResultsJson, photoSpotJson, thinking.toString(), resolvedSteps, answerPolicy, memoryContext, assistantProfile, assistantPersonality, errorId, errorType, errorDetail)
         } catch (e: ChatHttpException) {
             throw e
         } catch (e: Exception) {
@@ -353,7 +376,13 @@ class ChatRepository(private val baseUrl: String, context: Context? = null) {
     }
 }
 
-class ChatHttpException(val statusCode: Int) : Exception("HTTP $statusCode")
+class ChatHttpException(
+    val statusCode: Int,
+    val serverMessage: String? = null,
+    val errorId: String? = null,
+    val errorType: String? = null,
+    val errorDetail: String? = null,
+) : Exception(serverMessage?.let { "HTTP $statusCode: $it" } ?: "HTTP $statusCode")
 
 private fun JSONObject.string(key: String): String? =
     opt(key)?.takeUnless { it == JSONObject.NULL }?.toString()?.takeIf(String::isNotEmpty)

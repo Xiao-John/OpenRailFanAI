@@ -13,6 +13,7 @@ from fastapi.responses import StreamingResponse
 
 from app.agent_v2.access import local_capabilities
 from app.api.local import local_mutation
+from app.error_journal import record_error
 from app.models import ChatRequest
 from app.memory_v2.context import memory_request
 from app.assistant_profile.context import profile_scope
@@ -166,13 +167,35 @@ async def chat_stream(req: ChatRequest, request: Request) -> StreamingResponse:
         except asyncio.CancelledError:
             if not disconnected:
                 raise
-        except Exception:
-            # Exception bodies may contain upstream credentials or content.
-            _log.warning("chat stream failed")
+        except Exception as exc:
+            err_entry = record_error(
+                exc,
+                source="chat_stream",
+                category="internal",
+                user_message="生成暂时不可用；已取得的结果已保留。",
+                context={"session_id": _safe_label(req.session_id)},
+            )
             if not completed and not disconnected:
-                message = "生成暂时不可用；已取得的结果已保留。"
-                yield _sse_encode({"type": "error", "message": message, "category": "internal"})
-                yield _sse_encode({"type": "done", **snapshot, "assistant": identity_state.get("profile", default_profile()), "personality": {k:personality_state.get("personality", default_snapshot())[k] for k in ("revision","sha256","is_default")}, "error": message, "error_category": "internal"})
+                message = f"生成暂时不可用（{err_entry['error_id']}）；已取得的结果已保留。"
+                yield _sse_encode({
+                    "type": "error",
+                    "message": message,
+                    "category": "internal",
+                    "error_id": err_entry["error_id"],
+                    "error_type": err_entry["exc_type"],
+                    "detail": err_entry["detail"],
+                })
+                yield _sse_encode({
+                    "type": "done",
+                    **snapshot,
+                    "assistant": identity_state.get("profile", default_profile()),
+                    "personality": {k: personality_state.get("personality", default_snapshot())[k] for k in ("revision", "sha256", "is_default")},
+                    "error": message,
+                    "error_category": "internal",
+                    "error_id": err_entry["error_id"],
+                    "error_type": err_entry["exc_type"],
+                    "error_detail": err_entry["detail"],
+                })
         finally:
             closing = True
             watcher.cancel()
