@@ -18,7 +18,7 @@ import os
 import tempfile
 import zipfile
 
-from app.updates import datasets, github
+from app.updates import datasets, github, service_calendar
 from app.data import emu_archive
 from app.data import photo_spots as photos
 from app.data import rail_graph
@@ -27,7 +27,8 @@ from app.updates.dictionary_schema import SCHEMA
 from app.rail_code import dictionary as rail_aliases
 
 LOCK=threading.Lock()
-LIMIT=32*1024*1024
+LIMIT=160*1024*1024
+SHAPES_LIMIT=512*1024*1024
 EXPANDED_LIMIT=256*1024*1024
 GTFS_TABLES=('g_stop','g_trip','g_stop_time')
 
@@ -130,6 +131,7 @@ def _number(value):
 
 
 def _validate(conn):
+    service_calendar.available(conn)
     if any(not conn.execute(f'SELECT 1 FROM {t} LIMIT 1').fetchone() for t in GTFS_TABLES):
         raise github.UpdateError('empty_feed','词典更新包缺少必要记录')
     if not conn.execute('SELECT 1 FROM g_trip WHERE is_dummy=0 LIMIT 1').fetchone():
@@ -145,7 +147,11 @@ def build_feed(archive: Path, output: Path, tag: str, progress=None):
     try:
         with zipfile.ZipFile(archive) as z, closing(sqlite3.connect(output)) as conn, conn:
             entries=z.infolist()
-            if len(entries)>100 or sum(e.file_size for e in entries)>EXPANDED_LIMIT:
+            # National geometry is a separate optional layer. Dictionary imports
+            # never inflate it, even when it shares the timetable archive.
+            shapes=[e for e in entries if e.filename=='shapes.txt']
+            if (len(entries)>100 or len(shapes)>1 or any(e.file_size>SHAPES_LIMIT for e in shapes)
+                    or sum(e.file_size for e in entries if e.filename!='shapes.txt')>EXPANDED_LIMIT):
                 raise github.UpdateError('expanded_size','词典解压大小超出范围')
             required=('stops.txt','trips.txt','stop_times.txt')
             if any(z.namelist().count(name)!=1 for name in required):
@@ -164,6 +170,7 @@ def build_feed(archive: Path, output: Path, tag: str, progress=None):
                         conn.executemany(f'INSERT INTO {table} VALUES({",".join("?" for _ in range(count))})',batch)
                         processed+=len(batch)
                         if progress:progress({'stage':'import','table':table,'completed':processed,'unit':'records'})
+            service_calendar.import_calendar(z, conn)
             if 'rail_code_aliases.json' in z.namelist():
                 import json
                 if z.namelist().count('rail_code_aliases.json')!=1 or z.getinfo('rail_code_aliases.json').file_size>rail_aliases.MAX_BYTES:
@@ -196,6 +203,11 @@ def merge(snapshot: Path, target: Path, *, bundled=False, pack_version=None, job
                 tables=[];meta=[]
                 if (tag_key(old_meta.get('gtfs_tag')) or '')<tag_key(new_meta['gtfs_tag']):
                     tables.extend(GTFS_TABLES);meta.extend((k,new_meta[k]) for k in ('gtfs_tag','gtfs_pulled_at') if k in new_meta)
+                    if service_calendar.available(source):
+                        tables.extend(service_calendar.TABLES)
+                    else:
+                        for table in service_calendar.TABLES:
+                            conn.execute(f'DELETE FROM {table}')
                 # A software bundle may also refresh its line summary, never local detail caches.
                 if bundled and datasets.newer(new_meta, old_meta, 'lines_pulled_at'):
                     tables.append('line_master');meta.append(('lines_pulled_at',new_meta['lines_pulled_at']))

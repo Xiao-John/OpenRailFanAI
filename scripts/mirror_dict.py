@@ -37,6 +37,7 @@ import httpx
 REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO / "backend"))
 from app.data.photo_spots import SCHEMA as PHOTO_SCHEMA, migrate as migrate_photo_schema
+from app.updates import service_calendar
 # 与后端配置一致（DICT_DB_PATH 可覆盖；默认 backend/data/dict.db，已 gitignore）。
 # 这里读环境变量而不是 import app.config：脚本要能在不装项目依赖时运行。
 _db = Path(os.environ.get("DICT_DB_PATH", "data/dict.db"))
@@ -137,7 +138,7 @@ CREATE TABLE IF NOT EXISTS station_profile (
 """
 
 
-SCHEMA += "\n" + PHOTO_SCHEMA
+SCHEMA += "\n" + PHOTO_SCHEMA + "\n" + service_calendar.SCHEMA
 
 def connect() -> sqlite3.Connection:
     DB_PATH.parent.mkdir(parents=True, exist_ok=True)
@@ -220,8 +221,6 @@ def fetch_gtfs(force: bool = False, max_age_days: int = 5) -> bool:
             raise RuntimeError(f"[gtfs] SHA-256 校验失败（期望 {expected_digest[7:]}，实得 {actual_sha}）")
 
     with zipfile.ZipFile(io.BytesIO(blob)) as z:
-        names = set(z.namelist())
-
         def rows(name):
             import csv
 
@@ -249,6 +248,9 @@ def fetch_gtfs(force: bool = False, max_age_days: int = 5) -> bool:
               float(r["shape_dist_traveled"]) if r.get("shape_dist_traveled") else None)
              for r in rows("stop_times.txt")],
         )
+        for table in service_calendar.TABLES:
+            conn.execute(f"DELETE FROM {table}")
+        service_calendar.import_calendar(z, conn)
     set_meta(conn, "gtfs_pulled_at", __import__("datetime").datetime.now(
         __import__("datetime").timezone.utc).isoformat())
     set_meta(conn, "gtfs_tag", tag)

@@ -9,10 +9,10 @@ from pathlib import Path
 import sqlite3
 import tempfile
 
-from app.updates import dictionary, data_pack, datasets
+from app.updates import dictionary, data_pack, datasets, service_calendar
 
 GROUPS = {
-    'gtfs': (dictionary.GTFS_TABLES, ('gtfs_tag','gtfs_pulled_at')),
+    'gtfs': (dictionary.GTFS_TABLES + service_calendar.TABLES, ('gtfs_tag','gtfs_pulled_at')),
     'rail_graph': (('rail_graph_node','rail_graph_edge'), ('osm_rail_graph_built_at','osm_rail_graph_source')),
     'emu_archive': (('emu_archive','station_profile'), ('emu_archive_imported_at','emu_archive_source')),
     'lines': (('line_master','line_station'), ('lines_pulled_at',)),

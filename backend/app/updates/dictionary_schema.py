@@ -21,3 +21,6 @@ SCHEMA += '\n' + RAIL_LORE_SCHEMA
 
 from app.updates.datasets import SCHEMA as DATASET_SCHEMA
 SCHEMA += '\n' + DATASET_SCHEMA
+
+from app.updates.service_calendar import SCHEMA as CALENDAR_SCHEMA
+SCHEMA += '\n' + CALENDAR_SCHEMA
