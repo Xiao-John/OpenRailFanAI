@@ -8,9 +8,12 @@ import java.security.MessageDigest
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 
-/** Metadata/dictionary use localhost. APK bytes use validated public GitHub HTTPS without credentials. */
+/** Metadata/dictionary use localhost. APK bytes use validated CloudFront CDN or public GitHub HTTPS without credentials. */
 internal class UpdateClient(baseUrl: String,
     private val assetConnection: (URL) -> HttpURLConnection = { it.openConnection() as HttpURLConnection }) {
+    companion object {
+        internal const val CDN_HOST = "d3ozxrdoeaixxv.cloudfront.net"
+    }
     private val base = baseUrl.trimEnd('/').also {
         require(URL(it).host in setOf("127.0.0.1", "localhost", "::1"))
     }
@@ -112,48 +115,75 @@ internal class UpdateClient(baseUrl: String,
         val release = URL(metadata.optString("release_url"))
         val tag = release.path.substringAfter("/Xiao-John/OpenRailFanAI/releases/tag/", "")
         require(release.protocol == "https" && release.host == "github.com" && tag in setOf(latest, "v$latest")) { "发布版本地址无效" }
-        val expectedPath = "/Xiao-John/OpenRailFanAI/releases/download/$tag/OpenRailFanAI-$latest-$normalizedAbi-release.apk"
-        require(url.host == "github.com" && url.path == expectedPath && url.query == null) { "安装包不属于目标发布版本" }
+        val expectedGithubPath = "/Xiao-John/OpenRailFanAI/releases/download/$tag/OpenRailFanAI-$latest-$normalizedAbi-release.apk"
+        val expectedCdnPath = "/releases/openrailfanai/$tag/OpenRailFanAI-$latest-$normalizedAbi-release.apk"
+        require(url.host == "github.com" && url.path == expectedGithubPath && url.query == null) { "安装包不属于目标发布版本" }
+        val candidates = mutableListOf<URL>()
+        val rawUrls = asset.optJSONArray("urls")
+        if (rawUrls != null) {
+            for (i in 0 until rawUrls.length()) {
+                val cand = runCatching { URL(rawUrls.optString(i)) }.getOrNull() ?: continue
+                if (cand.protocol == "https" && cand.query == null && cand.port in setOf(-1, 443) && cand.userInfo == null) {
+                    val okCdn = cand.host == CDN_HOST && cand.path == expectedCdnPath
+                    val okGh = cand.host == "github.com" && cand.path == expectedGithubPath
+                    if ((okCdn || okGh) && candidates.none { it.toString() == cand.toString() }) {
+                        candidates.add(cand)
+                    }
+                }
+            }
+        }
+        if (candidates.isEmpty()) candidates.add(url)
         directory.mkdirs()
         val part = File.createTempFile("software-", ".part", directory)
         val dest = File(directory, part.name.removeSuffix(".part") + ".apk")
         var success = false
+        var lastError: Throwable? = null
         try {
-            val conn = openAsset(url)
-            try {
-                val digest = MessageDigest.getInstance("SHA-256")
-                val headerSize = conn.getHeaderField("Content-Length")?.toLongOrNull()
-                require(headerSize == null || headerSize == size) { "下载大小与发布信息不一致" }
-                var count = 0L
-                var lastProgress = 0L
-                val deadline = System.nanoTime() + 30L * 60 * 1_000_000_000
-                progress(JSONObject().put("stage", "download").put("unit", "bytes").put("completed", 0).put("total", size))
-                conn.inputStream.use { input -> part.outputStream().use { output ->
-                    val buffer = ByteArray(64 * 1024)
-                    while (true) {
+            for (candidateUrl in candidates) {
+                check(!cancelled.get()) { "操作已取消" }
+                try {
+                    val conn = openAsset(candidateUrl)
+                    try {
+                        val digest = MessageDigest.getInstance("SHA-256")
+                        val headerSize = conn.getHeaderField("Content-Length")?.toLongOrNull()
+                        require(headerSize == null || headerSize == size) { "下载大小与发布信息不一致" }
+                        var count = 0L
+                        var lastProgress = 0L
+                        val deadline = System.nanoTime() + 30L * 60 * 1_000_000_000
+                        progress(JSONObject().put("stage", "download").put("unit", "bytes").put("completed", 0).put("total", size))
+                        conn.inputStream.use { input -> part.outputStream().use { output ->
+                            val buffer = ByteArray(64 * 1024)
+                            while (true) {
+                                check(!cancelled.get()) { "操作已取消" }
+                                check(System.nanoTime() < deadline) { "下载超时，请重新下载" }
+                                val read = input.read(buffer)
+                                if (read < 0) break
+                                count += read; require(count <= size) { "安装包超过声明大小" }
+                                digest.update(buffer, 0, read); output.write(buffer, 0, read)
+                                val now = System.nanoTime()
+                                if (now - lastProgress >= 200_000_000 || count == size) {
+                                    progress(JSONObject().put("stage", "download").put("unit", "bytes").put("completed", count).put("total", size))
+                                    lastProgress = now
+                                }
+                            }
+                        } }
+                        progress(JSONObject().put("stage", "verify"))
+                        val actual = digest.digest().joinToString("") { "%02x".format(it) }
+                        require(count == size && actual.equals(expectedHash, ignoreCase = true)) { "安装包校验失败" }
                         check(!cancelled.get()) { "操作已取消" }
-                        check(System.nanoTime() < deadline) { "下载超时，请重新下载" }
-                        val read = input.read(buffer)
-                        if (read < 0) break
-                        count += read; require(count <= size) { "安装包超过声明大小" }
-                        digest.update(buffer, 0, read); output.write(buffer, 0, read)
-                        val now = System.nanoTime()
-                        if (now - lastProgress >= 200_000_000 || count == size) {
-                            progress(JSONObject().put("stage", "download").put("unit", "bytes").put("completed", count).put("total", size))
-                            lastProgress = now
-                        }
-                    }
-                } }
-                progress(JSONObject().put("stage", "verify"))
-                val actual = digest.digest().joinToString("") { "%02x".format(it) }
-                require(count == size && actual.equals(expectedHash, ignoreCase = true)) { "安装包校验失败" }
-                check(!cancelled.get()) { "操作已取消" }
-                check(part.renameTo(dest)) { "无法保存安装包" }
-                downloaded.set(dest)
-                check(!cancelled.get()) { "操作已取消" }
-                success = true
-                return dest
-            } finally { conn.disconnect(); connection.set(null) }
+                        check(part.renameTo(dest)) { "无法保存安装包" }
+                        downloaded.set(dest)
+                        check(!cancelled.get()) { "操作已取消" }
+                        success = true
+                        return dest
+                    } finally { conn.disconnect(); connection.set(null) }
+                } catch (err: Throwable) {
+                    if (cancelled.get()) throw err
+                    lastError = err
+                    part.delete()
+                }
+            }
+            throw lastError ?: IllegalStateException("安装包下载失败")
         } finally { part.delete(); if (!success) dest.delete() }
     }
 
@@ -161,7 +191,7 @@ internal class UpdateClient(baseUrl: String,
         var url = initial
         repeat(6) {
             require(url.protocol == "https" && url.port in setOf(-1, 443) && url.userInfo == null &&
-                url.host in setOf("github.com", "release-assets.githubusercontent.com", "objects.githubusercontent.com")) { "下载地址不受支持" }
+                url.host in setOf(CDN_HOST, "github.com", "release-assets.githubusercontent.com", "objects.githubusercontent.com")) { "下载地址不受支持" }
             check(!cancelled.get()) { "操作已取消" }
             val conn = assetConnection(url)
             conn.connectTimeout = 15_000; conn.readTimeout = 60_000; conn.instanceFollowRedirects = false
