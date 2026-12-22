@@ -90,4 +90,4 @@ bash backend/tests/run_all.sh
 
 ## 许可
 
-采用 [MIT License](LICENSE)。第三方数据的使用须遵守相应来源的条款。
+新版本采用 [MIT + NO CLAUDE License (MITNC-1.0)](LICENSE)（[简体中文参考译本](LICENSE.zh-CN.md)，如有歧义以英文原文为准）；`v2.2.3` 及更早版本保持原 MIT License 不变。第三方数据的使用须遵守相应来源的条款。
