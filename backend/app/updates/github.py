@@ -15,6 +15,7 @@ APP_REPO = 'Xiao-John/OpenRailFanAI'
 RFA_REPO = 'Xiao-John/RailFanAI'
 DICT_REPO = 'wensimehrp/chinese-railway-gtfs'
 CDN_HOST = 'd3ozxrdoeaixxv.cloudfront.net'
+CF_PAGES_HOST = 'railfanai.pages.dev'
 CDN_REPO_SLUGS = {
     APP_REPO: 'openrailfanai',
     RFA_REPO: 'railfanai',
@@ -62,25 +63,39 @@ def cdn_host() -> str:
     return (os.environ.get('ORFA_CDN_HOST') or CDN_HOST).strip().lower()
 
 
+def cdn_hosts() -> tuple[str, ...]:
+    import os
+    raw = os.environ.get('ORFA_CDN_HOSTS')
+    if raw is not None:
+        return tuple(h.strip().lower() for h in raw.split(',') if h.strip())
+    primary = cdn_host()
+    hosts = [primary] if primary else []
+    if CF_PAGES_HOST and CF_PAGES_HOST not in hosts:
+        hosts.append(CF_PAGES_HOST)
+    return tuple(hosts)
+
+
 def validate_url(url: str, *, asset=False) -> None:
     parsed = urlparse(url)
-    cdn = cdn_host()
-    hosts = {'github.com','release-assets.githubusercontent.com','objects.githubusercontent.com', cdn} if asset else {'api.github.com', cdn}
+    cdns = set(cdn_hosts())
+    hosts = ({'github.com','release-assets.githubusercontent.com','objects.githubusercontent.com'} | cdns) if asset else ({'api.github.com'} | cdns)
     if (parsed.scheme != 'https' or parsed.hostname not in hosts or parsed.username or parsed.password
             or parsed.port not in (None,443)):
         raise UpdateError('unsafe_url','更新地址不属于允许的更新服务')
 
 
-def _cdn_metadata_url(repo: str, endpoint: str) -> str | None:
+def _cdn_metadata_urls(repo: str, endpoint: str) -> list[str]:
     slug = CDN_REPO_SLUGS.get(repo)
-    host = cdn_host()
-    if not slug or not host:
-        return None
+    if not slug:
+        return []
+    suffix = None
     if endpoint == 'releases/latest':
-        return f'https://{host}/releases/{slug}/latest.json'
-    if endpoint.startswith('releases') and '&page=' not in endpoint and '?page=' not in endpoint:
-        return f'https://{host}/releases/{slug}/releases.json'
-    return None
+        suffix = f'/releases/{slug}/latest.json'
+    elif endpoint.startswith('releases') and '&page=' not in endpoint and '?page=' not in endpoint:
+        suffix = f'/releases/{slug}/releases.json'
+    if not suffix:
+        return []
+    return [f'https://{host}{suffix}' for host in cdn_hosts()]
 
 
 async def _fetch_json(url: str, cache_key: tuple[str, str], *, headers: dict[str, str]):
@@ -111,19 +126,18 @@ async def _fetch_json(url: str, cache_key: tuple[str, str], *, headers: dict[str
 
 async def metadata(repo: str, endpoint='releases/latest'):
     if repo not in (APP_REPO,RFA_REPO,DICT_REPO):raise UpdateError('repository','未知更新仓库')
-    # 1. Try CloudFront CDN mirror first (fast in China mainland), then fall back to GitHub API.
-    cdn_url = _cdn_metadata_url(repo, endpoint)
-    if cdn_url:
+    # 1. Try CloudFront CDN -> Cloudflare Pages mirrors first, then fall back to GitHub API.
+    expect_list = endpoint.startswith('releases') and endpoint != 'releases/latest'
+    for cdn_url in _cdn_metadata_urls(repo, endpoint):
         try:
             parsed = await _fetch_json(
                 cdn_url, ('cdn', cdn_url),
                 headers={'User-Agent': HEADERS['User-Agent'], 'Accept': 'application/json'},
             )
-            expect_list = endpoint.startswith('releases') and endpoint != 'releases/latest'
             if (expect_list and isinstance(parsed, list)) or (not expect_list and isinstance(parsed, dict)):
                 return parsed
         except Exception:
-            pass
+            continue
 
     url = f'https://api.github.com/repos/{repo}/{endpoint}'
     try:
@@ -144,10 +158,9 @@ def asset_info(raw: dict, repo: str, tag: str, limit: int) -> dict:
         raise UpdateError('asset','下载文件不属于目标发布版本')
     urls: list[str] = []
     slug = CDN_REPO_SLUGS.get(repo)
-    host = cdn_host()
-    if slug and host:
-        mirror_url = f'https://{host}/releases/{slug}/{tag}/{name}'
-        urls.append(mirror_url)
+    if slug:
+        for host in cdn_hosts():
+            urls.append(f'https://{host}/releases/{slug}/{tag}/{name}')
     urls.append(url)
     return {'id':aid,'name':name,'size':size,'sha256':digest[7:].lower(),'url':url,'urls':urls}
 

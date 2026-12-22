@@ -13,6 +13,7 @@ internal class UpdateClient(baseUrl: String,
     private val assetConnection: (URL) -> HttpURLConnection = { it.openConnection() as HttpURLConnection }) {
     companion object {
         internal const val CDN_HOST = "d3ozxrdoeaixxv.cloudfront.net"
+        internal const val CF_PAGES_HOST = "railfanai.pages.dev"
     }
     private val base = baseUrl.trimEnd('/').also {
         require(URL(it).host in setOf("127.0.0.1", "localhost", "::1"))
@@ -124,7 +125,7 @@ internal class UpdateClient(baseUrl: String,
             for (i in 0 until rawUrls.length()) {
                 val cand = runCatching { URL(rawUrls.optString(i)) }.getOrNull() ?: continue
                 if (cand.protocol == "https" && cand.query == null && cand.port in setOf(-1, 443) && cand.userInfo == null) {
-                    val okCdn = cand.host == CDN_HOST && cand.path == expectedCdnPath
+                    val okCdn = cand.host in setOf(CDN_HOST, CF_PAGES_HOST) && cand.path == expectedCdnPath
                     val okGh = cand.host == "github.com" && cand.path == expectedGithubPath
                     if ((okCdn || okGh) && candidates.none { it.toString() == cand.toString() }) {
                         candidates.add(cand)
@@ -191,7 +192,7 @@ internal class UpdateClient(baseUrl: String,
         var url = initial
         repeat(6) {
             require(url.protocol == "https" && url.port in setOf(-1, 443) && url.userInfo == null &&
-                url.host in setOf(CDN_HOST, "github.com", "release-assets.githubusercontent.com", "objects.githubusercontent.com")) { "下载地址不受支持" }
+                url.host in setOf(CDN_HOST, CF_PAGES_HOST, "github.com", "release-assets.githubusercontent.com", "objects.githubusercontent.com")) { "下载地址不受支持" }
             check(!cancelled.get()) { "操作已取消" }
             val conn = assetConnection(url)
             conn.connectTimeout = 15_000; conn.readTimeout = 60_000; conn.instanceFollowRedirects = false

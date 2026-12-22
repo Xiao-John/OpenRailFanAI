@@ -34,20 +34,20 @@ class MultiFallbackUpdaterTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(res, cdn_payload)
         self.assertEqual(seen_hosts, [G.cdn_host()])
 
-        # Now CDN returns 502 -> falls back to api.github.com
+        # Now CDN & CF Pages return 502 -> falls back to api.github.com
         G.clear_metadata_cache()
         seen_hosts.clear()
 
         async def cdn_down(request):
             seen_hosts.append(request.url.host)
-            if request.url.host == G.cdn_host():
+            if request.url.host in (G.cdn_host(), G.CF_PAGES_HOST):
                 return httpx.Response(502)
             return httpx.Response(200, json=cdn_payload)
 
         with patch.object(G.httpx, "AsyncClient", lambda **kw: original(transport=httpx.MockTransport(cdn_down), **kw)):
             res = await G.metadata(G.APP_REPO, "releases?per_page=100")
         self.assertEqual(res, cdn_payload)
-        self.assertEqual(seen_hosts, [G.cdn_host(), "api.github.com"])
+        self.assertEqual(seen_hosts, [G.cdn_host(), G.CF_PAGES_HOST, "api.github.com"])
 
     async def test_download_falls_back_from_cdn_to_github_and_verifies_sha256(self):
         blob = b"real-apk-bytes-123456"
@@ -59,15 +59,16 @@ class MultiFallbackUpdaterTests(unittest.IsolatedAsyncioTestCase):
             "browser_download_url": "https://github.com/Xiao-John/OpenRailFanAI/releases/download/v2.2.3/OpenRailFanAI-2.2.3-arm64-release.apk",
         }
         info = G.asset_info(raw, G.APP_REPO, "v2.2.3", S.LIMIT)
-        self.assertEqual(len(info["urls"]), 2)
+        self.assertEqual(len(info["urls"]), 3)
         self.assertIn(G.cdn_host(), info["urls"][0])
-        self.assertIn("github.com", info["urls"][1])
+        self.assertIn(G.CF_PAGES_HOST, info["urls"][1])
+        self.assertIn("github.com", info["urls"][2])
 
         seen_hosts = []
 
         async def cdn_404_gh_ok(request):
             seen_hosts.append(request.url.host)
-            if request.url.host == G.cdn_host():
+            if request.url.host in (G.cdn_host(), G.CF_PAGES_HOST):
                 return httpx.Response(404)
             return httpx.Response(200, content=blob)
 
@@ -75,7 +76,7 @@ class MultiFallbackUpdaterTests(unittest.IsolatedAsyncioTestCase):
         with patch.object(G.httpx, "AsyncClient", lambda **kw: original(transport=httpx.MockTransport(cdn_404_gh_ok), **kw)):
             path = await G.download(info, self.root)
         self.assertEqual(path.read_bytes(), blob)
-        self.assertEqual(seen_hosts, [G.cdn_host(), "github.com"])
+        self.assertEqual(seen_hosts, [G.cdn_host(), G.CF_PAGES_HOST, "github.com"])
 
 
 class DelayHistoryToolTests(unittest.IsolatedAsyncioTestCase):

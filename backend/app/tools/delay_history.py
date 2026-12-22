@@ -14,13 +14,17 @@ import httpx
 
 from app.tools.base import Tool, ToolResult
 
-DEFAULT_SUMMARY_URL = "https://d3ozxrdoeaixxv.cloudfront.net/delays/summary.json"
+DEFAULT_SUMMARY_URLS = (
+    "https://d3ozxrdoeaixxv.cloudfront.net/delays/summary.json",
+    "https://railfanai.pages.dev/delays/summary.json",
+)
 _CACHE_TTL_S = 900.0
 _CACHE: tuple[float, dict[str, Any]] | None = None
 
 
-def _summary_url() -> str:
-    return (os.environ.get("ORFA_DELAY_SUMMARY_URL") or DEFAULT_SUMMARY_URL).strip()
+def _summary_urls() -> tuple[str, ...]:
+    env = (os.environ.get("ORFA_DELAY_SUMMARY_URL") or "").strip()
+    return (env, *DEFAULT_SUMMARY_URLS) if env else DEFAULT_SUMMARY_URLS
 
 
 async def fetch_delay_summary(*, force: bool = False) -> dict[str, Any]:
@@ -28,15 +32,19 @@ async def fetch_delay_summary(*, force: bool = False) -> dict[str, Any]:
     now = time.time()
     if not force and _CACHE is not None and now - _CACHE[0] < _CACHE_TTL_S:
         return _CACHE[1]
-    url = _summary_url()
+    last_err: Exception | None = None
     async with httpx.AsyncClient(timeout=15.0, follow_redirects=True) as client:
-        resp = await client.get(url, headers={"User-Agent": "OpenRailFanAI/delay-history"})
-        resp.raise_for_status()
-        data = resp.json()
-    if not isinstance(data, dict) or "trains" not in data:
-        raise ValueError("历史正晚点汇总格式无效")
-    _CACHE = (now, data)
-    return data
+        for url in _summary_urls():
+            try:
+                resp = await client.get(url, headers={"User-Agent": "OpenRailFanAI/delay-history"})
+                resp.raise_for_status()
+                data = resp.json()
+                if isinstance(data, dict) and "trains" in data:
+                    _CACHE = (now, data)
+                    return data
+            except Exception as exc:  # noqa: BLE001
+                last_err = exc
+    raise ValueError(f"历史正晚点汇总拉取失败：{last_err or '格式无效'}")
 
 
 def _format_rate(val: Any) -> str:

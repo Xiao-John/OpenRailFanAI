@@ -1,0 +1,320 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>RailFanAI &amp; OpenRailFanAI — 中国铁路车迷 AI 助手与数据分析工作台</title>
+  <meta name="description" content="OpenRailFanAI 开源车迷 AI 助手与 RailFanAI 桌面端铁路数据分析工作台：12306 实时时刻票价、径路里程、历史正晚点归档、CloudFront + Cloudflare Pages 多源加速下载。" />
+  <style>
+    :root {
+      --bg: #f6f8fb;
+      --card: #ffffff;
+      --ink: #0f172a;
+      --muted: #64748b;
+      --line: #e2e8f0;
+      --accent: #1d4ed8;
+      --teal: #0d9488;
+      --burnt: #c2410c;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Microsoft YaHei", sans-serif;
+      background: var(--bg);
+      color: var(--ink);
+      line-height: 1.6;
+    }
+    header {
+      background: #fff;
+      border-bottom: 1px solid var(--line);
+      position: sticky;
+      top: 0;
+      z-index: 10;
+    }
+    .nav {
+      max-width: 1080px;
+      margin: 0 auto;
+      padding: 14px 20px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-weight: 700;
+      font-size: 19px;
+      letter-spacing: -0.01em;
+    }
+    .pill {
+      font-size: 11px;
+      font-weight: 700;
+      color: #fff;
+      padding: 2px 8px;
+      border-radius: 999px;
+      background: linear-gradient(135deg, var(--accent), var(--teal));
+    }
+    .nav-links { display: flex; gap: 18px; font-size: 14px; }
+    .nav-links a { color: var(--muted); text-decoration: none; font-weight: 500; }
+    .nav-links a:hover { color: var(--accent); }
+    main { max-width: 1080px; margin: 0 auto; padding: 36px 20px 64px; }
+    .hero {
+      background: linear-gradient(135deg, #0f172a 0%, #1e3a8a 60%, #0f766e 100%);
+      color: #fff;
+      border-radius: 18px;
+      padding: 40px 32px;
+      margin-bottom: 28px;
+    }
+    .hero h1 { margin: 0 0 12px; font-size: clamp(26px, 4vw, 38px); line-height: 1.2; }
+    .hero p { margin: 0 0 22px; color: rgba(255,255,255,.86); max-width: 720px; font-size: 15.5px; }
+    .badges { display: flex; flex-wrap: wrap; gap: 10px; }
+    .badge {
+      background: rgba(255,255,255,.14);
+      border: 1px solid rgba(255,255,255,.22);
+      border-radius: 999px;
+      padding: 5px 12px;
+      font-size: 12.5px;
+    }
+    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(310px, 1fr)); gap: 18px; margin-bottom: 28px; }
+    .card {
+      background: var(--card);
+      border: 1px solid var(--line);
+      border-radius: 14px;
+      padding: 22px;
+      box-shadow: 0 1px 3px rgba(15,23,42,.04);
+    }
+    .card h2 { margin: 0 0 8px; font-size: 19px; display: flex; align-items: center; gap: 8px; }
+    .card p { margin: 0 0 14px; color: var(--muted); font-size: 14px; }
+    .tag {
+      font-size: 11.5px;
+      font-weight: 600;
+      padding: 2px 8px;
+      border-radius: 6px;
+      background: #eff6ff;
+      color: var(--accent);
+    }
+    .tag.teal { background: #f0fdfa; color: var(--teal); }
+    .dl-list { display: flex; flex-direction: column; gap: 10px; margin-top: 12px; }
+    .dl-item {
+      border: 1px solid var(--line);
+      border-radius: 10px;
+      padding: 12px 14px;
+      background: #fafcff;
+    }
+    .dl-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; }
+    .dl-name { font-weight: 600; font-size: 13.5px; word-break: break-all; }
+    .dl-meta { font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
+    .btn-row { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 6px 12px;
+      border-radius: 8px;
+      font-size: 12.5px;
+      font-weight: 600;
+      text-decoration: none;
+      border: 1px solid var(--line);
+      color: var(--ink);
+      background: #fff;
+      cursor: pointer;
+    }
+    .btn.primary { background: var(--accent); color: #fff; border-color: var(--accent); }
+    .btn.teal { background: var(--teal); color: #fff; border-color: var(--teal); }
+    .btn:hover { opacity: .9; }
+    .sha {
+      margin-top: 8px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 11px;
+      color: var(--muted);
+      word-break: break-all;
+    }
+    .stats-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; margin: 14px 0 18px; }
+    .stat-box { background: #f8fafc; border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; }
+    .stat-val { font-size: 22px; font-weight: 700; font-variant-numeric: tabular-nums; color: var(--accent); }
+    .stat-lbl { font-size: 12px; color: var(--muted); }
+    table { width: 100%; border-collapse: collapse; font-size: 13px; font-variant-numeric: tabular-nums; }
+    th, td { text-align: left; padding: 9px 10px; border-bottom: 1px solid var(--line); }
+    th { color: var(--muted); font-weight: 600; background: #f8fafc; }
+    .risk { color: var(--burnt); font-weight: 600; }
+    .ok { color: var(--teal); font-weight: 600; }
+    footer { text-align: center; color: var(--muted); font-size: 12.5px; margin-top: 32px; }
+    footer a { color: var(--accent); text-decoration: none; }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="nav">
+      <div class="brand">
+        <span>RailFanAI</span>
+        <span class="pill">Super</span>
+        <span style="color:var(--muted);font-weight:400;font-size:14px;">/ OpenRailFanAI</span>
+      </div>
+      <div class="nav-links">
+        <a href="#downloads">下载中心</a>
+        <a href="#delays">历史正晚点</a>
+        <a href="https://github.com/Xiao-John/OpenRailFanAI" target="_blank" rel="noopener">GitHub</a>
+      </div>
+    </div>
+  </header>
+
+  <main>
+    <section class="hero">
+      <h1>中国铁路车迷 AI 助手与数据分析工作台</h1>
+      <p>
+        <strong>OpenRailFanAI</strong>（开源 Android / Python 3.12 助手，MITNC-1.0）与
+        <strong>RailFanAI</strong>（macOS 原生铁路时刻、换乘、票价与正晚点分析工作台）。
+        本站由 Cloudflare Pages 驱动，提供 <strong>CloudFront CDN + Cloudflare Pages + GitHub</strong> 三路自动回退高速下载。
+      </p>
+      <div class="badges">
+        <span class="badge">12306 实时余票 / 车站大屏 / 执行票价</span>
+        <span class="badge">全国轨网径路对比 &amp; 沿线机位</span>
+        <span class="badge">每日 12306 逐站历史正晚点归档</span>
+        <span class="badge">三源 SHA-256 校验自动更新</span>
+      </div>
+    </section>
+
+    <section id="downloads" class="grid">
+      <div class="card">
+        <h2>OpenRailFanAI <span class="tag">开源 · Android / Python</span></h2>
+        <p>自然语言查车次、担当车组、径路里程、沿线机位与本地离线数据库导出，支持离线数据包与词典独立热更新。</p>
+        <div id="orfa-releases" class="dl-list"><div class="dl-meta">正在读取最新版本清单…</div></div>
+      </div>
+
+      <div class="card">
+        <h2>RailFanAI <span class="pill">Super</span> <span class="tag teal">桌面端 · macOS</span></h2>
+        <p>面向深度车迷与研究人员的原生工作台：调图对比、同站换乘可达性与首程晚点风险评估、实测执行票价帕累托前沿。</p>
+        <div id="rfa-releases" class="dl-list"><div class="dl-meta">正在读取桌面端版本清单…</div></div>
+      </div>
+    </section>
+
+    <section class="card" style="margin-bottom:28px;">
+      <h2>离线词典与数据包镜像 <span class="tag teal">独立更新</span></h2>
+      <p>更新器默认按 <strong>CloudFront → Cloudflare Pages → GitHub</strong> 顺序拉取并严格验证 SHA-256。</p>
+      <div id="gtfs-release" class="dl-list"><div class="dl-meta">正在读取最新 GTFS 词典版本…</div></div>
+    </section>
+
+    <section id="delays" class="card">
+      <h2>12306 历史正晚点归档 <span class="tag">每日自动采集</span></h2>
+      <p>每日收盘前自动采集全国主要枢纽站开行车次的逐站实绩，供 OpenRailFanAI 与 RailFanAI 客户端实时消费。</p>
+      <div id="delay-stats" class="stats-row">
+        <div class="stat-box"><div class="stat-val" id="d-days">—</div><div class="stat-lbl">覆盖天数</div></div>
+        <div class="stat-box"><div class="stat-val" id="d-trains">—</div><div class="stat-lbl">收录车次</div></div>
+        <div class="stat-box"><div class="stat-val" id="d-stops">—</div><div class="stat-lbl">停站实绩样本</div></div>
+        <div class="stat-box"><div class="stat-val" id="d-updated" style="font-size:14px;padding-top:6px;">—</div><div class="stat-lbl">最近更新</div></div>
+      </div>
+      <div class="btn-row" style="margin-bottom:14px;">
+        <a class="btn primary" href="/delays/summary.json" target="_blank">下载 summary.json (CF Pages)</a>
+        <a class="btn" href="https://d3ozxrdoeaixxv.cloudfront.net/delays/summary.json" target="_blank">summary.json (CloudFront)</a>
+        <a class="btn teal" href="/delays/delay_history.db.gz">下载完整 SQLite 归档 (.db.gz)</a>
+      </div>
+      <div style="overflow-x:auto;">
+        <table>
+          <thead>
+            <tr><th>车次</th><th>样本数</th><th>准点率</th><th>平均晚点</th><th>P90 晚点</th><th>最大晚点</th></tr>
+          </thead>
+          <tbody id="delay-table">
+            <tr><td colspan="6" class="dl-meta">正在载入正晚点实绩…</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <footer>
+      OpenRailFanAI（<a href="https://github.com/Xiao-John/OpenRailFanAI/blob/main/LICENSE" target="_blank" rel="noopener">MITNC-1.0</a>） ·
+      RailFanAI（All Rights Reserved） ·
+      镜像节点：CloudFront + Cloudflare Pages + GitHub Releases
+    </footer>
+  </main>
+
+  <script>
+    const CF_ORIGIN = "https://d3ozxrdoeaixxv.cloudfront.net";
+    const fmtSize = (b) => b >= 1048576 ? (b / 1048576).toFixed(2) + " MB" : (b / 1024).toFixed(1) + " KB";
+
+    function renderReleaseList(containerId, slug, releases, emptyMsg) {
+      const el = document.getElementById(containerId);
+      if (!Array.isArray(releases) || !releases.length) {
+        el.innerHTML = `<div class="dl-item"><div class="dl-meta">${emptyMsg}</div></div>`;
+        return;
+      }
+      const items = releases.slice(0, 2).map((rel) => {
+        const assets = (rel.assets || []).filter((a) => !a.name.endsWith(".sha256"));
+        const dateStr = (rel.published_at || "").slice(0, 10);
+        const rows = assets.map((a) => {
+          const cfPagesUrl = `/releases/${slug}/${encodeURIComponent(rel.tag_name)}/${encodeURIComponent(a.name)}`;
+          const cfCdnUrl = a.mirror_url || `${CF_ORIGIN}${cfPagesUrl}`;
+          const ghUrl = a.browser_download_url || "";
+          const sha = (a.digest || "").replace(/^sha256:/, "");
+          return `
+            <div class="dl-item">
+              <div class="dl-head">
+                <span class="dl-name">${a.name}</span>
+                <span class="dl-meta">${rel.tag_name} · ${fmtSize(a.size)} · ${dateStr}</span>
+              </div>
+              <div class="btn-row">
+                <a class="btn primary" href="${cfCdnUrl}">CloudFront 极速下载</a>
+                <a class="btn teal" href="${cfPagesUrl}">Cloudflare Pages 线路</a>
+                ${ghUrl ? `<a class="btn" href="${ghUrl}" target="_blank" rel="noopener">GitHub 原站</a>` : ""}
+              </div>
+              ${sha ? `<div class="sha">SHA-256: ${sha}</div>` : ""}
+            </div>`;
+        }).join("");
+        return rows || `<div class="dl-item"><div class="dl-meta">${rel.tag_name}（无附件）</div></div>`;
+      }).join("");
+      el.innerHTML = items;
+    }
+
+    async function loadAll() {
+      try {
+        const r = await fetch("/releases/openrailfanai/releases.json");
+        if (r.ok) renderReleaseList("orfa-releases", "openrailfanai", await r.json(), "暂无发布版本");
+      } catch (_) {}
+
+      try {
+        const r = await fetch("/releases/railfanai/releases.json");
+        if (r.ok) {
+          renderReleaseList("rfa-releases", "railfanai", await r.json(), "即将发布首个公开安装包，敬请期待");
+        } else {
+          renderReleaseList("rfa-releases", "railfanai", [], "桌面端首个公开安装包即将上架，更新器已预置 CloudFront + CF Pages 双镜像线路。");
+        }
+      } catch (_) {
+        renderReleaseList("rfa-releases", "railfanai", [], "桌面端首个公开安装包即将上架。");
+      }
+
+      try {
+        const r = await fetch("/releases/chinese-railway-gtfs/latest.json");
+        if (r.ok) {
+          const latest = await r.json();
+          renderReleaseList("gtfs-release", "chinese-railway-gtfs", [latest], "暂无词典发布");
+        }
+      } catch (_) {}
+
+      try {
+        const r = await fetch("/delays/summary.json");
+        if (r.ok) {
+          const d = await r.json();
+          document.getElementById("d-days").textContent = (d.dates_covered || []).length;
+          document.getElementById("d-trains").textContent = d.trains_covered ?? 0;
+          document.getElementById("d-stops").textContent = d.total_telemetry_stops ?? 0;
+          document.getElementById("d-updated").textContent = (d.generated_at || "").replace("T", " ").slice(0, 16);
+          const rows = Object.entries(d.trains || {})
+            .sort((a, b) => (b[1].avg_delay_min - a[1].avg_delay_min) || (b[1].max_min - a[1].max_min))
+            .slice(0, 12);
+          document.getElementById("delay-table").innerHTML = rows.map(([code, s]) => `
+            <tr>
+              <td><strong>${code}</strong></td>
+              <td>${s.samples}</td>
+              <td class="${s.ontime_rate < 0.8 ? "risk" : "ok"}">${(s.ontime_rate * 100).toFixed(1)}%</td>
+              <td>${s.avg_delay_min} 分</td>
+              <td class="${s.p90_min >= 10 ? "risk" : ""}">${s.p90_min} 分</td>
+              <td>${s.max_min} 分</td>
+            </tr>`).join("") || `<tr><td colspan="6" class="dl-meta">暂无记录</td></tr>`;
+        }
+      } catch (_) {}
+    }
+    loadAll();
+  </script>
+</body>
+</html>
