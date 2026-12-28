@@ -1,320 +1,140 @@
 <!doctype html>
 <html lang="zh-CN">
 <head>
-  <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width,initial-scale=1" />
-  <title>RailFanAI &amp; OpenRailFanAI — 中国铁路车迷 AI 助手与数据分析工作台</title>
-  <meta name="description" content="OpenRailFanAI 开源车迷 AI 助手与 RailFanAI 桌面端铁路数据分析工作台：12306 实时时刻票价、径路里程、历史正晚点归档、CloudFront + Cloudflare Pages 多源加速下载。" />
-  <style>
-    :root {
-      --bg: #f6f8fb;
-      --card: #ffffff;
-      --ink: #0f172a;
-      --muted: #64748b;
-      --line: #e2e8f0;
-      --accent: #1d4ed8;
-      --teal: #0d9488;
-      --burnt: #c2410c;
-    }
-    * { box-sizing: border-box; }
-    body {
-      margin: 0;
-      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Microsoft YaHei", sans-serif;
-      background: var(--bg);
-      color: var(--ink);
-      line-height: 1.6;
-    }
-    header {
-      background: #fff;
-      border-bottom: 1px solid var(--line);
-      position: sticky;
-      top: 0;
-      z-index: 10;
-    }
-    .nav {
-      max-width: 1080px;
-      margin: 0 auto;
-      padding: 14px 20px;
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 16px;
-    }
-    .brand {
-      display: flex;
-      align-items: center;
-      gap: 10px;
-      font-weight: 700;
-      font-size: 19px;
-      letter-spacing: -0.01em;
-    }
-    .pill {
-      font-size: 11px;
-      font-weight: 700;
-      color: #fff;
-      padding: 2px 8px;
-      border-radius: 999px;
-      background: linear-gradient(135deg, var(--accent), var(--teal));
-    }
-    .nav-links { display: flex; gap: 18px; font-size: 14px; }
-    .nav-links a { color: var(--muted); text-decoration: none; font-weight: 500; }
-    .nav-links a:hover { color: var(--accent); }
-    main { max-width: 1080px; margin: 0 auto; padding: 36px 20px 64px; }
-    .hero {
-      background: linear-gradient(135deg, #0f172a 0%, #1e3a8a 60%, #0f766e 100%);
-      color: #fff;
-      border-radius: 18px;
-      padding: 40px 32px;
-      margin-bottom: 28px;
-    }
-    .hero h1 { margin: 0 0 12px; font-size: clamp(26px, 4vw, 38px); line-height: 1.2; }
-    .hero p { margin: 0 0 22px; color: rgba(255,255,255,.86); max-width: 720px; font-size: 15.5px; }
-    .badges { display: flex; flex-wrap: wrap; gap: 10px; }
-    .badge {
-      background: rgba(255,255,255,.14);
-      border: 1px solid rgba(255,255,255,.22);
-      border-radius: 999px;
-      padding: 5px 12px;
-      font-size: 12.5px;
-    }
-    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(310px, 1fr)); gap: 18px; margin-bottom: 28px; }
-    .card {
-      background: var(--card);
-      border: 1px solid var(--line);
-      border-radius: 14px;
-      padding: 22px;
-      box-shadow: 0 1px 3px rgba(15,23,42,.04);
-    }
-    .card h2 { margin: 0 0 8px; font-size: 19px; display: flex; align-items: center; gap: 8px; }
-    .card p { margin: 0 0 14px; color: var(--muted); font-size: 14px; }
-    .tag {
-      font-size: 11.5px;
-      font-weight: 600;
-      padding: 2px 8px;
-      border-radius: 6px;
-      background: #eff6ff;
-      color: var(--accent);
-    }
-    .tag.teal { background: #f0fdfa; color: var(--teal); }
-    .dl-list { display: flex; flex-direction: column; gap: 10px; margin-top: 12px; }
-    .dl-item {
-      border: 1px solid var(--line);
-      border-radius: 10px;
-      padding: 12px 14px;
-      background: #fafcff;
-    }
-    .dl-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; }
-    .dl-name { font-weight: 600; font-size: 13.5px; word-break: break-all; }
-    .dl-meta { font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
-    .btn-row { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
-    .btn {
-      display: inline-flex;
-      align-items: center;
-      gap: 6px;
-      padding: 6px 12px;
-      border-radius: 8px;
-      font-size: 12.5px;
-      font-weight: 600;
-      text-decoration: none;
-      border: 1px solid var(--line);
-      color: var(--ink);
-      background: #fff;
-      cursor: pointer;
-    }
-    .btn.primary { background: var(--accent); color: #fff; border-color: var(--accent); }
-    .btn.teal { background: var(--teal); color: #fff; border-color: var(--teal); }
-    .btn:hover { opacity: .9; }
-    .sha {
-      margin-top: 8px;
-      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-      font-size: 11px;
-      color: var(--muted);
-      word-break: break-all;
-    }
-    .stats-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; margin: 14px 0 18px; }
-    .stat-box { background: #f8fafc; border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; }
-    .stat-val { font-size: 22px; font-weight: 700; font-variant-numeric: tabular-nums; color: var(--accent); }
-    .stat-lbl { font-size: 12px; color: var(--muted); }
-    table { width: 100%; border-collapse: collapse; font-size: 13px; font-variant-numeric: tabular-nums; }
-    th, td { text-align: left; padding: 9px 10px; border-bottom: 1px solid var(--line); }
-    th { color: var(--muted); font-weight: 600; background: #f8fafc; }
-    .risk { color: var(--burnt); font-weight: 600; }
-    .ok { color: var(--teal); font-weight: 600; }
-    footer { text-align: center; color: var(--muted); font-size: 12.5px; margin-top: 32px; }
-    footer a { color: var(--accent); text-decoration: none; }
-  </style>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>RailFanAI · 铁路迷的 AI 出行助手</title>
+  <meta name="description" content="用 OpenRailFanAI 查车次、余票和担当车组，对比线路里程，发现沿线摄影机位。在线查询 12306 历史正晚点，下载 Android 应用与离线铁路数据。">
+  <meta name="theme-color" content="#fcfaf3">
+  <link rel="icon" href="/mark.svg">
+  <link rel="stylesheet" href="/style.css">
+  <script defer src="/main.js"></script>
 </head>
-<body>
+<body id="home">
+  <svg xmlns="http://www.w3.org/2000/svg" style="display:none" aria-hidden="true">
+    <symbol id="download" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 15v4q0 1 1 1h14q1 0 1-1v-4"/></symbol>
+    <symbol id="arrow" viewBox="0 0 24 24"><path d="M5 12h14m-6-6 6 6-6 6"/></symbol>
+    <symbol id="search" viewBox="0 0 24 24"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></symbol>
+    <symbol id="train" viewBox="0 0 32 32"><rect x="6" y="3" width="20" height="22" rx="5"/><path d="M6 9h20M6 17h20M16 9v8M11 25l-4 5m14-5 4 5M10 28h12"/><path stroke-width="3" d="M11 21h.1M21 21h.1"/></symbol>
+    <symbol id="route" viewBox="0 0 32 32"><path d="M10 26h12a5 5 0 1 0 0-10H10A5 5 0 0 1 10 6h4M27 8q0 4-5 9-5-5-5-9a5 5 0 1 1 10 0Z"/><circle cx="6" cy="26" r="3"/><path stroke-width="3" d="M22 8h.1"/></symbol>
+    <symbol id="camera" viewBox="0 0 32 32"><path d="M3 11q0-3 3-3h4l2-4h8l2 4h4q3 0 3 3v13q0 3-3 3H6q-3 0-3-3Z"/><circle cx="16" cy="17" r="6"/><path d="M24 12h1"/></symbol>
+    <symbol id="time" viewBox="0 0 32 32"><path d="M4 15a12 12 0 1 1 3 10M3 9l1 7 7-2M17 9v8l5 3M2 21h6"/></symbol>
+  </svg>
   <header>
-    <div class="nav">
-      <div class="brand">
-        <span>RailFanAI</span>
-        <span class="pill">Super</span>
-        <span style="color:var(--muted);font-weight:400;font-size:14px;">/ OpenRailFanAI</span>
-      </div>
-      <div class="nav-links">
+    <div class="wrap bar">
+      <a class="brand" href="#home"><img src="/mark.svg" width="45" height="36" alt="">RailFan<span>AI</span></a>
+      <nav id="nav" aria-label="主导航">
+        <a href="#home" aria-current="location">首页</a>
+        <a href="#features">产品功能</a>
+        <a href="#delays">正晚点查询</a>
         <a href="#downloads">下载中心</a>
-        <a href="#delays">历史正晚点</a>
-        <a href="https://github.com/Xiao-John/OpenRailFanAI" target="_blank" rel="noopener">GitHub</a>
-      </div>
+        <a href="#data">数据资源</a>
+      </nav>
+      <a class="github" href="https://github.com/Xiao-John/OpenRailFanAI">
+        <svg viewBox="0 0 24 24" aria-hidden="true" fill="currentColor"><path d="M12 1a11 11 0 0 0-3.48 21.44c.55.1.75-.24.75-.53v-2.08c-3.06.67-3.7-1.3-3.7-1.3-.5-1.27-1.22-1.6-1.22-1.6-1-.69.08-.67.08-.67 1.1.08 1.69 1.14 1.69 1.14.98 1.68 2.57 1.2 3.2.92.1-.71.38-1.2.7-1.47-2.45-.28-5.02-1.22-5.02-5.44 0-1.2.43-2.18 1.13-2.95-.11-.28-.49-1.4.11-2.91 0 0 .93-.3 3.03 1.13a10.6 10.6 0 0 1 5.51 0c2.1-1.43 3.03-1.13 3.03-1.13.6 1.51.22 2.63.11 2.91a4.25 4.25 0 0 1 1.13 2.95c0 4.23-2.58 5.16-5.03 5.43.4.35.75 1.02.75 2.06v3c0 .3.2.64.76.54A11 11 0 0 0 12 1Z"/></svg>
+        GitHub <svg class="icon"><use href="#arrow"/></svg>
+      </a>
+      <button id="menu" aria-label="导航菜单" aria-controls="nav" aria-expanded="false"><svg class="icon"><path d="M2 5h16M2 10h16M2 15h16"/></svg></button>
     </div>
   </header>
-
   <main>
     <section class="hero">
-      <h1>中国铁路车迷 AI 助手与数据分析工作台</h1>
-      <p>
-        <strong>OpenRailFanAI</strong>（开源 Android / Python 3.12 助手，MITNC-1.0）与
-        <strong>RailFanAI</strong>（macOS 原生铁路时刻、换乘、票价与正晚点分析工作台）。
-        本站由 Cloudflare Pages 驱动，提供 <strong>CloudFront CDN + Cloudflare Pages + GitHub</strong> 三路自动回退高速下载。
-      </p>
-      <div class="badges">
-        <span class="badge">12306 实时余票 / 车站大屏 / 执行票价</span>
-        <span class="badge">全国轨网径路对比 &amp; 沿线机位</span>
-        <span class="badge">每日 12306 逐站历史正晚点归档</span>
-        <span class="badge">三源 SHA-256 校验自动更新</span>
+      <img src="/landscape.svg" alt="" fetchpriority="high">
+      <div class="wrap">
+        <div class="eyebrow">OpenRailFanAI <span id="version"></span></div>
+        <h1>铁路迷的<br><em>AI</em> 出行助手</h1>
+        <p>一句话查车次、余票和担当车组，<br>对比线路里程，发现沿线拍摄机位。</p>
+        <div class="actions">
+          <a class="btn" href="#downloads"><svg class="icon"><use href="#download"/></svg>下载应用</a>
+          <a class="btn secondary" href="#delays">查正晚点<svg class="icon"><use href="#arrow"/></svg></a>
+        </div>
       </div>
     </section>
-
-    <section id="downloads" class="grid">
-      <div class="card">
-        <h2>OpenRailFanAI <span class="tag">开源 · Android / Python</span></h2>
-        <p>自然语言查车次、担当车组、径路里程、沿线机位与本地离线数据库导出，支持离线数据包与词典独立热更新。</p>
-        <div id="orfa-releases" class="dl-list"><div class="dl-meta">正在读取最新版本清单…</div></div>
+    <section id="features" class="wrap">
+      <div class="choices" aria-label="探索产品功能">
+        <button aria-pressed="true" aria-controls="trains"><svg class="icon"><use href="#train"/></svg><span>列车查询<small>时刻、余票与担当车组</small></span></button>
+        <button aria-pressed="false" aria-controls="routes"><svg class="icon"><use href="#route"/></svg><span>径路对比<small>线路走向与里程差异</small></span></button>
+        <button aria-pressed="false" aria-controls="photos"><svg class="icon"><use href="#camera"/></svg><span>沿线机位<small>按途经车站找拍摄点</small></span></button>
+        <a href="#delays"><svg class="icon"><use href="#time"/></svg><span>正晚点分析<small>车次与车站历史实绩</small></span></a>
       </div>
-
-      <div class="card">
-        <h2>RailFanAI <span class="pill">Super</span> <span class="tag teal">桌面端 · macOS</span></h2>
-        <p>面向深度车迷与研究人员的原生工作台：调图对比、同站换乘可达性与首程晚点风险评估、实测执行票价帕累托前沿。</p>
-        <div id="rfa-releases" class="dl-list"><div class="dl-meta">正在读取桌面端版本清单…</div></div>
+      <article class="scene" id="trains">
+        <div><div class="eyebrow">列车查询</div><h2>今天的 G1，<br>由哪组动车担当？</h2>
+          <p>像和车友聊天一样提问。查过时刻表，接着问沿途停站、实时余票或担当记录，助手会记住你正在聊的车次。</p>
+          <a href="#downloads" class="link">体验 OpenRailFanAI <svg class="icon"><use href="#arrow"/></svg></a></div>
+        <div class="illustration">
+          <div class="ticket">
+            <div class="ticket-head"><strong>G1</strong><span>车次查询示例</span></div>
+            <div class="journey">北京南<span>京沪高铁</span>上海虹桥</div>
+            <div class="ticket-bottom">列车时刻　/　经停站　/　担当记录<i></i></div>
+          </div>
+        </div>
+      </article>
+      <article class="scene" id="routes" hidden>
+        <div><div class="eyebrow">径路对比</div><h2>从北京到上海，<br>还能怎么走？</h2>
+          <p>选好起终点，指定途经站或线路。用同一套轨网对比里程，看清哪些区段共线，又在哪里分开。</p>
+          <a class="link" href="#downloads">下载后试试「京沪三方案」<svg class="icon"><use href="#arrow"/></svg></a></div>
+        <div class="illustration">
+          <svg viewBox="0 0 430 210" class="diagram" role="img" aria-label="京沪径路对比示意">
+            <g fill="none" stroke-width="6" stroke-linecap="round"><path stroke="#08695d" d="M42 105H380"/><path stroke="#df6439" d="M95 105q22 0 47-38t40-35h70q22 0 46 37t46 36"/><path stroke="#d3a34a" d="M95 105q22 0 47 38t40 35h70q22 0 46-37t46-36"/></g>
+            <g fill="#fff" stroke="#204844" stroke-width="3"><circle cx="42" cy="105" r="8"/><circle cx="380" cy="105" r="8"/><circle cx="212" cy="32" r="6"/><circle cx="212" cy="105" r="6"/><circle cx="212" cy="178" r="6"/></g>
+            <g text-anchor="middle" font-size="15" fill="currentColor"><text x="42" y="81">北京南</text><text x="380" y="81">上海虹桥</text><text x="212" y="16">经南京南</text><text x="212" y="86">最短径路</text><text x="212" y="206">京沪高铁</text></g>
+          </svg>
+        </div>
+      </article>
+      <article class="scene" id="photos" hidden>
+        <div><div class="eyebrow">沿线机位</div><h2>沿着铁路线，<br>找下一个取景地。</h2>
+          <p>在径路图上选择「探索沿线机位」，按车站顺序翻看拍摄资料、发布日期和原文。换一条线路，就能重新匹配沿途机位。</p>
+          <a class="link" href="#downloads">探索沿线机位 <svg class="icon"><use href="#arrow"/></svg></a></div>
+        <div class="illustration photo" role="img" aria-label="高铁驶过山谷的取景示意"><div></div></div>
+      </article>
+    </section>
+    <section id="delays">
+      <div class="wrap">
+        <div class="eyebrow">12306 历史归档</div>
+        <h2>这趟车，平时准点吗？</h2>
+        <p id="coverage">按车次或车站查询历史停站实绩。</p>
+        <form id="lookup" role="search">
+          <svg class="icon"><use href="#search"/></svg>
+          <input type="search" id="query" maxlength="30" placeholder="输入车次、车站或电报码" aria-label="车次、车站或电报码" required>
+          <button class="btn">查询</button>
+        </form>
+        <div class="examples">试一试 <button>G1</button><button>G102</button><button>北京南</button><button>上海虹桥</button></div>
+        <div id="result" role="status"></div>
+        <details id="ranking"><summary>平均晚点较长的 12 趟列车</summary>
+          <div class="scroll"><table><thead><tr><th>车次</th><th>停站样本</th><th>准点率</th><th>平均晚点</th><th>P90 晚点</th><th>最大晚点</th></tr></thead><tbody></tbody></table></div>
+        </details>
+        <small>按停站样本统计，提前或准点计入准点率。P90 表示 90% 的样本晚点不超过该时长。</small>
       </div>
     </section>
-
-    <section class="card" style="margin-bottom:28px;">
-      <h2>离线词典与数据包镜像 <span class="tag teal">独立更新</span></h2>
-      <p>更新器默认按 <strong>CloudFront → Cloudflare Pages → GitHub</strong> 顺序拉取并严格验证 SHA-256。</p>
-      <div id="gtfs-release" class="dl-list"><div class="dl-meta">正在读取最新 GTFS 词典版本…</div></div>
-    </section>
-
-    <section id="delays" class="card">
-      <h2>12306 历史正晚点归档 <span class="tag">每日自动采集</span></h2>
-      <p>每日收盘前自动采集全国主要枢纽站开行车次的逐站实绩，供 OpenRailFanAI 与 RailFanAI 客户端实时消费。</p>
-      <div id="delay-stats" class="stats-row">
-        <div class="stat-box"><div class="stat-val" id="d-days">—</div><div class="stat-lbl">覆盖天数</div></div>
-        <div class="stat-box"><div class="stat-val" id="d-trains">—</div><div class="stat-lbl">收录车次</div></div>
-        <div class="stat-box"><div class="stat-val" id="d-stops">—</div><div class="stat-lbl">停站实绩样本</div></div>
-        <div class="stat-box"><div class="stat-val" id="d-updated" style="font-size:14px;padding-top:6px;">—</div><div class="stat-lbl">最近更新</div></div>
-      </div>
-      <div class="btn-row" style="margin-bottom:14px;">
-        <a class="btn primary" href="/delays/summary.json" target="_blank">下载 summary.json (CF Pages)</a>
-        <a class="btn" href="https://d3ozxrdoeaixxv.cloudfront.net/delays/summary.json" target="_blank">summary.json (CloudFront)</a>
-        <a class="btn teal" href="/delays/delay_history.db.gz">下载完整 SQLite 归档 (.db.gz)</a>
-      </div>
-      <div style="overflow-x:auto;">
-        <table>
-          <thead>
-            <tr><th>车次</th><th>样本数</th><th>准点率</th><th>平均晚点</th><th>P90 晚点</th><th>最大晚点</th></tr>
-          </thead>
-          <tbody id="delay-table">
-            <tr><td colspan="6" class="dl-meta">正在载入正晚点实绩…</td></tr>
-          </tbody>
-        </table>
+    <section class="wrap" id="downloads">
+      <div class="eyebrow">下载中心</div><h2>选择你的铁路助手</h2>
+      <div class="products">
+        <article>
+          <small>Android · 开源免费</small><h3>OpenRailFanAI</h3>
+          <p>随身查车次、余票和车组，随时探索沿线机位。使用 AI 对话前，请在设置中配置模型和 API Key。</p>
+          <div id="android" aria-live="polite">正在获取安装包…</div>
+          <a href="https://github.com/Xiao-John/OpenRailFanAI/blob/main/docs/run.md" class="link">Python 3.12 与 WebUI 运行指南 <svg class="icon"><use href="#arrow"/></svg></a>
+        </article>
+        <article>
+          <small>macOS · Windows · 桌面专业版</small><h3>RailFanAI <em>Pro</em></h3>
+          <p>在大屏上探索全国轨网，分析换乘时间与首程晚点风险。首次启动时用管理员发放的激活码联网激活。限时会员从首次激活起算，使用时需联网校时。买断会员可离线使用当前大版本。</p>
+          <div id="desktop" aria-live="polite">正在获取安装包…</div>
+        </article>
       </div>
     </section>
-
-    <footer>
-      OpenRailFanAI（<a href="https://github.com/Xiao-John/OpenRailFanAI/blob/main/LICENSE" target="_blank" rel="noopener">MITNC-1.0</a>） ·
-      RailFanAI（All Rights Reserved） ·
-      镜像节点：CloudFront + Cloudflare Pages + GitHub Releases
-    </footer>
+    <section class="wrap" id="data">
+      <div class="eyebrow">数据资源</div><h2>离线数据与历史归档</h2>
+      <p>数据包独立更新。可按需切换下载线路，使用文件详情中的 SHA-256 核对下载内容。</p>
+      <details><summary>OpenRailFanAI 离线词典</summary><div id="dict">正在获取词典…</div></details>
+      <details><summary>中国铁路 GTFS 与线路数据</summary><div id="gtfs">正在获取数据包…</div></details>
+      <details><summary>历史正晚点归档</summary>
+        <div class="sources"><a href="/delays/delay_history.db.gz" download>完整 SQLite 归档 (.db.gz)</a><a href="/delays/summary.json" download>JSON 摘要 · Cloudflare</a><a href="https://d3ozxrdoeaixxv.cloudfront.net/delays/summary.json">JSON 摘要 · CloudFront</a></div>
+      </details>
+    </section>
   </main>
-
-  <script>
-    const CF_ORIGIN = "https://d3ozxrdoeaixxv.cloudfront.net";
-    const fmtSize = (b) => b >= 1048576 ? (b / 1048576).toFixed(2) + " MB" : (b / 1024).toFixed(1) + " KB";
-
-    function renderReleaseList(containerId, slug, releases, emptyMsg) {
-      const el = document.getElementById(containerId);
-      if (!Array.isArray(releases) || !releases.length) {
-        el.innerHTML = `<div class="dl-item"><div class="dl-meta">${emptyMsg}</div></div>`;
-        return;
-      }
-      const items = releases.slice(0, 2).map((rel) => {
-        const assets = (rel.assets || []).filter((a) => !a.name.endsWith(".sha256"));
-        const dateStr = (rel.published_at || "").slice(0, 10);
-        const rows = assets.map((a) => {
-          const cfPagesUrl = `/releases/${slug}/${encodeURIComponent(rel.tag_name)}/${encodeURIComponent(a.name)}`;
-          const cfCdnUrl = a.mirror_url || `${CF_ORIGIN}${cfPagesUrl}`;
-          const ghUrl = a.browser_download_url || "";
-          const sha = (a.digest || "").replace(/^sha256:/, "");
-          return `
-            <div class="dl-item">
-              <div class="dl-head">
-                <span class="dl-name">${a.name}</span>
-                <span class="dl-meta">${rel.tag_name} · ${fmtSize(a.size)} · ${dateStr}</span>
-              </div>
-              <div class="btn-row">
-                <a class="btn primary" href="${cfCdnUrl}">CloudFront 极速下载</a>
-                <a class="btn teal" href="${cfPagesUrl}">Cloudflare Pages 线路</a>
-                ${ghUrl ? `<a class="btn" href="${ghUrl}" target="_blank" rel="noopener">GitHub 原站</a>` : ""}
-              </div>
-              ${sha ? `<div class="sha">SHA-256: ${sha}</div>` : ""}
-            </div>`;
-        }).join("");
-        return rows || `<div class="dl-item"><div class="dl-meta">${rel.tag_name}（无附件）</div></div>`;
-      }).join("");
-      el.innerHTML = items;
-    }
-
-    async function loadAll() {
-      try {
-        const r = await fetch("/releases/openrailfanai/releases.json");
-        if (r.ok) renderReleaseList("orfa-releases", "openrailfanai", await r.json(), "暂无发布版本");
-      } catch (_) {}
-
-      try {
-        const r = await fetch("/releases/railfanai/releases.json");
-        if (r.ok) {
-          renderReleaseList("rfa-releases", "railfanai", await r.json(), "即将发布首个公开安装包，敬请期待");
-        } else {
-          renderReleaseList("rfa-releases", "railfanai", [], "桌面端首个公开安装包即将上架，更新器已预置 CloudFront + CF Pages 双镜像线路。");
-        }
-      } catch (_) {
-        renderReleaseList("rfa-releases", "railfanai", [], "桌面端首个公开安装包即将上架。");
-      }
-
-      try {
-        const r = await fetch("/releases/chinese-railway-gtfs/latest.json");
-        if (r.ok) {
-          const latest = await r.json();
-          renderReleaseList("gtfs-release", "chinese-railway-gtfs", [latest], "暂无词典发布");
-        }
-      } catch (_) {}
-
-      try {
-        const r = await fetch("/delays/summary.json");
-        if (r.ok) {
-          const d = await r.json();
-          document.getElementById("d-days").textContent = (d.dates_covered || []).length;
-          document.getElementById("d-trains").textContent = d.trains_covered ?? 0;
-          document.getElementById("d-stops").textContent = d.total_telemetry_stops ?? 0;
-          document.getElementById("d-updated").textContent = (d.generated_at || "").replace("T", " ").slice(0, 16);
-          const rows = Object.entries(d.trains || {})
-            .sort((a, b) => (b[1].avg_delay_min - a[1].avg_delay_min) || (b[1].max_min - a[1].max_min))
-            .slice(0, 12);
-          document.getElementById("delay-table").innerHTML = rows.map(([code, s]) => `
-            <tr>
-              <td><strong>${code}</strong></td>
-              <td>${s.samples}</td>
-              <td class="${s.ontime_rate < 0.8 ? "risk" : "ok"}">${(s.ontime_rate * 100).toFixed(1)}%</td>
-              <td>${s.avg_delay_min} 分</td>
-              <td class="${s.p90_min >= 10 ? "risk" : ""}">${s.p90_min} 分</td>
-              <td>${s.max_min} 分</td>
-            </tr>`).join("") || `<tr><td colspan="6" class="dl-meta">暂无记录</td></tr>`;
-        }
-      } catch (_) {}
-    }
-    loadAll();
-  </script>
+  <footer><div class="wrap"><a class="brand" href="#home"><img src="/mark.svg" width="38" height="30" alt="">RailFan<span>AI</span></a>
+    <small>OpenRailFanAI · <a href="https://github.com/Xiao-John/OpenRailFanAI/blob/main/LICENSE">MITNC-1.0</a> <span>RailFanAI · 保留所有权利</span></small>
+    <a href="https://github.com/Xiao-John/OpenRailFanAI/issues">问题反馈 ↗</a></div>
+  </footer>
 </body>
 </html>
