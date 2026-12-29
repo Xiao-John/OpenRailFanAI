@@ -228,6 +228,34 @@ test('automatic refresh waits ten seconds, respects retry_after and stops on del
   assert.deepEqual(api.calls, ['order', 'refresh', 'refresh']);
 });
 
+test('an expired QR in the grace period stays hidden and a late payment is retrieved automatically', async t => {
+  const { page, api, restore } = await setup(t);
+  await freeze(page);
+  await restore('review', { create_after: 6, retain_seconds: 43000, expires_at });
+  await checkExposure(page, 'review');
+  assert.equal(await page.isVisible('#pay'), false);
+  assert.match(await page.innerText('#message'), /等待最后的付款通知/);
+  api.current = delivered;
+  await page.clock.runFor(6000);
+  await page.locator('#copy').waitFor();
+  assert.deepEqual(api.calls, ['order', 'refresh']);
+  assert.equal(await page.textContent('#code'), code);
+});
+
+test('server retention removes an open receipt even when the browser clock is wrong', async t => {
+  const { page, api, restore } = await setup(t);
+  await freeze(page);
+  const apparentPast = await page.evaluate(() => (Date.now() / 1000) - 86400);
+  await restore('delivered', { ...delivered, expires_at: apparentPast, retain_seconds: 5 });
+  await page.clock.runFor(4999);
+  assert.equal(await page.textContent('#code'), code);
+  await page.clock.runFor(1);
+  await checkExposure(page, 'empty');
+  assert.equal(await page.textContent('#order'), '');
+  assert.equal(await page.textContent('#code'), '');
+  assert.deepEqual(api.calls, ['order']);
+});
+
 test('a lost refresh response keeps the order visible for recovery', async t => {
   const { page, api, restore } = await setup(t);
   await restore('pending', pending);

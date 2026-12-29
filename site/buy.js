@@ -51,10 +51,14 @@
     el('show-purchase').textContent = order ? '当前订单' : '购买月卡';
     if (order && (data.expires_at || !el('retention').textContent)) {
       const expiry = Number(data.expires_at) * 1000;
-      if (expiry > Date.now() && Number.isFinite(expiry)) {
+      // The service controls the lifetime. A clock set to another date should
+      // neither extend the receipt nor hide a fresh order on this device.
+      const now = Date.now();
+      const remaining = Number.isFinite(data.retain_seconds) ? data.retain_seconds * 1000 : expiry - now;
+      if (Number.isFinite(remaining)) {
         clearTimeout(expiryTimer);
-        orderExpiry = Math.min(expiry, Date.now() + 12 * 3600000);
-        expiryTimer = setTimeout(tick, orderExpiry - Date.now());
+        orderExpiry = Math.min(orderExpiry || Infinity, now + Math.max(0, remaining), now + 12 * 3600000);
+        expiryTimer = setTimeout(tick, Math.max(0, orderExpiry - now));
       }
       const when = Number.isFinite(expiry) ? deadline.format(expiry) + '（北京时间）前' : '此期间';
       el('retention').textContent = '订单自创建起保留 12 小时，请在' + when + '保存激活码。月卡期限从首次激活起算。';
@@ -75,9 +79,11 @@
     state = data.state;
     const pending = state === 'pending';
     const delivered = state === 'delivered';
+    const waiting = state === 'review' && data.create_after > 0;
     const qr = pending && /^data:image\/svg\+xml;base64,[A-Za-z0-9+/]+=*$/.test(data.qr) && data.qr;
     const link = pending && alipayLink(data.pay_url);
-    const text = pending && !qr && !link ? '无法显示付款码，请重新查询订单。' : messages[state][1];
+    const text = waiting ? '请勿使用旧码付款。正在等待最后的付款通知，本页会自动核对结果。'
+      : pending && !qr && !link ? '无法显示付款码，请重新查询订单。' : messages[state][1];
     if (el('message').textContent !== text) el('message').textContent = text;
     if (data.detail && data.detail !== text) notice('feedback', data.detail);
     el('qr').hidden = !qr;
@@ -89,7 +95,7 @@
     else el('open-alipay').removeAttribute('href');
     el('code').hidden = el('copy').hidden = !delivered;
     el('code').textContent = delivered ? data.code : '';
-    el('create-form').hidden = !['empty', 'declined', 'review'].includes(state);
+    el('create-form').hidden = waiting || !['empty', 'declined', 'review'].includes(state);
     el('pay').classList.toggle('btn', state !== 'review');
     el('check').hidden = ['empty', 'delivered', 'declined', 'blocked'].includes(state);
     el('check').classList.toggle('btn', !pending || !link);
@@ -100,6 +106,7 @@
       retryAt[action] = Math.max(retryAt[action], retry);
     }
     pollAt = automatic.includes(state) ? now + 10000 : 0;
+    if (waiting) pollAt = now + Math.min(10, data.create_after) * 1000;
     if (state === 'busy') pollAt = retry > now ? retry : now + 10000;
     qrExpiry = pending ? now + Math.max(0, Number(data.seconds) || 0) * 1000 : 0;
     el('timer').hidden = !pending;
