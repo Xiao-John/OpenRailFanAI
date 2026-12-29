@@ -4,9 +4,91 @@ const REPO_MAP = {
   railfanai: "Xiao-John/RailFanAI",
 };
 
+// Only known data objects in these two prefixes can expire. Neither application
+// releases nor the separately managed desktop data files share these namespaces.
+const dataPolicies = {
+  "chinese-railway-gtfs": {
+    prefix: "gtfs-",
+    tag: /^gtfs-(\d{8})-((?:[01]\d|2[0-3])[0-5]\d[0-5]\d)$/,
+    files: ["lines.json", "output_gtfs.zip"],
+  },
+  openrailfanai: {
+    prefix: "data-",
+    tag: /^data-(\d{8})(?:-(\d{1,6}))?$/,
+    files: ["dict.db.gz", "dict.db.gz.sha256", "manifest.json"],
+  },
+};
+
+function dataVersion(policy, tag) {
+  const match = policy.tag.exec(tag);
+  if (!match) return null;
+  const [, day, revision] = match;
+  const date = new Date(day.slice(0, 4) + "-" + day.slice(4, 6) + "-" + day.slice(6) + "T00:00:00Z");
+  if (!Number.isFinite(+date) || date.toISOString().slice(0, 10).replaceAll("-", "") !== day) return null;
+  return Number(day) * 1000000 + Number(revision || 0);
+}
+
+async function removeExpiredData(bucket, slug, latest, current) {
+  const policy = dataPolicies[slug];
+  const root = "releases/" + slug + "/";
+  const prefix = root + policy.prefix;
+  // Check that the replacement is actually live before listing any old objects.
+  for (const file of policy.files) {
+    const asset = latest.assets.find(a => a?.name === file);
+    if (!Number.isSafeInteger(asset?.size) || asset.size <= 0 || !/^sha256:[a-f0-9]{64}$/i.test(asset.digest)) return false;
+    const check = await fetch(CF_ORIGIN + "/" + root + latest.tag_name + "/" + file, {
+      method:"HEAD", cache:"no-store", signal:AbortSignal.timeout(5000),
+      headers:{"Accept-Encoding":"identity"},
+    });
+    const digest = check.headers.get("x-amz-meta-sha256");
+    if (check.status !== 200 || Number(check.headers.get("content-length")) !== asset.size ||
+        "sha256:" + digest !== asset.digest) return false;
+  }
+  let cursor;
+  do {
+    const page = await bucket.list({ prefix, cursor, limit:500 });
+    const keys = [];
+    for (const {key} of page.objects) {
+      if (!key.startsWith(prefix)) continue;
+      const parts = key.slice(root.length).split("/");
+      if (parts.length !== 2 || !policy.files.includes(parts[1])) continue;
+      const version = dataVersion(policy, parts[0]);
+      if (version !== null && version < current) keys.push(key);
+    }
+    if (keys.length) await bucket.delete(keys);
+    if (page.truncated && (!page.cursor || page.cursor === cursor)) return false;
+    cursor = page.truncated ? page.cursor : undefined;
+  } while (cursor);
+  return true;
+}
+
+// The isolate throttles attempts. A short-lived edge marker also covers cold
+// starts in the same location. A new release gets its own maintenance window.
+const cleanupChecks = new Map();
+const cleanupSeconds = 6 * 60 * 60;
+function scheduleDataCleanup(env, ctx, slug, latest) {
+  const bucket = env?.RELEASES_BUCKET;
+  if (!bucket?.list || !bucket.delete || !ctx?.waitUntil || !latest) return;
+  const current = dataVersion(dataPolicies[slug], latest.tag_name);
+  if (current === null) return;
+  const previous = cleanupChecks.get(slug);
+  if (previous && previous.version >= current && previous.until > Date.now()) return;
+  const attempt = { version:current, until:Date.now() + 5 * 60 * 1000 };
+  cleanupChecks.set(slug, attempt);
+  ctx.waitUntil((async () => {
+    const cache = globalThis.caches?.default;
+    const marker = new Request("https://railfanai.pages.dev/.retention/" + slug + "/" + latest.tag_name);
+    if (!await cache?.match(marker)) {
+      if (!await removeExpiredData(bucket, slug, latest, current)) return;
+      await cache?.put(marker, new Response("done", { headers:{ "Cache-Control":"public, max-age=" + cleanupSeconds } }));
+    }
+    attempt.until = Date.now() + cleanupSeconds * 1000;
+  })().catch(() => console.warn("Data cleanup deferred", slug)));
+}
+
 // GTFS rotates daily. Only the current CloudFront manifest can authorize its files.
 // This route intentionally does not populate the permanent application bucket.
-async function handleGtfs(request, url) {
+async function handleGtfs(request, url, env, ctx) {
   if (!["GET", "HEAD"].includes(request.method)) {
     return new Response("Method Not Allowed", { status: 405 });
   }
@@ -21,6 +103,7 @@ async function handleGtfs(request, url) {
       return new Response(null, { status: 502, headers });
     }
     if (path === "latest.json" || path === "releases.json") {
+      scheduleDataCleanup(env, ctx, "chinese-railway-gtfs", latest);
       headers["Content-Type"] = "application/json";
       headers["X-Mirror-Source"] = "cloudfront";
       const body = JSON.stringify(path === "latest.json" ? latest : [latest]);
@@ -104,7 +187,7 @@ async function readIndex(slug, file) {
   return null;
 }
 
-async function releaseCatalog(slug, tag) {
+async function releaseCatalog(slug, tag, env, ctx) {
   const cached = catalogs.get(slug);
   const pattern = dictTag.test(tag) ? dictTag : appTag;
   const current = cached?.rows.find(row => pattern.test(row.tag_name));
@@ -120,6 +203,9 @@ async function releaseCatalog(slug, tag) {
     if (!rows.length) return null;
     catalogs.set(slug, { rows, expires:Date.now() + 5000 });
   } else {
+    if (slug === "openrailfanai") {
+      scheduleDataCleanup(env, ctx, slug, rows.find(row => dictTag.test(row.tag_name)));
+    }
     catalogs.set(slug, { rows, expires:Date.now() + 60000 });
   }
   return rows;
@@ -139,7 +225,7 @@ async function handleReleases(request, env, ctx, pathname) {
   if (!isIndex && (parts.length !== 3 || !name ||
     !(appTag.test(tag) || (slug === "openrailfanai" && dictTag.test(tag))))) return missing();
 
-  const rows = await releaseCatalog(slug, isIndex ? null : tag);
+  const rows = await releaseCatalog(slug, isIndex ? null : tag, env, ctx);
   if (!rows) return new Response("Release list unavailable", {
     status:503, headers:{"Cache-Control":"no-store", "Retry-After":"5"},
   });
@@ -247,7 +333,7 @@ export default {
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
     if (url.pathname.startsWith("/releases/chinese-railway-gtfs/")) {
-      return handleGtfs(request, url);
+      return handleGtfs(request, url, env, ctx);
     }
     if (url.pathname.startsWith("/releases/railfanai-data/")) {
       return handleDesktopData(request, url);

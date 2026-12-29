@@ -1,5 +1,6 @@
 """Offline tests: python3 -m unittest discover -s scripts/tests"""
 import hashlib
+import io
 import json
 import os
 from pathlib import Path
@@ -12,6 +13,7 @@ from scripts import sync_releases_to_cloudfront as mirror
 
 ANDROID = "Xiao-John/OpenRailFanAI"
 DESKTOP = "Xiao-John/RailFanAI"
+GTFS = "wensimehrp/chinese-railway-gtfs"
 
 
 def asset(name):
@@ -146,3 +148,99 @@ class MirrorTests(unittest.TestCase):
         for call in run.call_args_list:
             self.assertTrue(call.args[0][4].startswith("s3://storage/public/releases/chinese-railway-gtfs/"))
         warm.assert_not_called()
+
+    def rotate(self, repo, rows, keys, *, failure=None, dry_run=False):
+        """Fake both stores and CloudFront. Assert the order of the release barrier."""
+        indexes, events, deleted = {}, [], []
+
+        def aws(cmd, **kwargs):
+            self.assertEqual(cmd[0], "aws")
+            output = ""
+            if cmd[1:3] == ["s3", "cp"]:
+                if cmd[4] == "-":
+                    name = Path(cmd[3]).name
+                    output = "[]" if failure == "s3" else indexes[name]
+                    events.append("read " + name)
+                else:
+                    self.assertEqual(cmd[4].split("/")[2], "storage")
+                    name = Path(cmd[4]).name
+                    if failure == "write" and name == "latest.json":
+                        raise RuntimeError("upload failed")
+                    indexes[name] = Path(cmd[3]).read_text()
+            elif cmd[1:3] == ["cloudfront", "create-invalidation"]:
+                output = "ID1\n"
+            elif cmd[1:3] == ["cloudfront", "wait"]:
+                self.assertEqual(cmd[-1], "ID1")
+                if failure == "wait":
+                    raise RuntimeError("invalidation failed")
+                events.append("ready")
+            elif cmd[1:3] == ["s3api", "list-objects-v2"]:
+                output = json.dumps(keys)
+            elif cmd[1:3] == ["s3api", "delete-object"]:
+                self.assertEqual(events, ["ready", "read releases.json", "live releases.json",
+                                          "read latest.json", "live latest.json"])
+                self.assertEqual(cmd[3:6], ["--bucket", "storage", "--key"])
+                deleted.append(cmd[6])
+            else:
+                self.fail(cmd)
+            return subprocess.CompletedProcess(cmd, 0, output)
+
+        def head(bucket, key):
+            if failure == "asset" and events:
+                return None
+            name = key.split("/")[-1]
+            return {"ContentLength": len(name), "Metadata": {"sha256": asset(name)["digest"][7:]}}
+
+        def public_index(url, **kwargs):
+            name = Path(url).name
+            events.append("live " + name)
+            return io.StringIO("[]" if failure == "cdn" else indexes[name])
+
+        argv = ["sync", "--repo", repo, "--bucket", "storage", "--cf-dist-id", "test"]
+        if dry_run:
+            argv.append("--dry-run")
+        with patch.dict(os.environ, {"RAILFANAI_R2_PROFILE": ""}), patch.object(sys, "argv", argv), \
+                patch.object(mirror, "fetch_releases_via_gh", return_value=rows), \
+                patch.object(mirror, "s3_head", side_effect=head), \
+                patch.object(mirror.urllib.request, "urlopen", side_effect=public_index), \
+                patch.object(mirror, "run", side_effect=aws) as run:
+            if failure and failure != "write":
+                with self.assertRaises(RuntimeError):
+                    mirror.main()
+            else:
+                self.assertEqual(mirror.main(), int(failure == "write"))
+            if dry_run:
+                run.assert_not_called()
+        return deleted
+
+    def test_reclaim_only_older_allowlisted_dataset_keys(self):
+        for repo, tag, older, keep in (
+            (ANDROID, "data-20261222-10", ["data-20261222-2", "data-20261222", "data-20261221-99"],
+             ["data-20261222-11", "data-20261223", "data-20260230", "data-20261222-bad", "v2.2.0"]),
+            (GTFS, "gtfs-20261228-061841", ["gtfs-20261228-061840", "gtfs-20261227-235959"],
+             ["gtfs-20261228-061842", "gtfs-20260230-000000", "gtfs-20261227-246001"]),
+        ):
+            slug = mirror.REPO_SLUGS[repo]
+            base = "public/releases/" + slug + "/"
+            names = sorted(mirror.DATA_FILES[slug])
+            rows = [release(tag, *names)]
+            if repo == ANDROID:
+                rows.insert(0, release("v2.2.4", "app.apk"))
+            obsolete = [base + t + "/" + name for t in older for name in names]
+            keep_keys = [base + t + "/" + names[0] for t in [tag, *keep]]
+            keep_keys += [base + older[0] + "/" + name for name in ["unknown", "app.apk", "sub/" + names[0]]]
+            keep_keys.append("public/releases/railfanai/" + older[0] + "/" + names[0])
+            self.assertEqual(self.rotate(repo, rows, obsolete + keep_keys), obsolete)
+
+    def test_retain_on_partial_upload_or_stale_delivery(self):
+        keys = ["public/releases/openrailfanai/data-20261001/dict.db.gz"]
+        snapshot = release("data-20261222", "dict.db.gz", "dict.db.gz.sha256", "manifest.json")
+        for failure in ("write", "wait", "s3", "cdn", "asset"):
+            with self.subTest(failure=failure):
+                self.assertEqual(self.rotate(ANDROID, [snapshot], keys, failure=failure), [])
+        self.assertEqual(self.rotate(ANDROID, [snapshot], keys, dry_run=True), [])
+        self.assertEqual(self.rotate(ANDROID, [release("data-20261222", "dict.db.gz")], keys), [])
+        invalid = dict(snapshot, tag_name="data-20261232")
+        self.assertEqual(mirror.select_releases("openrailfanai", [invalid]), [])
+        self.assertEqual(self.rotate(ANDROID, [invalid], keys), [])
+        self.assertEqual(self.rotate(DESKTOP, [desktop("0.2.3")], keys), [])

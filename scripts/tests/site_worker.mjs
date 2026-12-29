@@ -211,3 +211,104 @@ test('cold full-feed failure falls back to the latest CloudFront download withou
   assert.equal((await instance.fetch(request('railfanai/v0.2.0/old.zip'),{},{})).status,404);
   assert.equal(cf.mock.callCount(),4);
 });
+
+const gtfsSlug = 'chinese-railway-gtfs';
+const dictSlug = 'openrailfanai';
+const digest = 'a'.repeat(64);
+
+function dataFeed(slug, tag_name) {
+  const files = slug === gtfsSlug ? ['lines.json','output_gtfs.zip'] : ['dict.db.gz','dict.db.gz.sha256','manifest.json'];
+  const current = {tag_name, assets:files.map(name => ({name, size:1234, digest:'sha256:'+digest}))};
+  return slug === gtfsSlug ? current : [app('v2.2.4','app.apk'),current];
+}
+
+function maintenance(t, slug, feed, pages, head={}) {
+  const jobs = [];
+  const ctx = {waitUntil(job) { jobs.push(job); }};
+  const list = t.mock.fn(async ({cursor}) => {
+    const index = Number(cursor || 0);
+    return { objects:pages[index].map(key=>({key})), truncated:index+1<pages.length, cursor:String(index+1) };
+  });
+  const bucket = {list, delete:t.mock.fn(async () => {})};
+  const path = slug+'/'+(slug===gtfsSlug?'latest.json':'releases.json');
+  const reads = t.mock.method(globalThis,'fetch',async (url,init) => {
+    if (url===mirror+path) return Response.json(feed);
+    if (url===mirror+slug+'/latest.json') return Response.json(app('v2.2.4','app.apk'));
+    assert.ok(url.startsWith(mirror+slug+'/'));
+    assert.equal(init.method,'HEAD');
+    return new Response(null,{status:head.status || 200, headers:{
+      'Content-Length':String(head.size ?? 1234),'x-amz-meta-sha256':head.hash ?? digest
+    }});
+  });
+  return {
+    jobs, list, reads, remove:bucket.delete,
+    async run(instance) {
+      const response = await instance.fetch(request(path),{RELEASES_BUCKET:bucket},ctx);
+      assert.equal(response.status,200);
+      await Promise.all(jobs);
+    }
+  };
+}
+
+test('GTFS cleanup paginates and limits deletion to older, known data files', async t => {
+  const feed = dataFeed(gtfsSlug,'gtfs-20261228-061841');
+  const base = 'releases/'+gtfsSlug+'/';
+  const first = base+'gtfs-20261227-235959/lines.json';
+  const second = base+'gtfs-20261228-061840/output_gtfs.zip';
+  const check = maintenance(t,gtfsSlug,feed,[
+    [first, base+'gtfs-20261228-061841/lines.json',base+'gtfs-20261229-000000/lines.json',
+      base+'gtfs-20261032-000000/lines.json',base+'gtfs-20261227-250000/lines.json'],
+    [second,base+'gtfs-20261227-000000/unknown.db',base+'gtfs-20261227-000000/other/lines.json',
+      'releases/railfanai/v0.2.2/setup.exe','releases/openrailfanai/data-20261221/dict.db.gz']
+  ]);
+  const instance=await freshWorker('gtfs-retention');
+  await check.run(instance);
+  await check.run(instance);
+  assert.equal(check.jobs.length,1);
+  assert.deepEqual(check.remove.mock.calls.map(c=>c.arguments[0]),[[first],[second]]);
+  assert.deepEqual(check.list.mock.calls.map(c=>c.arguments[0].prefix),[base+'gtfs-',base+'gtfs-']);
+  assert.equal(check.reads.mock.callCount(),4); // two manifest GETs and two replacement HEADs
+});
+
+test('Android data cleanup compares numeric revisions and shares an edge cooldown across isolates', async t => {
+  const feed = dataFeed(dictSlug,'data-20261222-10');
+  const base = 'releases/'+dictSlug+'/';
+  const obsolete = ['data-20261222-2/dict.db.gz','data-20261222-9/dict.db.gz.sha256','data-20261221/manifest.json']
+    .map(key=>base+key);
+  const check = maintenance(t,dictSlug,feed,[[...obsolete,base+'data-20261222-10/dict.db.gz',
+    base+'data-20261222-11/dict.db.gz',base+'data-20261223/dict.db.gz',base+'data-20261220/unrelated.apk',
+    base+'data-20260230/dict.db.gz',base+'v2.2.1/app.apk','releases/railfanai/v0.2.1/file.zip']]);
+  const original = globalThis.caches;
+  t.after(()=>{ if(original)globalThis.caches=original; else delete globalThis.caches; });
+  const markers = new Map();
+  globalThis.caches = {default:{
+    match:async key => markers.get(key.url),
+    put:async (key,value) => markers.set(key.url,value)
+  }};
+  await check.run(await freshWorker('dict-retention'));
+  await check.run(await freshWorker('dict-retention-cold'));
+  assert.equal(markers.size,1);
+  assert.equal(check.list.mock.callCount(),1);
+  assert.equal(check.list.mock.calls[0].arguments[0].prefix,base+'data-');
+  assert.deepEqual(check.remove.mock.calls.map(c=>c.arguments[0]),[obsolete]);
+});
+
+for(const [reason,head] of [['missing replacement',{status:404}],['wrong length',{size:123}],['missing digest',{hash:''}],['wrong digest',{hash:'c'.repeat(64)}]]) {
+  test('cleanup skips all objects on '+reason, async t=>{
+    const check=maintenance(t,gtfsSlug,dataFeed(gtfsSlug,'gtfs-20261228-061841'),[[]],head);
+    await check.run(await freshWorker('decline-'+reason.replaceAll(' ','-')));
+    assert.equal(check.list.mock.callCount(),0);
+    assert.equal(check.remove.mock.callCount(),0);
+  });
+}
+
+test('fallback and invalid-date data never trigger background deletion', async t=>{
+  const candidates = dataFeed(dictSlug,'data-20261222').slice(1);
+  const check=maintenance(t,dictSlug,candidates,[[]]);
+  await check.run(await freshWorker('fallback-retention'));
+  candidates.splice(0,1,...dataFeed(dictSlug,'data-20261301'));
+  await check.run(await freshWorker('invalid-retention'));
+  assert.equal(check.jobs.length,0);
+  assert.equal(check.list.mock.callCount(),0);
+  assert.equal(check.remove.mock.callCount(),0);
+});

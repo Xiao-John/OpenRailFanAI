@@ -2,7 +2,8 @@
 """Mirror GitHub Releases (OpenRailFanAI, RailFanAI, and GTFS dictionary) to AWS S3 + CloudFront.
 
 Publish two stable application versions and one latest release per dataset.
-Only the indexes rotate. GitHub releases and existing storage objects are never deleted.
+Reclaim superseded dictionary/GTFS objects from S3 after the new indexes are live.
+GitHub releases and application packages are retained.
 
 Usage:
   python3 scripts/sync_releases_to_cloudfront.py --all
@@ -21,6 +22,7 @@ import sys
 import tempfile
 import time
 import urllib.request
+from datetime import datetime
 from pathlib import Path
 
 DEFAULT_BUCKET = os.environ.get("RAILFANAI_S3_BUCKET", "railfanai-data-694913395199-apse2")
@@ -34,6 +36,29 @@ REPO_SLUGS = {
     "Xiao-John/RailFanAI": "railfanai",
     "wensimehrp/chinese-railway-gtfs": "chinese-railway-gtfs",
 }
+
+DATA_FILES = {
+    "openrailfanai": {"dict.db.gz", "dict.db.gz.sha256", "manifest.json"},
+    "chinese-railway-gtfs": {"lines.json", "output_gtfs.zip"},
+}
+
+
+def data_version(slug: str, tag: str) -> tuple[int, int] | None:
+    if slug not in DATA_FILES:
+        return None
+    gtfs = slug == "chinese-railway-gtfs"
+    pattern = r"gtfs-([0-9]{8})-([0-9]{6})" if gtfs else r"data-([0-9]{8})(?:-([0-9]{1,6}))?"
+    match = re.fullmatch(pattern, tag)
+    if not match:
+        return None
+    day, suffix = match.groups()
+    try:
+        datetime.strptime(day, "%Y%m%d")
+        if gtfs:
+            datetime.strptime(suffix, "%H%M%S")
+    except ValueError:
+        return None
+    return int(day), int(suffix or 0)
 
 
 def run(cmd: list[str], *, check: bool = True, capture: bool = True) -> subprocess.CompletedProcess:
@@ -65,19 +90,20 @@ def select_releases(slug: str, releases: list[dict]) -> list[dict]:
                   and isinstance(a.get("size"), int) and a["size"] > 0 and a.get("name")]
         names = {a["name"] for a in assets}
         if slug == "chinese-railway-gtfs":
-            match = re.fullmatch(r"gtfs-(\d{8})-(\d{6})", tag)
-            if not match or "output_gtfs.zip" not in names:
+            key = data_version(slug, tag)
+            if not key or "output_gtfs.zip" not in names:
                 continue
             group, packages = data, {"output_gtfs.zip", "lines.json"}
         elif slug == "openrailfanai" and tag.startswith("data-"):
-            match = re.fullmatch(r"data-(\d{8})(?:-(\d{1,6}))?", tag)
-            if not match or "dict.db.gz" not in names:
+            key = data_version(slug, tag)
+            if not key or "dict.db.gz" not in names:
                 continue
             group, packages = data, {"dict.db.gz", "manifest.json"}
         else:
             match = re.fullmatch(r"v(\d+)\.(\d+)\.(\d+)", tag)
             if not match:
                 continue
+            key = tuple(map(int, match.groups()))
             group = apps
             if slug == "railfanai":
                 packages = {f"RailFanAI-{tag[1:]}-Pro-{suffix}" for suffix in (
@@ -89,7 +115,6 @@ def select_releases(slug: str, releases: list[dict]) -> list[dict]:
         if not packages:
             continue
         allowed = packages | {name + ".sha256" for name in packages}
-        key = tuple(int(n or 0) for n in match.groups())
         group[key] = {**release, "assets": [a for a in assets if a["name"] in allowed]}
 
     # Keep latest.json pointed at the newest application even when a dictionary ships later.
@@ -161,7 +186,52 @@ def download_asset(repo: str, tag: str, asset: dict, dest: Path) -> None:
             out.write(chunk)
 
 
-def sync_repo(repo: str, *, bucket: str, cdn_host: str, limit: int, dry_run: bool) -> list[str]:
+def prune_old_data(bucket: str, cdn_host: str, slug: str, releases: list[dict]) -> None:
+    """Operate on fully verified data snapshots only. Keep unknown keys and newer versions."""
+    datasets = [r for r in releases if data_version(slug, r["tag_name"])]
+    if len(datasets) != 1:
+        return
+    current = datasets[0]
+    tag = current["tag_name"]
+    version = data_version(slug, tag)
+    assets = {a["name"]: a for a in current["assets"]}
+    if not DATA_FILES[slug] <= assets.keys():
+        print(f"  [keep] incomplete snapshot {tag}; retaining earlier data")
+        return
+    base = f"public/releases/{slug}/"
+    prefix = base + ("data-" if slug == "openrailfanai" else "gtfs-")
+    listing = run(["aws", "s3api", "list-objects-v2", "--bucket", bucket, "--prefix", prefix,
+                   "--query", "Contents[].Key", "--output", "json"])
+    obsolete = []
+    for key in json.loads(listing.stdout) or []:
+        if not key.startswith(prefix):
+            continue
+        previous, _, name = key[len(base):].partition("/")
+        old = data_version(slug, previous)
+        if old and old < version and name in DATA_FILES[slug]:
+            obsolete.append(key)
+    if not obsolete:
+        return
+
+    for name in DATA_FILES[slug]:
+        asset = assets[name]
+        head = s3_head(bucket, f"{base}{tag}/{name}")
+        if not stored_hash(head, asset["size"], asset["digest"].removeprefix("sha256:")):
+            raise RuntimeError(f"Unverified replacement {tag}/{name}")
+    for name, expected in (("releases.json", releases), ("latest.json", releases[0])):
+        stored = run(["aws", "s3", "cp", f"s3://{bucket}/{base}{name}", "-", "--only-show-errors"])
+        if json.loads(stored.stdout) != expected:
+            raise RuntimeError(f"S3 index changed: {slug}/{name}")
+        with urllib.request.urlopen(f"https://{cdn_host}/releases/{slug}/{name}", timeout=30) as response:
+            if json.load(response) != expected:
+                raise RuntimeError(f"CloudFront index mismatch: {slug}/{name}")
+    for key in obsolete:
+        run(["aws", "s3api", "delete-object", "--bucket", bucket, "--key", key])
+        print(f"  [prune] s3://{bucket}/{key}")
+
+
+def sync_repo(repo: str, *, bucket: str, cdn_host: str, limit: int, dry_run: bool,
+              catalogs: dict[str, list[dict]] | None = None) -> list[str]:
     slug = REPO_SLUGS.get(repo)
     if not slug:
         raise ValueError(f"Unsupported repo: {repo} (known: {sorted(REPO_SLUGS)})")
@@ -275,6 +345,8 @@ def sync_repo(repo: str, *, bucket: str, cdn_host: str, limit: int, dry_run: boo
             invalidations.append(f"/releases/{slug}/{fname}")
             print(f"  [idx]  https://{cdn_host}/releases/{slug}/{fname}")
 
+    if catalogs is not None and slug in DATA_FILES:
+        catalogs[slug] = mirrored_releases
     return invalidations
 
 
@@ -293,22 +365,30 @@ def main() -> int:
 
     repos = list(REPO_SLUGS.keys()) if args.all else (args.repo or ["Xiao-John/OpenRailFanAI", "Xiao-John/RailFanAI"])
     all_invs: list[str] = []
+    catalogs = {}
     failed = False
     for repo in repos:
         lim = min(args.page_size, 10) if repo == "wensimehrp/chinese-railway-gtfs" else args.page_size
         try:
-            all_invs.extend(sync_repo(repo, bucket=args.bucket, cdn_host=args.cdn_host, limit=lim, dry_run=args.dry_run))
+            all_invs.extend(sync_repo(repo, bucket=args.bucket, cdn_host=args.cdn_host, limit=lim,
+                                      dry_run=args.dry_run, catalogs=catalogs))
         except Exception as exc:  # noqa: BLE001
             failed = True
             print(f"  [error] {repo} sync error: {exc}", file=sys.stderr)
 
     if all_invs and args.cf_dist_id and not args.dry_run:
-        run([
+        result = run([
             "aws", "cloudfront", "create-invalidation",
             "--distribution-id", args.cf_dist_id,
+            "--query", "Invalidation.Id", "--output", "text",
             "--paths", *all_invs,
         ])
         print(f"\n[cf] invalidated {len(all_invs)} index paths on {args.cf_dist_id}")
+        if catalogs and not failed:
+            run(["aws", "cloudfront", "wait", "invalidation-completed",
+                 "--distribution-id", args.cf_dist_id, "--id", result.stdout.strip()])
+            for slug, releases in catalogs.items():
+                prune_old_data(args.bucket, args.cdn_host, slug, releases)
 
     return int(failed)
 
