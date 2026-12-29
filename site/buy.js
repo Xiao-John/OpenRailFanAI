@@ -5,7 +5,7 @@
   const messages = {
     empty: ['支付宝付款', '本次为真实支付。付款后请返回本页，复制并保存激活码。'],
     queued: ['订单已创建', '请保存订单号。轮到你时将自动显示付款码。'],
-    opening: ['正在创建订单', '请稍候，订单创建后会显示支付宝付款码。'],
+    opening: ['订单已创建', '请先保存订单号。正在获取支付宝付款码，本页会自动更新。'],
     pending: ['支付宝扫码付款', '请保存订单号，核对金额 ¥8.90 后付款。回到本页取码，换浏览器可凭订单号和密码查单。'],
     checking: ['正在核对付款', '本页会自动查询支付结果，请勿重复付款。'],
     review: ['付款码已过期', '请勿使用旧码付款。请先查询支付结果，仅在确认未付款时重新下单。'],
@@ -44,6 +44,7 @@
     if (data.state === 'empty' || (data.order && data.order !== order)) {
       order = data.state === 'empty' ? '' : data.order;
       orderExpiry = 0;
+      retryAt.refresh = 0;
       clearTimeout(expiryTimer);
       el('retention').textContent = '';
     }
@@ -73,7 +74,7 @@
         (data.state === 'delivered' && (typeof data.code !== 'string' || !data.code.trim()))) {
       data = {state: 'unavailable'};
     }
-    const ready = state === 'queued' && data.state === 'pending' && order === data.order;
+    const ready = state === 'queued' && ['opening', 'pending'].includes(data.state) && order === data.order;
     if (state !== data.state) {
       el('heading').textContent = messages[data.state][0];
       notice('feedback', '');
@@ -90,7 +91,7 @@
     const text = queued ? queueText : waiting ? '请勿使用旧码付款。正在等待最后的付款通知，本页会自动核对结果。'
       : pending && !qr && !link ? '无法显示付款码，请重新查询订单。' : messages[state][1];
     if (el('message').textContent !== text) el('message').textContent = text;
-    if (ready) notice('feedback', '已轮到你付款，请核对金额。', true);
+    if (ready) notice('feedback', state === 'opening' ? '已轮到你，正在准备付款。' : '已轮到你付款，请核对金额。', true);
     if (data.detail && data.detail !== text) notice('feedback', data.detail);
     el('qr').hidden = !qr;
     if (qr) {
@@ -103,15 +104,16 @@
     el('code').textContent = delivered ? data.code : '';
     el('create-form').hidden = waiting || !['empty', 'declined', 'review'].includes(state);
     el('pay').classList.toggle('btn', state !== 'review');
-    el('check').hidden = ['empty', 'delivered', 'declined', 'blocked', 'queued'].includes(state);
+    el('check').hidden = ['empty', 'delivered', 'declined', 'blocked', 'queued', 'opening'].includes(state);
     el('check').classList.toggle('btn', !pending || !link);
     const now = Date.now();
     const retry = now + Math.max(0, Number(data.retry_after) || 0) * 1000;
     if (retry > now) {
-      const action = queued ? 'refresh' : el('check').hidden ? 'create' : checking();
+      const action = queued || state === 'opening' ? 'refresh' : el('check').hidden ? 'create' : checking();
       retryAt[action] = Math.max(retryAt[action], retry);
     }
     pollAt = automatic.includes(state) ? now + 10000 : 0;
+    if (state === 'opening') pollAt = retry > now ? retry : now + 1000;
     if (waiting) pollAt = now + Math.min(10, data.create_after) * 1000;
     if (state === 'busy' || queued) pollAt = retry > now ? retry : now + 4000;
     qrExpiry = pending ? now + Math.max(0, Number(data.seconds) || 0) * 1000 : 0;
@@ -216,7 +218,7 @@
     try {
       const options = {cache: 'no-store', mode: 'same-origin', signal: controller.signal};
       if (action !== 'order') Object.assign(options, {
-        method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)
+        method: 'POST', headers: {'Content-Type': 'application/json', Prefer: 'respond-async'}, body: JSON.stringify(body)
       });
       const response = await fetch('/api/checkout/' + action, options);
       receive(action, response.ok, await response.json());

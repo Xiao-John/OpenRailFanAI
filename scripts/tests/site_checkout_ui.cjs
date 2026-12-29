@@ -44,6 +44,7 @@ async function setup(t) {
         assert.equal(url.search, '');
         assert.equal(req.method(), op === 'order' ? 'GET' : 'POST');
         if (op === 'order') assert.equal(req.postData(), null);
+        else assert.equal(req.headers().prefer, 'respond-async');
         if (op === 'refresh') assert.deepEqual(req.postDataJSON(), {});
         if (op === 'create') assert.deepEqual(req.postDataJSON(), { password: api.password });
         if (op === 'lookup') assert.deepEqual(req.postDataJSON(), { order, password: api.password });
@@ -204,6 +205,28 @@ test('expired payment controls disappear before the server replies', async t => 
   assert.equal(await page.getAttribute('#open-alipay', 'href'), null);
   assert.equal(await page.isVisible('#pay'), false);
   assert.deepEqual(api.calls, ['order']);
+});
+
+test('a receipt appears before a slow payment channel responds and refreshes without resubmitting',async t=>{
+  const {page,api}=await setup(t);
+  await freeze(page);
+  await page.goto(origin+'/buy');
+  await page.locator('#pay').waitFor();
+  api.current={state:'opening',order,expires_at,retry_after:1};
+  await enterPassword(page);
+  await page.locator('#receipt').waitFor();
+  assert.equal(await page.textContent('#order'),order);
+  assert.match(await page.textContent('#heading'),/订单已创建/);
+  assert.match(await page.textContent('#message'),/保存订单号/);
+  assert.equal(await page.isVisible('#copy-order'),true);
+  assert.equal(await page.isVisible('#pay'),false);
+  assert.equal(await page.isVisible('#qr'),false);
+  assert.equal(await page.isVisible('#check'),false);
+  api.current=pending;
+  await page.clock.runFor(1000);
+  await page.locator('#qr').waitFor();
+  assert.equal(await page.textContent('#order'),order);
+  assert.deepEqual(api.calls,['order','create','refresh']);
 });
 
 test('a queued buyer keeps a receipt and automatically receives the QR on their own order',async t=>{
