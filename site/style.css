@@ -107,7 +107,10 @@ button.link { margin: 0 12px }
 #buy em { color:#99edd1 }
 #buy .btn { background:var(--page); color:var(--green); min-height:44px; padding-inline:16px }
 #buy .btn:hover { background:#d0f3e7 }
-.group { display:flex; flex-wrap:wrap; align-items:center; gap:10px 24px; margin-top:22px }
+#buy .checkout { min-height:52px; padding-inline:20px; margin-bottom:24px; gap:18px; font-size:17px }
+#buy #copy-group { background:transparent; color:inherit; border-color:#80aaa1 }
+#buy #copy-group:hover { background:#20514a }
+.group { display:flex; flex-wrap:wrap; align-items:center; gap:10px 20px; margin-top:12px }
 .group span { font-weight:550 }
 .group strong { font-size:clamp(20px,2vw,27px); font-variant-numeric:tabular-nums; user-select:all; padding-inline:4px }
 #copy-state { min-height:22px; display:block; font-size:14px; margin-top:6px; color:#99edd1 }

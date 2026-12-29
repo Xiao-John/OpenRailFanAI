@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <meta name="theme-color" content="#fdfbf3">
+  <title>购买桌面专业版月卡 · RailFanAI</title>
+  <link rel="icon" href="/mark.svg">
+  <link rel="stylesheet" href="/style.css">
+  <link rel="stylesheet" href="/buy.css">
+  <script defer src="/buy.js"></script>
+</head>
+<body>
+  <header>
+    <div class="wrap bar">
+      <a class="brand" href="/"><img src="/mark.svg" width="45" height="36" alt="">RailFan<span>AI</span></a>
+      <a class="link" href="/#downloads">下载桌面版<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 15v4q0 1 1 1h14q1 0 1-1v-4"/></svg></a>
+    </div>
+  </header>
+  <main class="wrap">
+    <section class="plan" aria-labelledby="plan">
+      <div>
+        <h1 id="plan">桌面专业版月卡</h1>
+        <p class="amount"><span>¥</span>8.90</p>
+      </div>
+      <div class="terms">
+        <dl>
+          <div><dt>使用期限</dt><dd>首次激活起 30 天</dd></div>
+          <div><dt>可用设备</dt><dd>默认 2 台电脑，共用到期日</dd></div>
+          <div><dt>支持系统</dt><dd>macOS 和 Windows</dd></div>
+          <div><dt>续费方式</dt><dd>单次购买，不自动续费</dd></div>
+        </dl>
+        <p>首次打开 RailFanAI 时输入激活码，联网完成激活。月卡使用期间需连接第三方时间服务校时。</p>
+      </div>
+    </section>
+    <section id="payment" aria-label="购买与查单">
+      <div class="choices" role="group" aria-label="购买或查单">
+        <button id="show-purchase" aria-pressed="true" aria-controls="purchase">购买月卡</button>
+        <button id="show-lookup" aria-pressed="false" aria-controls="lookup-form">已有订单？查单</button>
+      </div>
+      <div id="purchase">
+        <div role="status">
+          <h2 id="heading">正在读取订单…</h2>
+          <p id="message"></p>
+        </div>
+        <noscript>请在浏览器中启用 JavaScript 后刷新本页，查看订单或购买月卡。</noscript>
+        <img id="qr" width="220" height="220" alt="使用支付宝扫码支付 ¥8.90" hidden>
+        <p id="timer" hidden></p>
+        <a id="open-alipay" class="btn" target="_blank" rel="noopener noreferrer" hidden>在手机上打开支付宝</a>
+        <output id="code" aria-label="月卡激活码" hidden></output>
+        <button id="copy" class="btn" hidden>复制激活码</button>
+        <button id="check" hidden>查询支付结果</button>
+        <form id="create-form" method="post" hidden>
+          <label for="password">设置查单密码</label>
+          <div class="password">
+            <input id="password" type="password" autocomplete="new-password" spellcheck="false" placeholder="8–64 个字符" aria-describedby="create-hint" required>
+            <button type="button" aria-controls="password" aria-pressed="false">显示</button>
+          </div>
+          <p id="create-hint">请记住密码。下单后 12 小时内，可用订单号和密码在其他浏览器取码。</p>
+          <button id="pay" class="btn" type="submit">创建 ¥8.90 支付宝订单</button>
+          <small>同一 IP 频繁下单会被暂时限制。</small>
+        </form>
+        <p id="feedback" role="status"></p>
+        <div id="receipt" hidden>
+          <div>订单号 <strong id="order"></strong><button class="link" id="copy-order">复制订单号</button></div>
+          <p id="retention"></p>
+        </div>
+      </div>
+      <form id="lookup-form" method="post" hidden>
+        <h2>查询订单</h2>
+        <p>订单自创建起保留 12 小时。请在此期间查询并保存激活码，月卡期限从首次激活起算。</p>
+        <label for="lookup-order">订单号</label>
+        <input id="lookup-order" autocomplete="off" spellcheck="false" autocapitalize="none" placeholder="输入下单时的订单号" required>
+        <label for="lookup-password">查单密码</label>
+        <div class="password">
+          <input id="lookup-password" type="password" autocomplete="current-password" spellcheck="false" placeholder="输入下单时设置的密码" required>
+          <button type="button" aria-controls="lookup-password" aria-pressed="false">显示</button>
+        </div>
+        <button id="lookup-submit" class="btn" type="submit">查询订单</button>
+        <p role="status" id="lookup-message"></p>
+      </form>
+    </section>
+  </main>
+  <footer>
+    <div class="wrap">
+      <div>购买与售后 · QQ 群 <strong id="qq">2160088434</strong>
+        <button id="copy-group" class="link">复制群号</button>
+      </div>
+      <span id="copy-state" role="status"></span>
+      <a href="/#buy">返回购买与激活</a>
+    </div>
+  </footer>
+</body>
+</html>
