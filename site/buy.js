@@ -5,7 +5,7 @@
   const messages = {
     empty: ['支付宝付款', '本次为真实支付。付款后请返回本页，复制并保存激活码。'],
     opening: ['正在创建订单', '请稍候，订单创建后会显示支付宝付款码。'],
-    pending: ['支付宝扫码付款', '请核对金额 ¥8.90。付款后请回到本页取码，换浏览器可凭订单号和密码查单。'],
+    pending: ['支付宝扫码付款', '请保存订单号，核对金额 ¥8.90 后付款。回到本页取码，换浏览器可凭订单号和密码查单。'],
     checking: ['正在核对付款', '本页会自动查询支付结果，请勿重复付款。'],
     review: ['付款码已过期', '请勿使用旧码付款。请先查询支付结果，仅在确认未付款时重新下单。'],
     settled: ['已收到付款', '正在生成激活码，请稍候。本页会自动更新。'],
@@ -22,7 +22,7 @@
   });
   // Rate limits apply to one operation. A blocked creation must not prevent order recovery.
   const retryAt = {create:0, lookup:0, order:0, refresh:0};
-  let state, order = '', inflight, pollAt = 0, qrExpiry = 0, timer;
+  let state, order = '', inflight, pollAt = 0, qrExpiry = 0, timer, orderExpiry = 0, expiryTimer;
   const checking = () => state !== 'busy' && (order || automatic.includes(state)) ? 'refresh' : 'order';
 
   function alipayLink(value) {
@@ -41,7 +41,9 @@
 
   function showReceipt(data) {
     if (data.state === 'empty' || (data.order && data.order !== order)) {
-      order = data.order || '';
+      order = data.state === 'empty' ? '' : data.order;
+      orderExpiry = 0;
+      clearTimeout(expiryTimer);
       el('retention').textContent = '';
     }
     el('receipt').hidden = !order;
@@ -49,6 +51,11 @@
     el('show-purchase').textContent = order ? '当前订单' : '购买月卡';
     if (order && (data.expires_at || !el('retention').textContent)) {
       const expiry = Number(data.expires_at) * 1000;
+      if (expiry > Date.now() && Number.isFinite(expiry)) {
+        clearTimeout(expiryTimer);
+        orderExpiry = Math.min(expiry, Date.now() + 12 * 3600000);
+        expiryTimer = setTimeout(tick, orderExpiry - Date.now());
+      }
       const when = Number.isFinite(expiry) ? deadline.format(expiry) + '（北京时间）前' : '此期间';
       el('retention').textContent = '订单自创建起保留 12 小时，请在' + when + '保存激活码。月卡期限从首次激活起算。';
     }
@@ -101,6 +108,10 @@
   function tick() {
     clearTimeout(timer);
     const now = Date.now();
+    if (orderExpiry && now >= orderExpiry) {
+      render({state: 'empty'});
+      notice('feedback', '订单已超过 12 小时，本页已清除订单和激活码。');
+    }
     if (qrExpiry) {
       const left = Math.ceil((qrExpiry - now) / 1000);
       if (left <= 0) {
@@ -156,7 +167,9 @@
     const target = lookup ? 'lookup-message' : 'feedback';
     if (['limited', 'invalid', 'missing'].includes(data.state)) {
       if (data.state === 'limited') retryAt[action] = Date.now() + (Number(data.retry_after) || 10) * 1000;
-      if (!state || (!lookup && data.state === 'missing')) render({state: 'unavailable'});
+      if (!state || (!lookup && data.state === 'missing') || (data.state === 'invalid' && action !== 'create' && !lookup)) {
+        render({state: 'unavailable'});
+      }
       notice(target, data.state === 'missing' ? missing : data.detail || '请稍后重试。');
       return;
     }
@@ -244,7 +257,14 @@
     notice('feedback', '付款码加载失败，请重新查询订单。');
   };
   document.addEventListener('visibilitychange', tick);
-  window.addEventListener('pageshow', tick);
-  window.addEventListener('pagehide', resetForms);
+  window.addEventListener('pageshow', event => {
+    if (event.persisted) update('order');
+    else tick();
+  });
+  window.addEventListener('pagehide', () => {
+    resetForms();
+    el('code').textContent = '';
+    el('code').hidden = el('copy').hidden = true;
+  });
   update('order');
 })();
