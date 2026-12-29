@@ -3,8 +3,8 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
-  <title>RailFanAI · 铁路迷的 AI 出行助手</title>
-  <meta name="description" content="用 OpenRailFanAI 查车次、余票和担当车组，对比线路里程，发现沿线摄影机位。在线查询 12306 历史正晚点，下载 Android 应用与离线铁路数据。">
+  <title>RailFanAI Pro · 铁路数据分析工作台</title>
+  <meta name="description" content="RailFanAI Pro 桌面专业版，在 macOS 和 Windows 查看列车运行图、对比换乘方案和票价，用 Copilot 编排铁路快捷指令。加入 QQ 群 2160088434 联系管理员购买。另有免费 Android 版和正晚点查询。">
   <meta name="theme-color" content="#fcfaf3">
   <link rel="icon" href="/mark.svg">
   <link rel="stylesheet" href="/style.css">
@@ -15,25 +15,20 @@
     <symbol id="download" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 15v4q0 1 1 1h14q1 0 1-1v-4"/></symbol>
     <symbol id="arrow" viewBox="0 0 24 24"><path d="M5 12h14m-6-6 6 6-6 6"/></symbol>
     <symbol id="search" viewBox="0 0 24 24"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></symbol>
-    <symbol id="train" viewBox="0 0 32 32"><rect x="6" y="3" width="20" height="22" rx="5"/><path d="M6 9h20M6 17h20M16 9v8M11 25l-4 5m14-5 4 5M10 28h12"/><path stroke-width="3" d="M11 21h.1M21 21h.1"/></symbol>
-    <symbol id="route" viewBox="0 0 32 32"><path d="M10 26h12a5 5 0 1 0 0-10H10A5 5 0 0 1 10 6h4M27 8q0 4-5 9-5-5-5-9a5 5 0 1 1 10 0Z"/><circle cx="6" cy="26" r="3"/><path stroke-width="3" d="M22 8h.1"/></symbol>
-    <symbol id="camera" viewBox="0 0 32 32"><path d="M3 11q0-3 3-3h4l2-4h8l2 4h4q3 0 3 3v13q0 3-3 3H6q-3 0-3-3Z"/><circle cx="16" cy="17" r="6"/><path d="M24 12h1"/></symbol>
-    <symbol id="time" viewBox="0 0 32 32"><path d="M4 15a12 12 0 1 1 3 10M3 9l1 7 7-2M17 9v8l5 3M2 21h6"/></symbol>
+    <symbol id="copy" viewBox="0 0 24 24"><rect x="8" y="8" width="13" height="13" rx="2"/><path d="M16 5V4a1 1 0 0 0-1-1H5a2 2 0 0 0-2 2v10a1 1 0 0 0 1 1h1"/></symbol>
   </svg>
   <header>
     <div class="wrap bar">
       <a class="brand" href="#home"><img src="/mark.svg" width="45" height="36" alt="">RailFan<span>AI</span></a>
       <nav id="nav" aria-label="主导航">
-        <a href="#home" aria-current="location">首页</a>
-        <a href="#features">产品功能</a>
+        <a href="#home" aria-current="location">专业版</a>
+        <a href="#features">功能实览</a>
+        <a href="#buy">购买与激活</a>
+        <a href="#free">免费版</a>
         <a href="#delays">正晚点查询</a>
-        <a href="#downloads">下载中心</a>
         <a href="#data">数据资源</a>
       </nav>
-      <a class="github" href="https://github.com/Xiao-John/OpenRailFanAI">
-        <svg viewBox="0 0 24 24" aria-hidden="true" fill="currentColor"><path d="M12 1a11 11 0 0 0-3.48 21.44c.55.1.75-.24.75-.53v-2.08c-3.06.67-3.7-1.3-3.7-1.3-.5-1.27-1.22-1.6-1.22-1.6-1-.69.08-.67.08-.67 1.1.08 1.69 1.14 1.69 1.14.98 1.68 2.57 1.2 3.2.92.1-.71.38-1.2.7-1.47-2.45-.28-5.02-1.22-5.02-5.44 0-1.2.43-2.18 1.13-2.95-.11-.28-.49-1.4.11-2.91 0 0 .93-.3 3.03 1.13a10.6 10.6 0 0 1 5.51 0c2.1-1.43 3.03-1.13 3.03-1.13.6 1.51.22 2.63.11 2.91a4.25 4.25 0 0 1 1.13 2.95c0 4.23-2.58 5.16-5.03 5.43.4.35.75 1.02.75 2.06v3c0 .3.2.64.76.54A11 11 0 0 0 12 1Z"/></svg>
-        GitHub <svg class="icon"><use href="#arrow"/></svg>
-      </a>
+      <a class="btn top-download" href="#downloads"><svg class="icon" aria-hidden="true"><use href="#download"/></svg>下载 Pro</a>
       <button id="menu" aria-label="导航菜单" aria-controls="nav" aria-expanded="false"><svg class="icon"><path d="M2 5h16M2 10h16M2 15h16"/></svg></button>
     </div>
   </header>
@@ -41,52 +36,83 @@
     <section class="hero">
       <img src="/landscape.svg" alt="" fetchpriority="high">
       <div class="wrap">
-        <div class="eyebrow">OpenRailFanAI <span id="version"></span></div>
-        <h1>铁路迷的<br><em>AI</em> 出行助手</h1>
-        <p>一句话查车次、余票和担当车组，<br>对比线路里程，发现沿线拍摄机位。</p>
+        <div class="eyebrow">桌面专业版 <span id="version"></span></div>
+        <h1>RailFanAI <em>Pro</em></h1>
+        <p class="tagline">铁路数据分析工作台</p>
+        <p>沿着运行图追踪列车，比较换乘余量与票价。<br>让 Copilot 把常用查询写成快捷指令。</p>
+        <p class="price"><strong>¥8.90</strong> / 月 <span>人民币</span></p>
         <div class="actions">
-          <a class="btn" href="#downloads"><svg class="icon"><use href="#download"/></svg>下载应用</a>
-          <a class="btn secondary" href="#delays">查正晚点<svg class="icon"><use href="#arrow"/></svg></a>
+          <a class="btn" href="#buy">购买 Pro<svg class="icon" aria-hidden="true"><use href="#arrow"/></svg></a>
+          <a class="btn secondary" href="#downloads">下载安装包</a>
         </div>
+        <small>macOS · Apple Silicon　/　Windows · x64</small>
       </div>
     </section>
     <section id="features" class="wrap">
-      <div class="choices" aria-label="探索产品功能">
-        <button aria-pressed="true" aria-controls="trains"><svg class="icon"><use href="#train"/></svg><span>列车查询<small>时刻、余票与担当车组</small></span></button>
-        <button aria-pressed="false" aria-controls="routes"><svg class="icon"><use href="#route"/></svg><span>径路对比<small>线路走向与里程差异</small></span></button>
-        <button aria-pressed="false" aria-controls="photos"><svg class="icon"><use href="#camera"/></svg><span>沿线机位<small>按途经车站找拍摄点</small></span></button>
-        <a href="#delays"><svg class="icon"><use href="#time"/></svg><span>正晚点分析<small>车次与车站历史实绩</small></span></a>
+      <h2>探索 Pro 工作台</h2>
+      <div class="choices" role="group" aria-label="选择专业版功能">
+          <button aria-pressed="true" aria-controls="atlas" aria-label="区段图集"><span class="wide">区段图集</span><span class="brief">图集</span></button>
+          <button aria-pressed="false" aria-controls="transfer" aria-label="换乘试算"><span class="wide">换乘试算</span><span class="brief">换乘</span></button>
+          <button aria-pressed="false" aria-controls="fares" aria-label="票价分析"><span class="wide">票价分析</span><span class="brief">票价</span></button>
+          <button aria-pressed="false" aria-controls="copilot">Copilot</button>
+          <button aria-pressed="false" aria-controls="shortcuts" aria-label="快捷指令"><span class="wide">快捷指令</span><span class="brief">指令</span></button>
       </div>
-      <article class="scene" id="trains">
-        <div><div class="eyebrow">列车查询</div><h2>今天的 G1，<br>由哪组动车担当？</h2>
-          <p>像和车友聊天一样提问。查过时刻表，接着问沿途停站、实时余票或担当记录，助手会记住你正在聊的车次。</p>
-          <a href="#downloads" class="link">体验 OpenRailFanAI <svg class="icon"><use href="#arrow"/></svg></a></div>
-        <div class="illustration">
-          <div class="ticket">
-            <div class="ticket-head"><strong>G1</strong><span>车次查询示例</span></div>
-            <div class="journey">北京南<span>京沪高铁</span>上海虹桥</div>
-            <div class="ticket-bottom">列车时刻　/　经停站　/　担当记录<i></i></div>
+      <div class="screens">
+        <figure id="atlas">
+          <figcaption>在地图上选中一趟车，对照运行图和沿途停站，查看它何时经过哪座车站。</figcaption>
+          <a href="/pro/atlas.webp" target="_blank" rel="noopener" aria-label="查看区段图集原图"><img src="/pro/atlas.webp" alt="杭州东至上海虹桥区段，G1632 次的线路、运行图与到发时刻" loading="lazy" decoding="async"></a>
+        </figure>
+        <figure id="transfer" hidden>
+          <figcaption>设置中转站和最短换乘时间，比较能到达的车站、到达时刻和换乘余量。</figcaption>
+          <a href="/pro/transfer.webp" target="_blank" rel="noopener" aria-label="查看换乘试算原图"><img src="/pro/transfer.webp" alt="从帽儿山西经哈尔滨换乘的可达车站与用时对比" loading="lazy" decoding="async"></a>
+        </figure>
+        <figure id="fares" hidden>
+          <figcaption>查询在线报价，或调出历史样本。按席别、预算和发车时段筛选，找出票价和历时都占优的方案。</figcaption>
+          <a href="/pro/fares.webp" target="_blank" rel="noopener" aria-label="查看票价分析原图"><img src="/pro/fares.webp" alt="票价记录与区间用时对照，报价不代表有余票" loading="lazy" decoding="async"></a>
+        </figure>
+        <figure id="copilot" hidden>
+          <figcaption>接入自己的模型，围绕当前车次和区间追问。选中项目工作区后，还能让助手读写项目文件。</figcaption>
+          <a href="/pro/copilot.webp" target="_blank" rel="noopener" aria-label="查看Copilot原图"><img src="/pro/copilot.webp" alt="Windows 版票价表与右侧 Copilot 对话区" loading="lazy" decoding="async"></a>
+        </figure>
+        <figure id="shortcuts" hidden>
+          <figcaption>把时段、预算、排序存成一条 .rfa 指令，下次换个区间就能重跑。也可以请 Copilot 编写和校验。</figcaption>
+          <a href="/pro/shortcuts.webp" target="_blank" rel="noopener" aria-label="查看快捷指令原图"><img src="/pro/shortcuts.webp" alt="快捷指令编辑器的步骤、筛选条件和每一步的剩余记录数" loading="lazy" decoding="async"></a>
+        </figure>
+      </div>
+    </section>
+    <section id="buy">
+      <div class="wrap purchase">
+        <div>
+          <div class="eyebrow">购买与激活</div>
+          <h2>获取 RailFanAI Pro</h2>
+          <p>在 QQ 中搜索群号并加入，联系管理员购买激活码。</p>
+          <div class="group"><span>QQ 群 <strong id="qq">2160088434</strong></span>
+            <button class="btn" id="copy-group"><svg class="icon" aria-hidden="true"><use href="#copy"/></svg><span>复制群号</span></button>
           </div>
+          <span id="copy-state" role="status"></span>
         </div>
-      </article>
-      <article class="scene" id="routes" hidden>
-        <div><div class="eyebrow">径路对比</div><h2>从北京到上海，<br>还能怎么走？</h2>
-          <p>选好起终点，指定途经站或线路。用同一套轨网对比里程，看清哪些区段共线，又在哪里分开。</p>
-          <a class="link" href="#downloads">下载后试试「京沪三方案」<svg class="icon"><use href="#arrow"/></svg></a></div>
-        <div class="illustration">
-          <svg viewBox="0 0 430 210" class="diagram" role="img" aria-label="京沪径路对比示意">
-            <g fill="none" stroke-width="6" stroke-linecap="round"><path stroke="#08695d" d="M42 105H380"/><path stroke="#df6439" d="M95 105q22 0 47-38t40-35h70q22 0 46 37t46 36"/><path stroke="#d3a34a" d="M95 105q22 0 47 38t40 35h70q22 0 46-37t46-36"/></g>
-            <g fill="#fff" stroke="#204844" stroke-width="3"><circle cx="42" cy="105" r="8"/><circle cx="380" cy="105" r="8"/><circle cx="212" cy="32" r="6"/><circle cx="212" cy="105" r="6"/><circle cx="212" cy="178" r="6"/></g>
-            <g text-anchor="middle" font-size="15" fill="currentColor"><text x="42" y="81">北京南</text><text x="380" y="81">上海虹桥</text><text x="212" y="16">经南京南</text><text x="212" y="86">最短径路</text><text x="212" y="206">京沪高铁</text></g>
-          </svg>
+        <div class="terms">
+          <h3>月度会员 <em>¥8.90 / 月</em></h3><p>从首次激活起算。使用时需连接第三方时间服务校时。</p>
+          <h3>买断会员 <small>价格请咨询群管理员</small></h3><p>首次联网激活后，可离线使用当前 0.x 大版本。</p>
         </div>
-      </article>
-      <article class="scene" id="photos" hidden>
-        <div><div class="eyebrow">沿线机位</div><h2>沿着铁路线，<br>找下一个取景地。</h2>
-          <p>在径路图上选择「探索沿线机位」，按车站顺序翻看拍摄资料、发布日期和原文。换一条线路，就能重新匹配沿途机位。</p>
-          <a class="link" href="#downloads">探索沿线机位 <svg class="icon"><use href="#arrow"/></svg></a></div>
-        <div class="illustration photo" role="img" aria-label="高铁驶过山谷的取景示意"><div></div></div>
-      </article>
+      </div>
+    </section>
+    <section class="wrap" id="downloads">
+      <h2>下载 RailFanAI Pro</h2>
+      <p>首次打开时输入激活码，联网完成激活。同一设备和系统账户升级 0.x 版本时沿用原授权。</p>
+      <div id="desktop" aria-live="polite">正在获取安装包…</div>
+    </section>
+    <section id="free" class="wrap">
+      <div>
+        <div class="eyebrow">Android 免费版 <span id="open-version"></span></div>
+        <h2>OpenRailFanAI</h2>
+        <p>随身查车次、余票和担当车组，对比线路里程，探索沿线拍摄机位。AI 对话需自行配置模型和 API Key。</p>
+        <div class="sources">
+          <a href="https://github.com/Xiao-John/OpenRailFanAI">GitHub 源码</a>
+          <a href="https://github.com/Xiao-John/OpenRailFanAI/blob/main/docs/run.md">Python 与 WebUI 运行指南</a>
+        </div>
+      </div>
+      <div id="android" aria-live="polite">正在获取安装包…</div>
     </section>
     <section id="delays">
       <div class="wrap">
@@ -104,22 +130,6 @@
           <div class="scroll"><table><thead><tr><th>车次</th><th>停站样本</th><th>准点率</th><th>平均晚点</th><th>P90 晚点</th><th>最大晚点</th></tr></thead><tbody></tbody></table></div>
         </details>
         <small>按停站样本统计，提前或准点计入准点率。P90 表示 90% 的样本晚点不超过该时长。</small>
-      </div>
-    </section>
-    <section class="wrap" id="downloads">
-      <div class="eyebrow">下载中心</div><h2>选择你的铁路助手</h2>
-      <div class="products">
-        <article>
-          <small>Android · 开源免费</small><h3>OpenRailFanAI</h3>
-          <p>随身查车次、余票和车组，随时探索沿线机位。使用 AI 对话前，请在设置中配置模型和 API Key。</p>
-          <div id="android" aria-live="polite">正在获取安装包…</div>
-          <a href="https://github.com/Xiao-John/OpenRailFanAI/blob/main/docs/run.md" class="link">Python 3.12 与 WebUI 运行指南 <svg class="icon"><use href="#arrow"/></svg></a>
-        </article>
-        <article>
-          <small>macOS · Windows · 桌面专业版</small><h3>RailFanAI <em>Pro</em></h3>
-          <p>在大屏上探索全国轨网，分析换乘时间与首程晚点风险。首次启动时用管理员发放的激活码联网激活。限时会员从首次激活起算，使用时需联网校时。买断会员可离线使用当前大版本。</p>
-          <div id="desktop" aria-live="polite">正在获取安装包…</div>
-        </article>
       </div>
     </section>
     <section class="wrap" id="data">

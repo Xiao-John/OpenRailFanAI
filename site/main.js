@@ -30,7 +30,7 @@ document.addEventListener('keydown', event => {
   }
 });
 
-const navLinks = [...$$('#nav a')];
+const navLinks = [...$$('#nav a'), $('.top-download')].sort((a,b) => $(a.hash).offsetTop - $(b.hash).offsetTop);
 function highlightSection() {
   const atEnd = window.scrollY + window.innerHeight >= document.documentElement.scrollHeight - 2;
   const active = atEnd ? navLinks.at(-1) :
@@ -42,6 +42,21 @@ function highlightSection() {
 }
 window.addEventListener('scroll', highlightSection, {passive: true});
 highlightSection();
+
+$('#copy-group').onclick = async () => {
+  const number = $('#qq');
+  try {
+    await navigator.clipboard.writeText(number.textContent);
+    $('#copy-state').textContent = '已复制群号，打开 QQ 搜索即可加群。';
+  } catch {
+    const range = document.createRange();
+    range.selectNodeContents(number);
+    const selection = getSelection();
+    selection.removeAllRanges();
+    selection.addRange(range);
+    $('#copy-state').textContent = '已选中群号，请手动复制。';
+  }
+};
 
 const choices = $$('.choices button');
 for (const button of choices) {
@@ -109,7 +124,8 @@ function renderProduct(id, slug, releases, pattern, label) {
   details.append(element('summary', '更多版本、下载线路与文件校验'), files(slug, versions));
   const meta = [latest.tag_name, size(asset.size), latest.published_at?.slice(0,10)].filter(Boolean);
   $(id).replaceChildren(primary, element('div', meta.join(' · '), 'meta'), details);
-  if (id === '#android') $('#version').textContent = latest.tag_name;
+  if (id === '#android') $('#open-version').textContent = latest.tag_name;
+  else if (!$('#version').textContent) $('#version').textContent = latest.tag_name;
 }
 
 async function loadReleases(slug) {
@@ -125,6 +141,7 @@ async function loadReleases(slug) {
       $('#dict').replaceChildren(data?.assets.length ? files(slug, [data]) : '暂无离线词典');
       renderProduct('#android', slug, releases.filter(r => r.tag_name.startsWith('v')), /\.apk$/i, '下载 Android 安装包');
     } else {
+      $('#version').textContent = '';
       const platforms = [
         ['macos', 'macOS', /(?:macos.*\.zip|\.dmg|\.pkg)$/i, 'macOS 14 及以上 · Apple Silicon · 本地签名，未经 Apple 公证'],
         ['windows', 'Windows', /(?:windows.*\.zip|\.exe|\.msi)$/i, 'Windows x64 · 请完整解压后运行 · 交叉构建，待真机验证'],
@@ -137,9 +154,7 @@ async function loadReleases(slug) {
         slot.id = id;
         container.append(slot);
         renderProduct('#' + id, slug, matching, pattern, '下载 ' + name + ' 安装包');
-        if (matching.find(r => r.assets.length).tag_name === 'v0.2.0') {
-          slot.querySelector('.meta').after(element('div', note, 'meta'));
-        }
+        slot.querySelector('.meta').after(element('div', note, 'meta'));
       }
       if (!container.children.length) container.textContent = '暂无公开的桌面版安装包';
     }
