@@ -3,6 +3,7 @@
   "name": "railfanai",
   "compatibility_date": "2026-12-22",
   "pages_build_output_dir": ".",
+  "services": [{"binding": "CHECKOUT", "service": "railfanai-checkout"}],
   "r2_buckets": [
     {
       "binding": "RELEASES_BUCKET",

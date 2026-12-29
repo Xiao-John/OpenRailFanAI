@@ -332,6 +332,28 @@ async function handleDelays(request, pathname) {
 export default {
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
+    if (url.pathname.startsWith("/api/checkout/")) {
+      // Bind directly to a private Worker. Only the canonical production hostname
+      // may reach the merchant, and only Cloudflare supplies the client address.
+      if (url.origin !== "https://railfanai.pages.dev" || !env.CHECKOUT) {
+        return Response.json({state:"unavailable"}, {status:503,headers:{"cache-control":"no-store"}});
+      }
+      try {
+        return await env.CHECKOUT.fetch(request);
+      } catch {
+        return Response.json({state:"unavailable"}, {status:503,headers:{"cache-control":"no-store"}});
+      }
+    }
+    if (url.pathname === "/buy" || url.pathname === "/buy.html" || url.pathname === "/buy/") {
+      const asset=await env.ASSETS.fetch(request);
+      const res=new Response(asset.body,asset);
+      res.headers.set("Cache-Control","no-store");
+      res.headers.set("Content-Security-Policy",
+        "default-src 'self'; img-src 'self' data:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'");
+      res.headers.set("Referrer-Policy","no-referrer");
+      res.headers.set("X-Content-Type-Options","nosniff");
+      return res;
+    }
     if (url.pathname.startsWith("/releases/chinese-railway-gtfs/")) {
       return handleGtfs(request, url, env, ctx);
     }

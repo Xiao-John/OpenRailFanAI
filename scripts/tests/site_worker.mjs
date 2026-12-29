@@ -312,3 +312,32 @@ test('fallback and invalid-date data never trigger background deletion', async t
   assert.equal(check.list.mock.callCount(),0);
   assert.equal(check.remove.mock.callCount(),0);
 });
+
+test('checkout routes use the private binding only on production, with original IP and request intact', async t => {
+  const origin='https://railfanai.pages.dev';
+  const api='/api/checkout/create';
+  const request=new Request(origin+api,{method:"POST",headers:{"cf-connecting-ip":"192.0.2.2",origin},body:"{}"});
+  const service=t.mock.fn(r=>{
+    assert.equal(r,request);
+    assert.equal(r.headers.get("cf-connecting-ip"),"192.0.2.2");
+    return Response.json({state:"empty"},{headers:{"cache-control":"no-store"}});
+  });
+  const env={CHECKOUT:{fetch:service}};
+  const response=await worker.fetch(request,env,{});
+  assert.equal((await response.json()).state,"empty");
+  const preview=await worker.fetch(new Request('https://preview.railfanai.pages.dev'+api),env,{});
+  assert.equal(preview.status,503);
+  assert.equal(service.mock.callCount(),1);
+  const missing=await worker.fetch(request,{},{});
+  assert.equal(missing.status,503);
+  assert.match(missing.headers.get('cache-control'),/no-store/);
+});
+
+test('checkout pages have a self-only content policy, no-referrer and no-store', async () => {
+  const response=await worker.fetch(new Request("https://railfanai.pages.dev/buy"),
+    {ASSETS:{fetch:()=>new Response("shop")}}, {});
+  assert.match(response.headers.get('content-security-policy'),/frame-ancestors 'none'/);
+  assert.equal(response.headers.get('referrer-policy'),'no-referrer');
+  assert.equal(response.headers.get('cache-control'),'no-store');
+  assert.equal(await response.text(),"shop");
+});
