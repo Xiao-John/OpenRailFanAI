@@ -26,7 +26,6 @@ from pathlib import Path
 DEFAULT_BUCKET = os.environ.get("RAILFANAI_S3_BUCKET", "railfanai-data-694913395199-apse2")
 DEFAULT_CF_DIST = os.environ.get("RAILFANAI_CF_DIST_ID", "E3N1PPII4I4FPU")
 DEFAULT_CDN_HOST = os.environ.get("ORFA_CDN_HOST", "d3ozxrdoeaixxv.cloudfront.net")
-DEFAULT_CF_PAGES_HOST = os.environ.get("ORFA_CF_PAGES_HOST", "railfanai.pages.dev")
 DEFAULT_R2_BUCKET = os.environ.get("RAILFANAI_R2_BUCKET", "railfanai-releases")
 DEFAULT_R2_ENDPOINT = os.environ.get("RAILFANAI_R2_ENDPOINT", "https://a11a0179e3ff27146564df84ba2e1fad.r2.cloudflarestorage.com")
 
@@ -236,16 +235,8 @@ def sync_repo(repo: str, *, bucket: str, cdn_host: str, limit: int, dry_run: boo
                              f"s3://{DEFAULT_R2_BUCKET}/{r2_key}", *metadata], capture=False)
                         print(f"  [r2]   r2://{DEFAULT_R2_BUCKET}/{r2_key}")
                     local_file.unlink(missing_ok=True)
-                    if use_r2 and DEFAULT_CF_PAGES_HOST and not r2_profile:
-                        warm_url = f"https://{DEFAULT_CF_PAGES_HOST}/{r2_key}"
-                        try:
-                            req = urllib.request.Request(warm_url, headers={"User-Agent": "OpenRailFanAI-r2-warm"})
-                            with urllib.request.urlopen(req, timeout=180) as wr:
-                                while wr.read(1024 * 1024):
-                                    pass
-                                print(f"  [r2]   hydrated via CF Pages ({wr.headers.get('X-Mirror-Source', 'ok')})")
-                        except OSError as exc:
-                            print(f"  [warn] R2 warm skipped for {name}: {exc}", file=sys.stderr)
+                    # Without direct R2 credentials the first GET warms R2 once the
+                    # new catalog is published. Earlier requests still see the old window.
 
                 asset_entry = {
                     "id": aid,

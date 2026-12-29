@@ -52,17 +52,122 @@ test('desktop mirror serves only its data manifest and versioned update file req
   assert.equal(upstream.mock.callCount(),1);
 });
 
-test('versioned setup and checksum files still use R2', async t => {
-  const get = t.mock.fn(async () => ({
+// Each case begins with a fresh Worker isolate and an independent catalog cache.
+async function freshWorker(id) {
+  return (await import('data:text/javascript;base64,'+source.toString('base64')+'#'+id)).default;
+}
+
+const mirror = 'https://d3ozxrdoeaixxv.cloudfront.net/releases/';
+const request = (path, method='GET') => new Request('https://railfanai.pages.dev/releases/'+path,{method});
+const app = (tag_name, ...names) => ({tag_name, assets:names.map(name=>({name}))});
+
+function bucket(t) {
+  const read = t.mock.fn(async () => ({
     writeHttpMetadata() {}, size:4, httpEtag:'"123"', body:'file'
   }));
-  for (const suffix of ['.dmg','.zip.sha256','-Setup.exe']) {
-    const key = 'releases/railfanai/v0.2.3/RailFanAI'+suffix;
-    const result = await worker.fetch(new Request('https://railfanai.pages.dev/'+key), {RELEASES_BUCKET:{get}}, {});
-    assert.equal(get.mock.calls.at(-1).arguments[0],key);
-    assert.equal(await result.text(),'file');
-    assert.equal(result.headers.get('x-mirror-source'),'cloudflare-r2');
+  return {get:read, head:read, put:t.mock.fn()};
+}
+
+test('stable desktop tags gate R2, CloudFront and the JSON endpoints for GET and HEAD', async t => {
+  const instance = await freshWorker('desktop');
+  const names = ['macOS-arm64.dmg','macOS-arm64.zip.sha256','Windows-x64-Setup.exe','Windows-x64.zip'];
+  const file = (tag, name) => 'RailFanAI-'+tag.slice(1)+'-Pro-'+name;
+  const build = tag => app(tag,...names.map(name => file(tag,name)));
+  const rows = [build('v0.2.0'), build('v0.2.2'), build('v0.2.3'),
+    {...build('v0.2.5'),draft:true}, {...build('v0.2.4'),prerelease:true}, build('v0.3.0-rc1')];
+  const cf = t.mock.method(globalThis,'fetch',async url=>{
+    assert.equal(url,mirror+'railfanai/releases.json');
+    return Response.json(rows);
+  });
+  const r2 = bucket(t);
+  const call = (path,method) => instance.fetch(request('railfanai/'+path,method),{RELEASES_BUCKET:r2},{});
+  const index = await (await call('releases.json')).json();
+  assert.deepEqual(index.map(r=>r.tag_name),['v0.2.3','v0.2.2']);
+  assert.equal((await (await call('latest.json')).json()).tag_name,'v0.2.3');
+  assert.equal(await (await call('releases.json','HEAD')).text(),'');
+  for(const method of ['GET','HEAD']) {
+    assert.equal((await call('v0.2.0/'+file('v0.2.0',names[0]),method)).status,404);
+    assert.equal((await call('v0.2.3/unlisted.exe',method)).status,404);
+    assert.equal((await call('v0.2.4-rc1/preview.exe',method)).status,404);
+    for(const tag of ['v0.2.3','v0.2.2']) {
+      for (const name of names) {
+        const result = await call(tag+'/'+file(tag,name),method);
+        assert.equal(result.status,200);
+        assert.equal(result.headers.get('x-mirror-source'),'cloudflare-r2');
+        assert.equal(await result.text(),method==='HEAD'?'':'file');
+      }
+    }
   }
+  assert.equal(r2.get.mock.callCount(),16);
+  assert.equal(cf.mock.callCount(),1);
+});
+
+test('Android app and dictionary rotate independently before any R2 or GitHub access', async t => {
+  const instance = await freshWorker('android');
+  const rows = [app('data-20261222-2','dict.db.gz'), app('v2.2.8','old.apk'),
+    app('v2.2.9','previous.apk'), app('data-20261222-10','dict.db.gz','dict.db.gz.sha256','manifest.json'),
+    app('v2.2.10','latest.apk'), {...app('v2.2.11','next.apk'),prerelease:true}];
+  const cf = t.mock.method(globalThis,'fetch',async url=>{
+    assert.equal(url,mirror+'openrailfanai/releases.json');
+    return Response.json(rows);
+  });
+  const r2=bucket(t);
+  const call = (path,method) => instance.fetch(request('openrailfanai/'+path,method),{RELEASES_BUCKET:r2},{});
+  const index = await (await call('releases.json')).json();
+  assert.deepEqual(index.map(r=>r.tag_name),['v2.2.10','v2.2.9','data-20261222-10']);
+  assert.equal((await (await call('latest.json')).json()).tag_name,'v2.2.10');
+  for(const method of ['GET','HEAD']) {
+    for(const path of ['v2.2.8/old.apk','data-20261222-2/dict.db.gz']) {
+      assert.equal((await call(path,method)).status,404);
+    }
+    for(const path of ['v2.2.10/latest.apk','v2.2.9/previous.apk','data-20261222-10/dict.db.gz',
+      'data-20261222-10/dict.db.gz.sha256','data-20261222-10/manifest.json']) {
+      assert.equal((await call(path,method)).status,200);
+    }
+  }
+  assert.equal(cf.mock.callCount(),1);
+  assert.equal(r2.get.mock.callCount(),10);
+});
+
+test('a newly published version refreshes a warm cache and retires the old download', async t => {
+  const instance = await freshWorker('rollover');
+  const rows=[app('v0.2.2','current.zip'),app('v0.2.0','old.zip')];
+  const cf=t.mock.method(globalThis,'fetch',async()=>Response.json(rows));
+  const r2=bucket(t);
+  const get = path => instance.fetch(request('railfanai/'+path),{RELEASES_BUCKET:r2},{});
+  assert.equal((await get('v0.2.0/old.zip')).status,200);
+  rows.unshift(app('v0.2.3','new.dmg'));
+  assert.equal((await get('v0.2.3/new.dmg')).status,200);
+  assert.equal((await get('v0.2.0/old.zip')).status,404);
+  assert.equal((await get('v0.2.2/current.zip')).status,200);
+  assert.equal(cf.mock.callCount(),2);
+});
+
+test('manifest failure uses latest.json and a prior good window, never unrestricted historical R2', async t => {
+  const instance = await freshWorker('fallback');
+  const r2=bucket(t);
+  let outage=false;
+  const cf=t.mock.method(globalThis,'fetch',async url=>{
+    if(url===mirror+'railfanai/releases.json') {
+      if(outage) throw new Error('unavailable');
+      return Response.json([app('v0.2.2','current.zip'),app('v0.2.0','old.zip')]);
+    }
+    assert.equal(url,mirror+'railfanai/latest.json');
+    return Response.json(app('v0.2.3','new.dmg'));
+  });
+  const get = path => instance.fetch(request('railfanai/'+path),{RELEASES_BUCKET:r2},{});
+  assert.equal((await get('v0.2.2/current.zip')).status,200);
+  outage=true;
+  assert.equal((await get('v0.2.3/new.dmg')).status,200);
+  assert.equal((await get('v0.2.2/current.zip')).status,200);
+  assert.equal((await get('v0.2.0/old.zip')).status,404);
+  assert.equal(cf.mock.callCount(),3);
+  cf.mock.mockImplementation(async()=>new Response(null,{status:502}));
+  const cold=await freshWorker('cold');
+  const result=await cold.fetch(request('railfanai/v0.2.0/old.zip'),{RELEASES_BUCKET:r2},{});
+  assert.equal(result.status,503);
+  assert.equal(result.headers.get('cache-control'),'no-store');
+  assert.equal(r2.get.mock.callCount(),3);
 });
 
 test('GTFS reads only the current CloudFront snapshot and never fills R2 from GitHub', async t => {
@@ -86,4 +191,23 @@ test('GTFS reads only the current CloudFront snapshot and never fills R2 from Gi
   assert.equal(await (await get(latest.tag_name+'/output_gtfs.zip')).text(),'zip');
   assert.equal(upstream.mock.callCount(),6);
   assert.equal(r2.mock.callCount(),0);
+});
+
+test('cold full-feed failure falls back to the latest CloudFront download without R2', async t => {
+  const instance = await freshWorker('latest-only');
+  const path = 'railfanai/v0.2.3/new.dmg';
+  const cf = t.mock.method(globalThis,'fetch',async (url, options) => {
+    if(url === mirror+'railfanai/releases.json') return new Response('unavailable',{status:503});
+    if(url === mirror+'railfanai/latest.json') return Response.json(app('v0.2.3','new.dmg'));
+    assert.equal(url,mirror+path);
+    return new Response(options.method==='HEAD'?null:'package');
+  });
+  const head = await instance.fetch(request(path,'HEAD'),{},{});
+  assert.equal(head.status,200);
+  assert.equal(head.headers.get('x-mirror-source'),'cloudfront');
+  assert.equal(await head.text(),'');
+  const download = await instance.fetch(request(path),{},{});
+  assert.equal(await download.text(),'package');
+  assert.equal((await instance.fetch(request('railfanai/v0.2.0/old.zip'),{},{})).status,404);
+  assert.equal(cf.mock.callCount(),4);
 });

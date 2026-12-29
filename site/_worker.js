@@ -71,24 +71,93 @@ async function streamData(request, origin) {
   }
 }
 
+// Cache plain JSON per isolate. Index responses and package requests use the same
+// release window; no request, response stream or R2 handle crosses requests.
+const catalogs = new Map();
+const appTag = /^v\d+\.\d+\.\d+$/;
+const dictTag = /^data-\d{8}(?:-\d{1,6})?$/;
+const byVersion = (a, b) => b.tag_name.localeCompare(a.tag_name, "en", { numeric: true });
+
+function releaseWindow(slug, rows) {
+  const tags = new Map();
+  for (const row of rows) {
+    if (!row || row.draft || row.prerelease || !Array.isArray(row.assets) || !row.assets.length) continue;
+    if (!tags.has(row.tag_name)) tags.set(row.tag_name, row);
+  }
+  const stable = [...tags.values()].filter(row => appTag.test(row.tag_name)).sort(byVersion).slice(0, 2);
+  if (slug === "openrailfanai") {
+    const dictionaries = [...tags.values()].filter(row =>
+      dictTag.test(row.tag_name) && row.assets.some(a => a?.name === "dict.db.gz")
+    );
+    stable.push(...dictionaries.sort(byVersion).slice(0, 1));
+  }
+  return stable;
+}
+
+async function readIndex(slug, file) {
+  try {
+    const response = await fetch(CF_ORIGIN + "/releases/" + slug + "/" + file, {
+      cache: "no-store", signal: AbortSignal.timeout(5000),
+    });
+    if (response.ok) return await response.json();
+  } catch {}
+  return null;
+}
+
+async function releaseCatalog(slug, tag) {
+  const cached = catalogs.get(slug);
+  const pattern = dictTag.test(tag) ? dictTag : appTag;
+  const current = cached?.rows.find(row => pattern.test(row.tag_name));
+  // A freshly published version must not wait for the previous window to expire.
+  const newer = tag && (!current || byVersion({tag_name:tag}, current) < 0);
+  if (cached && cached.expires > Date.now() && !newer) return cached.rows;
+  const feed = await readIndex(slug, "releases.json");
+  let rows = Array.isArray(feed) ? releaseWindow(slug, feed) : [];
+  if (!rows.some(row => appTag.test(row.tag_name))) {
+    // A short outage of the full feed should still allow the current release.
+    const latest = await readIndex(slug, "latest.json");
+    rows = releaseWindow(slug, [latest, ...rows, ...(cached?.rows || [])]);
+    if (!rows.length) return null;
+    catalogs.set(slug, { rows, expires:Date.now() + 5000 });
+  } else {
+    catalogs.set(slug, { rows, expires:Date.now() + 60000 });
+  }
+  return rows;
+}
+
 async function handleReleases(request, env, ctx, pathname) {
   if (request.method !== "GET" && request.method !== "HEAD") {
     return new Response("Method Not Allowed", { status: 405 });
   }
-  const parts = pathname.replace(/^\/releases\//, "").split("/").filter(Boolean);
-  if (parts.length < 2) return new Response("Not Found", { status: 404 });
+  const parts = pathname.slice("/releases/".length).split("/");
+  const [slug, tag, name] = parts;
+  const missing = () => new Response("Release artifact not available", {
+    status:404, headers:{"Cache-Control":"no-store"},
+  });
+  if (!Object.hasOwn(REPO_MAP, slug)) return missing();
+  const isIndex = parts.length === 2 && (tag === "releases.json" || tag === "latest.json");
+  if (!isIndex && (parts.length !== 3 || !name ||
+    !(appTag.test(tag) || (slug === "openrailfanai" && dictTag.test(tag))))) return missing();
 
-  const slug = parts[0];
-  const repo = REPO_MAP[slug];
-  if (!repo) return new Response("Unknown repository", { status: 404 });
-
+  const rows = await releaseCatalog(slug, isIndex ? null : tag);
+  if (!rows) return new Response("Release list unavailable", {
+    status:503, headers:{"Cache-Control":"no-store", "Retry-After":"5"},
+  });
+  if (isIndex) {
+    const payload = tag === "releases.json" ? rows : rows.find(row => appTag.test(row.tag_name));
+    if (!payload) return missing();
+    return new Response(request.method === "HEAD" ? null : JSON.stringify(payload), {headers:{
+      "Content-Type":"application/json", "Access-Control-Allow-Origin":"*",
+      "X-Mirror-Source":"cloudfront", "Cache-Control":"public, max-age=60",
+    }});
+  }
+  const release = rows.find(row => row.tag_name === tag);
+  if (!release?.assets.some(a => a?.name && encodeURIComponent(a.name) === name)) return missing();
   const joined = parts.join("/");
-  const isIndex = parts.length === 2 && (parts[1] === "releases.json" || parts[1] === "latest.json");
-  const cacheTtl = isIndex ? 120 : 86400;
-  const r2Key = `releases/${joined}`;
+  const r2Key = "releases/" + joined;
 
   // 0. Primary zero-egress store: Cloudflare R2 binding (APAC) for immutable release assets
-  if (!isIndex && env && env.RELEASES_BUCKET) {
+  if (env && env.RELEASES_BUCKET) {
     try {
       const obj = request.method === "HEAD"
         ? await env.RELEASES_BUCKET.head(r2Key)
@@ -111,10 +180,10 @@ async function handleReleases(request, env, ctx, pathname) {
     const cfResp = await fetch(`${CF_ORIGIN}/releases/${joined}`, {
       method: request.method,
       headers: { "User-Agent": "RailFanAI-Pages-Proxy/1.0" },
-      cf: { cacheTtl, cacheEverything: true },
+      cf: { cacheTtl: 86400, cacheEverything: true },
     });
     if (cfResp.ok) {
-      if (!isIndex && request.method === "GET" && env && env.RELEASES_BUCKET && ctx) {
+      if (request.method === "GET" && env && env.RELEASES_BUCKET && ctx) {
         const contentLen = Number(cfResp.headers.get("content-length") || "0");
         if (contentLen > 0) {
           const clone = cfResp.clone();
@@ -134,25 +203,14 @@ async function handleReleases(request, env, ctx, pathname) {
       const headers = new Headers(cfResp.headers);
       headers.set("Access-Control-Allow-Origin", "*");
       headers.set("X-Mirror-Source", "cloudfront");
-      headers.set("Cache-Control", isIndex ? "public, max-age=120" : "public, max-age=86400, immutable");
+      headers.set("Cache-Control", "public, max-age=86400, immutable");
       return new Response(cfResp.body, { status: cfResp.status, headers });
     }
   } catch (_) {}
 
-  let ghUrl = null;
-  const ghHeaders = { "User-Agent": "RailFanAI-Pages-Proxy/1.0" };
-  if (isIndex && slug !== "railfanai") {
-    ghUrl =
-      parts[1] === "latest.json"
-        ? `https://api.github.com/repos/${repo}/releases/latest`
-        : `https://api.github.com/repos/${repo}/releases?per_page=20`;
-    ghHeaders["Accept"] = "application/vnd.github+json";
-  } else if (parts.length === 3 && slug !== "railfanai") {
-    const [, tag, name] = parts;
-    ghUrl = `https://github.com/${repo}/releases/download/${encodeURIComponent(tag)}/${encodeURIComponent(name)}`;
-  }
-
-  if (ghUrl) {
+  if (slug === "openrailfanai") {
+    const ghUrl = "https://github.com/" + REPO_MAP[slug] + "/releases/download/" + tag + "/" + name;
+    const ghHeaders = { "User-Agent": "RailFanAI-Pages-Proxy/1.0" };
     try {
       const ghResp = await fetch(ghUrl, { method: request.method, headers: ghHeaders, redirect: "follow" });
       if (ghResp.ok) {
@@ -164,7 +222,7 @@ async function handleReleases(request, env, ctx, pathname) {
     } catch (_) {}
   }
 
-  return new Response("Release artifact not available", { status: 404 });
+  return missing();
 }
 
 async function handleDelays(request, pathname) {
