@@ -133,6 +133,7 @@ function renderProduct(id, slug, versions, label, note) {
   $(id).replaceChildren(primary, element('div', meta.join(' · '), 'meta'));
   if (note) $(id).append(element('div', note, 'meta'));
   $(id).append(details);
+  if (id === '#macos' && $('#mac-first-open')) $(id).append($('#mac-first-open').content.cloneNode(true));
   if (id === '#android') $('#open-version').textContent = latest.tag_name;
 }
 

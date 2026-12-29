@@ -114,6 +114,11 @@ for (const zipOnly of [false, true]) {
       assert.equal(await primary.getAttribute('download'), target.split('/').pop());
     }
     assert.match(await page.innerText('#macos'), zipOnly ? /解压 ZIP/ : /打开 DMG/);
+    const help = page.locator('#macos .mac-help');
+    assert.ok(await help.isVisible());
+    assert.match(await help.innerText(), /macOS 15 及以上.*隐私与安全性.*仍要打开/);
+    assert.match(await help.innerText(), /macOS 14.*Control.*打开/);
+    assert.equal(await page.locator('#windows .mac-help').count(), 0);
     assert.match(await page.innerText('#windows'), zipOnly ? /解压 ZIP/ : /Setup\.exe/);
     for (const [id, filename, installer] of [['#macos', mac, '.dmg'], ['#windows', windows, '-Setup.exe']]) {
       const rows = ['0.2.3', '0.2.2'].flatMap(version => {

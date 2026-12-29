@@ -126,6 +126,10 @@ button.link { margin: 0 12px }
 #desktop>div,#android { min-width:0; overflow-wrap:anywhere }
 #desktop .btn,#android .btn { margin:0 0 15px }
 #desktop .meta + .meta { min-height:46px; margin:0 }
+.mac-help { border-top:1px solid var(--line); padding-top:14px; color:var(--muted); font-size:14px; line-height:1.65 }
+.mac-help p + p { margin-top:8px }
+.mac-help strong { color:var(--ink); font-weight:600 }
+.mac-help a { color:var(--green); text-decoration:underline; text-underline-offset:3px }
 #free { border-top:1px solid var(--line); align-items:start }
 #free h2 { margin:0 0 16px }
 #free p { max-width:31em }
