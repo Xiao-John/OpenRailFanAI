@@ -88,6 +88,12 @@ function mirrorPath(slug, release, asset) {
   return '/releases/' + [slug, release.tag_name, asset.name].map(encodeURIComponent).join('/');
 }
 
+function mirrors(path, label = '') {
+  const sources = element('div', '', 'sources');
+  sources.append(link(label + 'CloudFront', cdn + path), link(label + 'Cloudflare', path));
+  return sources;
+}
+
 function files(slug, releases) {
   const list = document.createDocumentFragment();
   for (const rel of releases) {
@@ -96,22 +102,23 @@ function files(slug, releases) {
       const file = element('div', '', 'file');
       const meta = [rel.tag_name, size(asset.size), rel.published_at?.slice(0,10)].filter(Boolean);
       file.append(element('strong', asset.name), element('small', meta.join(' · ')));
-      const sources = element('div', '', 'sources');
-      sources.append(link('CloudFront', cdn + path), link('Cloudflare', path));
-      if (slug !== 'railfanai' && asset.browser_download_url?.startsWith('https://github.com/')) {
+      const sources = mirrors(path);
+      if (slug === 'openrailfanai' && asset.browser_download_url?.startsWith('https://github.com/')) {
         sources.append(link('GitHub', asset.browser_download_url));
       }
       file.append(sources);
       const hash = asset.digest?.replace(/^sha256:/, '');
       if (hash) file.append(element('code', 'SHA-256  ' + hash));
+      if (rel.assets.some(a => a.name === asset.name + '.sha256')) {
+        file.append(mirrors(path + '.sha256', '校验 · '));
+      }
       list.append(file);
     }
   }
   return list;
 }
 
-function renderProduct(id, slug, releases, label, note) {
-  const versions = releases.filter(r => r.assets.length).slice(0, 2);
+function renderProduct(id, slug, versions, label, note) {
   const [latest] = versions;
   if (!latest) {
     $(id).textContent = '暂无公开安装包';
@@ -127,19 +134,33 @@ function renderProduct(id, slug, releases, label, note) {
   if (note) $(id).append(element('div', note, 'meta'));
   $(id).append(details);
   if (id === '#android') $('#open-version').textContent = latest.tag_name;
-  else if (!$('#version').textContent) $('#version').textContent = latest.tag_name;
 }
 
-function desktopReleases(releases, platform) {
-  return releases.map(release => {
-    const prefix = 'RailFanAI-' + release.tag_name.replace(/^v/, '') + '-Pro-' + platform;
-    const names = platform === 'Windows-x64'
-      ? [prefix + '-Setup.exe', prefix + '.zip']
-      : [prefix + '.dmg', prefix + '.zip'];
-    // Prefer the platform installer only within the same release as the ZIP.
-    const assets = names.map(name => release.assets.find(a => a.name === name)).filter(Boolean);
-    return {...release, assets};
-  }).filter(release => release.assets.length);
+// A GitHub fallback can contain older versions and interleaved dictionary releases.
+// Select the two application tags once, before splitting the desktop platforms.
+function recent(releases, pattern, count) {
+  const unique = new Map();
+  for (const release of releases) {
+    if (pattern.test(release.tag_name) && release.assets.length) unique.set(release.tag_name, release);
+  }
+  return [...unique.values()].sort((a, b) =>
+    b.tag_name.localeCompare(a.tag_name, 'en', {numeric: true})
+  ).slice(0, count);
+}
+
+function packages(release, names) {
+  const byName = new Map(release.assets.map(asset => [asset.name, asset]));
+  const assets = names.filter(name => byName.has(name)).flatMap(name =>
+    [byName.get(name), byName.get(name + '.sha256')].filter(Boolean)
+  );
+  return {...release, assets};
+}
+
+function desktopRelease(release, platform) {
+  const prefix = 'RailFanAI-' + release.tag_name.slice(1) + '-Pro-' + platform;
+  return packages(release, platform === 'Windows-x64'
+    ? [prefix + '-Setup.exe', prefix + '.zip']
+    : [prefix + '.dmg', prefix + '.zip']);
 }
 
 async function loadReleases(slug) {
@@ -149,18 +170,25 @@ async function loadReleases(slug) {
   if (open) $('#dict').textContent = '正在获取词典…';
   try {
     const feed = await getJSON('/releases/' + slug + '/releases.json');
-    const releases = feed.filter(r => !r.draft && !r.prerelease && Array.isArray(r.assets));
+    const releases = feed.filter(r => typeof r?.tag_name === 'string' && !r.draft && !r.prerelease && Array.isArray(r.assets))
+      .map(r => ({...r, assets:r.assets.filter(a => typeof a?.name === 'string' && (!a.state || a.state === 'uploaded'))}));
+    const appTag = /^v\d+\.\d+\.\d+$/;
     if (open) {
-      const data = releases.find(r => r.tag_name.startsWith('data-'));
-      $('#dict').replaceChildren(data?.assets.length ? files(slug, [data]) : '暂无离线词典');
-      const android = releases.filter(r => r.tag_name.startsWith('v'))
-        .map(r => ({...r, assets: r.assets.filter(a => /\.apk$/i.test(a.name))}));
-      renderProduct('#android', slug, android, '下载 Android 安装包');
+      const data = recent(releases.filter(r => r.assets.some(a => a.name === 'dict.db.gz')),
+        /^data-\d{8}(?:-\d{1,6})?$/, 1);
+      $('#dict').replaceChildren(data.length ? files(slug, data) : '暂无离线词典');
+      const android = releases.map(r => packages(r, r.assets.map(a => a.name).filter(n => /\.apk$/i.test(n))));
+      renderProduct('#android', slug, recent(android, appTag, 2), '下载 Android 安装包');
     } else {
-      $('#version').textContent = '';
-      const mac = desktopReleases(releases, 'macOS-arm64');
+      const desktop = recent(releases.map(r => {
+        const mac = desktopRelease(r, 'macOS-arm64');
+        const windows = desktopRelease(r, 'Windows-x64');
+        return {...r, mac, windows, assets:[...mac.assets, ...windows.assets]};
+      }), appTag, 2);
+      $('#version').textContent = desktop[0]?.tag_name || '';
+      const mac = desktop.map(r => r.mac).filter(r => r.assets.length);
       const dmg = mac[0]?.assets[0].name.endsWith('.dmg');
-      const windows = desktopReleases(releases, 'Windows-x64');
+      const windows = desktop.map(r => r.windows).filter(r => r.assets.length);
       const setup = windows[0]?.assets[0].name.endsWith('-Setup.exe');
       const platforms = [
         ['macos', mac, dmg ? '下载 macOS 版 DMG' : '下载 macOS 版 ZIP',
@@ -199,7 +227,8 @@ async function loadGTFS() {
   try {
     const slug = 'chinese-railway-gtfs';
     const data = await getJSON('/releases/' + slug + '/latest.json');
-    $('#gtfs').replaceChildren(data.assets.length ? files(slug, [data]) : '暂无数据包');
+    $('#gtfs').replaceChildren(!data.draft && !data.prerelease && data.assets.length
+      ? files(slug, [data]) : '暂无数据包');
   } catch {
     retry($('#gtfs'), '暂时无法读取数据包。', loadGTFS);
   }

@@ -2,8 +2,74 @@ const CF_ORIGIN = "https://d3ozxrdoeaixxv.cloudfront.net";
 const REPO_MAP = {
   openrailfanai: "Xiao-John/OpenRailFanAI",
   railfanai: "Xiao-John/RailFanAI",
-  "chinese-railway-gtfs": "wensimehrp/chinese-railway-gtfs",
 };
+
+// GTFS rotates daily. Only the current CloudFront manifest can authorize its files.
+// This route intentionally does not populate the permanent application bucket.
+async function handleGtfs(request, url) {
+  if (!["GET", "HEAD"].includes(request.method)) {
+    return new Response("Method Not Allowed", { status: 405 });
+  }
+  const root = "/releases/chinese-railway-gtfs/";
+  const path = url.pathname.slice(root.length);
+  const headers = { "Access-Control-Allow-Origin": "*", "Cache-Control": "no-store" };
+  try {
+    const index = await fetch(CF_ORIGIN + root + "latest.json", { cache: "no-store" });
+    if (!index.ok) return new Response(null, { status: index.status, headers });
+    const latest = await index.json();
+    if (!latest?.tag_name || latest.draft || latest.prerelease || !Array.isArray(latest.assets)) {
+      return new Response(null, { status: 502, headers });
+    }
+    if (path === "latest.json" || path === "releases.json") {
+      headers["Content-Type"] = "application/json";
+      headers["X-Mirror-Source"] = "cloudfront";
+      const body = JSON.stringify(path === "latest.json" ? latest : [latest]);
+      return new Response(request.method === "HEAD" ? null : body, { headers });
+    }
+    if (!latest.assets.some(a => path === latest.tag_name + "/" + a.name)) {
+      return new Response(null, { status: 404, headers });
+    }
+    return await streamData(request, CF_ORIGIN + url.pathname);
+  } catch {
+    return new Response("GTFS mirror unavailable", { status: 502, headers });
+  }
+}
+
+// Unlike versioned installers, the desktop data files are replaced in place.
+// Keep the updater's version query and bypass both the immutable R2 path and edge cache.
+async function handleDesktopData(request, url) {
+  if (!["GET", "HEAD"].includes(request.method)) {
+    return new Response("Method Not Allowed", { status: 405 });
+  }
+  const file = url.pathname.slice("/releases/railfanai-data/".length);
+  const manifest = file === "latest.json";
+  if (!manifest && !["schedule.db", "train_paths.bin", "atlas.json", "dict.db"].includes(file)) {
+    return new Response("Not Found", { status: 404 });
+  }
+  const version = url.searchParams.get("v");
+  if (!manifest && !/^\d{14}$/.test(version || "")) {
+    return new Response("Expected a 14-digit data version", { status: 400 });
+  }
+  return streamData(request, CF_ORIGIN + url.pathname + (manifest ? "" : "?v=" + version));
+}
+
+async function streamData(request, origin) {
+  const headers = new Headers({ "Cache-Control": "no-store", "Access-Control-Allow-Origin": "*" });
+  try {
+    const source = await fetch(origin, {
+      method: request.method,
+      cache: "no-store",
+      headers: { "Cache-Control": "no-cache" },
+    });
+    for (const name of ["Content-Type", "Content-Length", "ETag", "Last-Modified"]) {
+      if (source.headers.has(name)) headers.set(name, source.headers.get(name));
+    }
+    headers.set("X-Mirror-Source", "cloudfront");
+    return new Response(request.method === "HEAD" ? null : source.body, { status: source.status, headers });
+  } catch {
+    return new Response("Data mirror unavailable", { status: 502, headers });
+  }
+}
 
 async function handleReleases(request, env, ctx, pathname) {
   if (request.method !== "GET" && request.method !== "HEAD") {
@@ -122,6 +188,12 @@ async function handleDelays(request, pathname) {
 export default {
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
+    if (url.pathname.startsWith("/releases/chinese-railway-gtfs/")) {
+      return handleGtfs(request, url);
+    }
+    if (url.pathname.startsWith("/releases/railfanai-data/")) {
+      return handleDesktopData(request, url);
+    }
     if (url.pathname.startsWith("/releases/")) {
       return handleReleases(request, env, ctx, url.pathname);
     }
