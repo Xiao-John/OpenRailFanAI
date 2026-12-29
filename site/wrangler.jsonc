@@ -8,11 +8,5 @@
       "binding": "RELEASES_BUCKET",
       "bucket_name": "railfanai-releases"
     }
-  ],
-  "observability": {
-    "enabled": true,
-    "traces": {
-      "enabled": true
-    }
-  }
+  ]
 }
