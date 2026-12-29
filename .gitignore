@@ -60,3 +60,4 @@ android/app/src/lm/jniLibs/
 
 # Kotlin compiler session/cache artifacts
 android/.kotlin/
+.wrangler/
