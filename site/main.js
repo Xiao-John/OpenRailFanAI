@@ -110,22 +110,36 @@ function files(slug, releases) {
   return list;
 }
 
-function renderProduct(id, slug, releases, pattern, label) {
-  const versions = releases.filter(r => r.assets.some(a => pattern.test(a.name))).slice(0, 2);
+function renderProduct(id, slug, releases, label, note) {
+  const versions = releases.filter(r => r.assets.length).slice(0, 2);
   const [latest] = versions;
   if (!latest) {
     $(id).textContent = '暂无公开安装包';
     return;
   }
-  const asset = latest.assets.find(a => pattern.test(a.name));
+  const asset = latest.assets[0];
   const primary = link(label, mirrorPath(slug, latest, asset), 'btn');
   primary.download = asset.name;
   const details = element('details');
   details.append(element('summary', '更多版本、下载线路与文件校验'), files(slug, versions));
   const meta = [latest.tag_name, size(asset.size), latest.published_at?.slice(0,10)].filter(Boolean);
-  $(id).replaceChildren(primary, element('div', meta.join(' · '), 'meta'), details);
+  $(id).replaceChildren(primary, element('div', meta.join(' · '), 'meta'));
+  if (note) $(id).append(element('div', note, 'meta'));
+  $(id).append(details);
   if (id === '#android') $('#open-version').textContent = latest.tag_name;
   else if (!$('#version').textContent) $('#version').textContent = latest.tag_name;
+}
+
+function desktopReleases(releases, platform) {
+  return releases.map(release => {
+    const prefix = 'RailFanAI-' + release.tag_name.replace(/^v/, '') + '-Pro-' + platform;
+    const names = platform === 'Windows-x64'
+      ? [prefix + '-Setup.exe', prefix + '.zip']
+      : [prefix + '.dmg', prefix + '.pkg', prefix + '.zip'];
+    // Prefer the wizard within each release, never an older wizard over the latest ZIP.
+    const assets = names.map(name => release.assets.find(a => a.name === name)).filter(Boolean);
+    return {...release, assets};
+  }).filter(release => release.assets.length);
 }
 
 async function loadReleases(slug) {
@@ -139,22 +153,27 @@ async function loadReleases(slug) {
     if (open) {
       const data = releases.find(r => r.tag_name.startsWith('data-'));
       $('#dict').replaceChildren(data?.assets.length ? files(slug, [data]) : '暂无离线词典');
-      renderProduct('#android', slug, releases.filter(r => r.tag_name.startsWith('v')), /\.apk$/i, '下载 Android 安装包');
+      const android = releases.filter(r => r.tag_name.startsWith('v'))
+        .map(r => ({...r, assets: r.assets.filter(a => /\.apk$/i.test(a.name))}));
+      renderProduct('#android', slug, android, '下载 Android 安装包');
     } else {
       $('#version').textContent = '';
+      const windows = desktopReleases(releases, 'Windows-x64');
+      const setup = windows[0]?.assets[0].name.endsWith('-Setup.exe');
       const platforms = [
-        ['macos', 'macOS', /(?:macos.*\.zip|\.dmg|\.pkg)$/i, 'macOS 14 及以上 · Apple Silicon · 本地签名，未经 Apple 公证'],
-        ['windows', 'Windows', /(?:windows.*\.zip|\.exe|\.msi)$/i, 'Windows x64 · 请完整解压后运行 · 交叉构建，待真机验证'],
+        ['macos', desktopReleases(releases, 'macOS-arm64'), '下载 macOS 安装包',
+          'macOS 14 及以上 · Apple Silicon · 本地签名，未经 Apple 公证'],
+        ['windows', windows, setup ? '下载 Windows 安装向导' : '下载 Windows 便携版',
+          setup ? 'Windows x64 · 先退出旧版，双击下载的 Setup.exe，按提示安装。完成后从开始菜单打开 RailFanAI。'
+            : 'Windows x64 · 完整解压 ZIP 后运行文件夹中的 RailFanAI.exe。'],
       ];
       container.replaceChildren();
-      for (const [id, name, pattern, note] of platforms) {
-        const matching = releases.map(r => ({ ...r, assets:r.assets.filter(a => pattern.test(a.name)) }));
-        if (!matching.some(r => r.assets.length)) continue;
+      for (const [id, matching, label, note] of platforms) {
+        if (!matching.length) continue;
         const slot = element('div');
         slot.id = id;
         container.append(slot);
-        renderProduct('#' + id, slug, matching, pattern, '下载 ' + name + ' 安装包');
-        slot.querySelector('.meta').after(element('div', note, 'meta'));
+        renderProduct('#' + id, slug, matching, label, note);
       }
       if (!container.children.length) container.textContent = '暂无公开的桌面版安装包';
     }
