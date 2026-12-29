@@ -3,7 +3,7 @@
   --green: #006c5e;
   --muted: #516864;
   --line: #d9e1da;
-  --page: #fffef9;
+  --page: #ffffff;
   --orange: #e86436;
   --header: 76px;
   color: var(--ink);
@@ -40,10 +40,10 @@ nav [aria-current]::after { content:""; height:2px; background:var(--green); pos
 .hero .wrap { min-height: clamp(500px, 39.58vw, 720px); display: flex; flex-direction: column; justify-content: center; align-items: flex-start; padding-block: 40px }
 .eyebrow { color: var(--green); font-size: 14px; letter-spacing: .08em; font-weight: 700; display: flex; align-items: center; gap: 12px }
 .eyebrow::before { content: ""; width: 34px; height: 10px; background: radial-gradient(circle at 5px, var(--orange) 4px, transparent 4.5px), radial-gradient(circle at 29px, var(--orange) 4px, transparent 4.5px), linear-gradient(var(--orange) 0 0) center / 24px 2px no-repeat }
-.hero .eyebrow { font: 700 15px/1.5 Arial, sans-serif; letter-spacing: .035em }
+.hero .eyebrow { font: 700 15px/1.5 system-ui, sans-serif; letter-spacing: .035em }
 #version:not(:empty) { font-size: 12px; border-radius: 5px; padding: 1px 7px; background: #0b695c14; letter-spacing: .02em }
 h1 { font-size: clamp(56px, 5.6vw, 94px); font-weight: 800; letter-spacing: -.045em; line-height: 1.15; margin: 12px 0 4px; color: #102f32 }
-h1 em { font-family: Arial, sans-serif }
+h1 em { font-family: system-ui, sans-serif }
 .hero p { font-size: clamp(17px, 1.32vw, 23px); line-height: 1.8; color: #364f4d }
 .actions { display: flex; gap: 14px; margin-top: 16px }
 .btn { background: var(--green); color: white; font-weight: 600; border-radius: 10px; min-height: 50px; padding: 0 24px; justify-content: center; border: 1px solid transparent; transition: background .18s }
@@ -68,7 +68,7 @@ p { color: var(--muted); line-height: 1.85 }
 details { border-top: 1px solid #cddad1; padding-block: 10px }
 summary { display: flex; justify-content: space-between; font-weight: 600; list-style: none; overflow-wrap: anywhere }
 summary::-webkit-details-marker { display: none }
-summary::after { content: "+"; font: 400 22px Arial; color: var(--green) }
+summary::after { content: "+"; font: 400 22px system-ui; color: var(--green) }
 details[open]>summary::after { content: "−" }
 .scroll { overflow-x: auto }
 table { width: 100%; border-collapse: collapse; text-align: right; font-variant-numeric: tabular-nums; font-size: 14px; white-space: nowrap }
@@ -106,7 +106,7 @@ button.link { margin: 0 12px }
 .screens figure { margin:0 }
 .screens figcaption { margin:18px auto 28px; color:var(--muted); text-wrap:pretty }
 .screens a { display:block; max-width:1020px; margin:auto; cursor:zoom-in }
-.screens img { width:100%; height:auto; display:block; border-radius:10px; box-shadow:0 12px 42px #1739301a,0 0 0 1px #153c321a }
+.screens img { width:100%; height:auto; display:block; border-radius:10px; box-shadow:0 10px 32px #17252214 }
 #buy { background:#123e39; color:#fffef9 }
 #buy p,#buy small { color:#d2e5df }
 #buy .eyebrow,#buy em { color:#99edd1 }
