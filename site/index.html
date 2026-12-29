@@ -3,8 +3,8 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
-  <title>RailFanAI Pro · 铁路数据分析工作台</title>
-  <meta name="description" content="RailFanAI Pro 桌面专业版，在 macOS 和 Windows 查看列车运行图、对比换乘方案和票价，用 Copilot 编排铁路快捷指令。加入 QQ 群 2160088434 联系管理员购买。另有免费 Android 版和正晚点查询。">
+  <title>RailFanAI</title>
+  <meta name="description" content="RailFanAI 提供 Android 免费版和 macOS、Windows 桌面专业版。用手机查车次、余票和担当车组，在电脑上查看列车运行图、比较换乘方案和票价。">
   <meta name="theme-color" content="#fcfaf3">
   <link rel="icon" href="/mark.svg">
   <link rel="stylesheet" href="/style.css">
@@ -21,14 +21,14 @@
     <div class="wrap bar">
       <a class="brand" href="#home"><img src="/mark.svg" width="45" height="36" alt="">RailFan<span>AI</span></a>
       <nav id="nav" aria-label="主导航">
-        <a href="#home" aria-current="location">专业版</a>
+        <a href="#home" aria-current="location">首页</a>
         <a href="#features">功能实览</a>
         <a href="#buy">购买与激活</a>
         <a href="#free">免费版</a>
         <a href="#delays">正晚点查询</a>
         <a href="#data">数据资源</a>
       </nav>
-      <a class="btn top-download" href="#downloads"><svg class="icon" aria-hidden="true"><use href="#download"/></svg>下载 Pro</a>
+      <a class="btn top-download" href="#downloads"><svg class="icon" aria-hidden="true"><use href="#download"/></svg>下载应用</a>
       <button id="menu" aria-label="导航菜单" aria-controls="nav" aria-expanded="false"><svg class="icon"><path d="M2 5h16M2 10h16M2 15h16"/></svg></button>
     </div>
   </header>
@@ -36,20 +36,23 @@
     <section class="hero">
       <img src="/landscape.svg" alt="" fetchpriority="high">
       <div class="wrap">
-        <div class="eyebrow">桌面专业版 <span id="version"></span></div>
-        <h1>RailFanAI <em>Pro</em></h1>
-        <p class="tagline">铁路数据分析工作台</p>
-        <p>沿着运行图追踪列车，比较换乘余量与票价。<br>让 Copilot 把常用查询写成快捷指令。</p>
-        <p class="price"><strong>¥8.90</strong> / 月 <span>人民币</span></p>
+        <h1>RailFan<em>AI</em></h1>
+        <p class="tagline">铁路出行与数据分析</p>
+        <p>用手机查车次、余票和担当车组。<br>在电脑上看运行图、算换乘、比票价。</p>
         <div class="actions">
-          <a class="btn" href="#buy">购买 Pro<svg class="icon" aria-hidden="true"><use href="#arrow"/></svg></a>
-          <a class="btn secondary" href="#downloads">下载安装包</a>
+          <a class="btn" href="#buy">
+            <span>专业版 <span class="price">¥8.90 / 月</span><small>macOS · Windows</small></span>
+            <svg class="icon" aria-hidden="true"><use href="#arrow"/></svg>
+          </a>
+          <a class="btn secondary" href="#free">
+            <span>免费版<small>Android</small></span>
+            <svg class="icon" aria-hidden="true"><use href="#arrow"/></svg>
+          </a>
         </div>
-        <small>macOS · Apple Silicon　/　Windows · x64</small>
       </div>
     </section>
     <section id="features" class="wrap">
-      <h2>探索 Pro 工作台</h2>
+      <h2>桌面专业版功能</h2>
       <div class="choices" role="group" aria-label="选择专业版功能">
           <button aria-pressed="true" aria-controls="atlas" aria-label="区段图集"><span class="wide">区段图集</span><span class="brief">图集</span></button>
           <button aria-pressed="false" aria-controls="transfer" aria-label="换乘试算"><span class="wide">换乘试算</span><span class="brief">换乘</span></button>
@@ -83,8 +86,7 @@
     <section id="buy">
       <div class="wrap purchase">
         <div>
-          <div class="eyebrow">购买与激活</div>
-          <h2>获取 RailFanAI Pro</h2>
+          <h2>购买桌面专业版</h2>
           <p>在 QQ 中搜索群号并加入，联系管理员购买激活码。</p>
           <div class="group"><span>QQ 群 <strong id="qq">2160088434</strong></span>
             <button class="btn" id="copy-group"><svg class="icon" aria-hidden="true"><use href="#copy"/></svg><span>复制群号</span></button>
@@ -98,14 +100,16 @@
       </div>
     </section>
     <section class="wrap" id="downloads">
-      <h2>下载 RailFanAI Pro</h2>
+      <div class="download-heading">
+        <h2>桌面专业版 <span id="version"></span></h2>
+        <a href="#free" class="link">下载 Android 免费版<svg class="icon" aria-hidden="true"><use href="#arrow"/></svg></a>
+      </div>
       <p>首次打开时输入激活码，联网完成激活。同一设备和系统账户升级 0.x 版本时沿用原授权。</p>
       <div id="desktop" aria-live="polite">正在获取安装包…</div>
     </section>
     <section id="free" class="wrap">
       <div>
-        <div class="eyebrow">Android 免费版 <span id="open-version"></span></div>
-        <h2>OpenRailFanAI</h2>
+        <h2>Android 免费版 <span id="open-version"></span></h2>
         <p>随身查车次、余票和担当车组，对比线路里程，探索沿线拍摄机位。AI 对话需自行配置模型和 API Key。</p>
         <div class="sources">
           <a href="https://github.com/Xiao-John/OpenRailFanAI">GitHub 源码</a>
@@ -135,7 +139,7 @@
     <section class="wrap" id="data">
       <div class="eyebrow">数据资源</div><h2>离线数据与历史归档</h2>
       <p>数据包独立更新。可按需切换下载线路，使用文件详情中的 SHA-256 核对下载内容。</p>
-      <details><summary>OpenRailFanAI 离线词典</summary><div id="dict">正在获取词典…</div></details>
+      <details><summary>Android 免费版离线词典</summary><div id="dict">正在获取词典…</div></details>
       <details><summary>中国铁路 GTFS 与线路数据</summary><div id="gtfs">正在获取数据包…</div></details>
       <details><summary>历史正晚点归档</summary>
         <div class="sources"><a href="/delays/delay_history.db.gz" download>完整 SQLite 归档 (.db.gz)</a><a href="/delays/summary.json" download>JSON 摘要 · Cloudflare</a><a href="https://d3ozxrdoeaixxv.cloudfront.net/delays/summary.json">JSON 摘要 · CloudFront</a></div>
@@ -143,7 +147,7 @@
     </section>
   </main>
   <footer><div class="wrap"><a class="brand" href="#home"><img src="/mark.svg" width="38" height="30" alt="">RailFan<span>AI</span></a>
-    <small>OpenRailFanAI · <a href="https://github.com/Xiao-John/OpenRailFanAI/blob/main/LICENSE">MITNC-1.0</a> <span>RailFanAI · 保留所有权利</span></small>
+    <small>Android 免费版 · <a href="https://github.com/Xiao-John/OpenRailFanAI/blob/main/LICENSE">MITNC-1.0</a> <span>桌面专业版 · 保留所有权利</span></small>
     <a href="https://github.com/Xiao-John/OpenRailFanAI/issues">问题反馈 ↗</a></div>
   </footer>
 </body>
