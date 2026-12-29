@@ -135,8 +135,8 @@ function desktopReleases(releases, platform) {
     const prefix = 'RailFanAI-' + release.tag_name.replace(/^v/, '') + '-Pro-' + platform;
     const names = platform === 'Windows-x64'
       ? [prefix + '-Setup.exe', prefix + '.zip']
-      : [prefix + '.dmg', prefix + '.pkg', prefix + '.zip'];
-    // Prefer the wizard within each release, never an older wizard over the latest ZIP.
+      : [prefix + '.dmg', prefix + '.zip'];
+    // Prefer the platform installer only within the same release as the ZIP.
     const assets = names.map(name => release.assets.find(a => a.name === name)).filter(Boolean);
     return {...release, assets};
   }).filter(release => release.assets.length);
@@ -158,13 +158,16 @@ async function loadReleases(slug) {
       renderProduct('#android', slug, android, '下载 Android 安装包');
     } else {
       $('#version').textContent = '';
+      const mac = desktopReleases(releases, 'macOS-arm64');
+      const dmg = mac[0]?.assets[0].name.endsWith('.dmg');
       const windows = desktopReleases(releases, 'Windows-x64');
       const setup = windows[0]?.assets[0].name.endsWith('-Setup.exe');
       const platforms = [
-        ['macos', desktopReleases(releases, 'macOS-arm64'), '下载 macOS 安装包',
-          'macOS 14 及以上 · Apple Silicon · 本地签名，未经 Apple 公证'],
+        ['macos', mac, dmg ? '下载 macOS 版 DMG' : '下载 macOS 版 ZIP',
+          'macOS 14 及以上 · Apple Silicon · ' + (dmg ? '打开 DMG' : '解压 ZIP') +
+          '，将 RailFanAI 拖入「应用程序」。本地签名，未经 Apple 公证。'],
         ['windows', windows, setup ? '下载 Windows 安装向导' : '下载 Windows 便携版',
-          setup ? 'Windows x64 · 先退出旧版，双击下载的 Setup.exe，按提示安装。完成后从开始菜单打开 RailFanAI。'
+          setup ? 'Windows x64 · 先退出旧版，双击以 -Setup.exe 结尾的文件，按提示安装。完成后从开始菜单打开 RailFanAI。'
             : 'Windows x64 · 完整解压 ZIP 后运行文件夹中的 RailFanAI.exe。'],
       ];
       container.replaceChildren();
