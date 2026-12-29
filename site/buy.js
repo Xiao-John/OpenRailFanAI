@@ -4,6 +4,7 @@
   const el = id => document.getElementById(id);
   const messages = {
     empty: ['支付宝付款', '本次为真实支付。付款后请返回本页，复制并保存激活码。'],
+    queued: ['订单已创建', '请保存订单号。轮到你时将自动显示付款码。'],
     opening: ['正在创建订单', '请稍候，订单创建后会显示支付宝付款码。'],
     pending: ['支付宝扫码付款', '请保存订单号，核对金额 ¥8.90 后付款。回到本页取码，换浏览器可凭订单号和密码查单。'],
     checking: ['正在核对付款', '本页会自动查询支付结果，请勿重复付款。'],
@@ -12,7 +13,7 @@
     delivered: ['月卡激活码', '请复制并保存激活码，在桌面版 RailFanAI 中输入即可激活。'],
     blocked: ['订单需要核实', '请保留订单号，加入下方 QQ 群联系管理员核实。请勿重复付款。'],
     declined: ['未能创建订单', '请稍后再试，或加入下方 QQ 群联系管理员购买。'],
-    busy: ['收银台繁忙', '当前有其他订单正在付款。本页会自动检查，空闲后可手动下单。'],
+    busy: ['收银台繁忙', '本页会自动检查通道状态，稍后可手动下单。'],
     unavailable: ['暂时无法查询订单', '请稍后重试。如已付款，请勿重复付款，保留订单号并联系下方 QQ 群管理员。']
   };
   const automatic = ['opening', 'pending', 'checking', 'settled'];
@@ -22,7 +23,7 @@
   });
   // Rate limits apply to one operation. A blocked creation must not prevent order recovery.
   const retryAt = {create:0, lookup:0, order:0, refresh:0};
-  let state, order = '', inflight, pollAt = 0, qrExpiry = 0, timer, orderExpiry = 0, expiryTimer;
+  let state, order = '', inflight, pollAt = 0, qrExpiry = 0, waitExpiry = 0, timer, orderExpiry = 0, expiryTimer;
   const checking = () => state !== 'busy' && (order || automatic.includes(state)) ? 'refresh' : 'order';
 
   function alipayLink(value) {
@@ -72,19 +73,24 @@
         (data.state === 'delivered' && (typeof data.code !== 'string' || !data.code.trim()))) {
       data = {state: 'unavailable'};
     }
+    const ready = state === 'queued' && data.state === 'pending' && order === data.order;
     if (state !== data.state) {
       el('heading').textContent = messages[data.state][0];
       notice('feedback', '');
     }
     state = data.state;
     const pending = state === 'pending';
+    const queued = state === 'queued';
     const delivered = state === 'delivered';
     const waiting = state === 'review' && data.create_after > 0;
     const qr = pending && /^data:image\/svg\+xml;base64,[A-Za-z0-9+/]+=*$/.test(data.qr) && data.qr;
     const link = pending && alipayLink(data.pay_url);
-    const text = waiting ? '请勿使用旧码付款。正在等待最后的付款通知，本页会自动核对结果。'
+    const queueText = data.ahead > 0 ? '前面还有 ' + data.ahead + ' 笔订单。请保存订单号，保持本页打开，轮到你时会自动显示付款码。'
+      : '正在为你准备支付宝付款码。请保存订单号，无需重新下单。';
+    const text = queued ? queueText : waiting ? '请勿使用旧码付款。正在等待最后的付款通知，本页会自动核对结果。'
       : pending && !qr && !link ? '无法显示付款码，请重新查询订单。' : messages[state][1];
     if (el('message').textContent !== text) el('message').textContent = text;
+    if (ready) notice('feedback', '已轮到你付款，请核对金额。', true);
     if (data.detail && data.detail !== text) notice('feedback', data.detail);
     el('qr').hidden = !qr;
     if (qr) {
@@ -97,19 +103,20 @@
     el('code').textContent = delivered ? data.code : '';
     el('create-form').hidden = waiting || !['empty', 'declined', 'review'].includes(state);
     el('pay').classList.toggle('btn', state !== 'review');
-    el('check').hidden = ['empty', 'delivered', 'declined', 'blocked'].includes(state);
+    el('check').hidden = ['empty', 'delivered', 'declined', 'blocked', 'queued'].includes(state);
     el('check').classList.toggle('btn', !pending || !link);
     const now = Date.now();
     const retry = now + Math.max(0, Number(data.retry_after) || 0) * 1000;
     if (retry > now) {
-      const action = el('check').hidden ? 'create' : checking();
+      const action = queued ? 'refresh' : el('check').hidden ? 'create' : checking();
       retryAt[action] = Math.max(retryAt[action], retry);
     }
     pollAt = automatic.includes(state) ? now + 10000 : 0;
     if (waiting) pollAt = now + Math.min(10, data.create_after) * 1000;
-    if (state === 'busy') pollAt = retry > now ? retry : now + 10000;
+    if (state === 'busy' || queued) pollAt = retry > now ? retry : now + 4000;
     qrExpiry = pending ? now + Math.max(0, Number(data.seconds) || 0) * 1000 : 0;
-    el('timer').hidden = !pending;
+    waitExpiry = queued && data.reserved_for > 0 ? now + data.reserved_for * 1000 : 0;
+    el('timer').hidden = !pending && !waitExpiry;
   }
 
   function tick() {
@@ -118,6 +125,12 @@
     if (orderExpiry && now >= orderExpiry) {
       render({state: 'empty'});
       notice('feedback', '订单已超过 12 小时，本页已清除订单和激活码。');
+    }
+    if (waitExpiry) {
+      const left = Math.ceil((waitExpiry - now) / 1000);
+      el('timer').textContent = left > 0 ?
+        '当前付款窗口剩余 ' + Math.floor(left / 60) + ':' + String(left % 60).padStart(2, '0') :
+        '正在检查收款通道…';
     }
     if (qrExpiry) {
       const left = Math.ceil((qrExpiry - now) / 1000);

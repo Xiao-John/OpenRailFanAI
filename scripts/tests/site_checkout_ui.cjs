@@ -206,6 +206,29 @@ test('expired payment controls disappear before the server replies', async t => 
   assert.deepEqual(api.calls, ['order']);
 });
 
+test('a queued buyer keeps a receipt and automatically receives the QR on their own order',async t=>{
+  const { page, api }=await setup(t);
+  await freeze(page);
+  api.current={state:'queued',order,expires_at,ahead:1,reserved_for:315,retry_after:5};
+  await page.goto(origin+'/buy');
+  await page.locator('#timer').filter({hasText:'5:15'}).waitFor();
+  assert.equal(await page.isVisible('#pay'),false);
+  assert.equal(await page.isVisible('#show-lookup'),true);
+  assert.equal(await page.textContent('#order'),order);
+  assert.match(await page.textContent('#message'),/前面还有 1 笔/);
+  assert.equal(await page.getAttribute('#qr','src'),null);
+  assert.equal(await page.isVisible('#copy-order'),true);
+  await page.clock.runFor(4000);
+  assert.match(await page.textContent('#timer'),/5:11/);
+  api.current=pending;
+  await page.clock.runFor(1000);
+  await page.locator('#qr').waitFor();
+  assert.match(await page.textContent('#feedback'),/轮到你/);
+  assert.equal(await page.textContent('#order'),order);
+  assert.match(await page.textContent('#timer'),/付款码剩余/);
+  assert.deepEqual(api.calls,['order','refresh']);
+});
+
 test('automatic refresh waits ten seconds, respects retry_after and stops on delivery', async t => {
   const { page, api, restore } = await setup(t);
   await freeze(page);
