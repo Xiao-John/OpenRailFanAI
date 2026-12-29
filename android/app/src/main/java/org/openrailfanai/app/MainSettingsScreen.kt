@@ -15,6 +15,8 @@ import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
@@ -72,7 +74,7 @@ fun MainSettingsScreen(
     var rememberKey by remember { mutableStateOf(repository.rememberKey()) }
     var presets by remember { mutableStateOf<List<ProviderConfig>>(emptyList()) }
     var selectedId by remember { mutableStateOf(activeId.ifBlank { configs.firstOrNull()?.id.orEmpty() }) }
-    var models by remember { mutableStateOf<List<String>>(emptyList()) }
+    val discovery = remember(client.updateBaseUrl) { ProviderModelDiscovery(configs) }
     var feedback by remember { mutableStateOf("") }
     var feedbackError by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf("") }
@@ -82,7 +84,6 @@ fun MainSettingsScreen(
     var setupProviderId by remember { mutableStateOf<String?>(null) }
     var showSetupProviders by remember { mutableStateOf(false) }
     var setupRevision by remember { mutableStateOf(0) }
-    var showModels by remember { mutableStateOf(false) }
     var showAdvanced by remember { mutableStateOf(false) }
     var showEditor by remember { mutableStateOf(false) }
     var theme by remember { mutableStateOf(repository.theme()) }
@@ -112,15 +113,31 @@ fun MainSettingsScreen(
         if (configs.none { it.id == config.id }) configs = configs + config
         selectedId = config.id
         activeId = config.id
-        models = emptyList()
         feedback = ""
         showProviders = false
     }
     fun edit(transform: (ProviderConfig) -> ProviderConfig) {
-        configs = updateConfig(configs, selectedId, transform)
+        configs = updateConfig(configs, selectedId) { previous ->
+            transform(previous).also { if (it.key != previous.key) discovery.keyChanged(it) }
+        }
         feedback = ""
     }
     val selected = configs.firstOrNull { it.id == selectedId }
+
+    // Only connection identity invalidates the catalog. Model selection and text edits stay independent.
+    val modelSession = remember(discovery, showEditor, selectedId, selected?.key, selected?.baseUrl,
+        selected?.api, selected?.custom) { Any() }
+    var choices by remember(modelSession) { mutableStateOf(ModelChoices()) }
+    var showModels by remember(modelSession) { mutableStateOf(false) }
+    var refresh by remember(modelSession) { mutableIntStateOf(0) }
+    LaunchedEffect(modelSession, refresh) {
+        val target = selected?.takeIf { showEditor } ?: return@LaunchedEffect
+        val manual = refresh > 0
+        choices = discovery.discover(client, target, manual) {
+            choices = ModelChoices(loading = true, message = "正在检测可用模型…")
+        }
+        if (manual && choices.all.isNotEmpty() && busy.isEmpty()) showModels = true
+    }
 
     var savedConfigs by remember { mutableStateOf(configs) }
     var savedActiveId by remember { mutableStateOf(activeId) }
@@ -144,26 +161,11 @@ fun MainSettingsScreen(
         }
     }
 
-    fun fetchModels(target: ProviderConfig) {
-        busy = "models"; feedback = "正在获取模型列表…"; feedbackError = false
-        scope.launch {
-            runCatching { withContext(Dispatchers.IO) { client.models(target) } }
-                .onSuccess { response ->
-                    if (response.has("ok") && !response.optBoolean("ok")) {
-                        feedback = providerFailureCopy(response.optString("error")); feedbackError = true
-                    } else {
-                        val array = response.optJSONArray("chat_models") ?: response.optJSONArray("models") ?: JSONArray()
-                        models = (0 until array.length()).mapNotNull { array.optString(it).takeIf(String::isNotBlank) }
-                        feedback = if (models.isEmpty()) "没有发现模型，请在高级选项里手动填写模型名称。" else ""
-                        feedbackError = models.isEmpty()
-                        showModels = models.isNotEmpty()
-                    }
-                }.onFailure { feedback = providerFailureCopy(it.message.orEmpty()); feedbackError = true }
-            busy = ""
-        }
-    }
-
     fun connect(target: ProviderConfig) {
+        if (target.model.isBlank() && choices.all.isNotEmpty()) {
+            showModels = true
+            return
+        }
         if (target.key.isBlank() || target.baseUrl.isBlank() || (target.custom && target.model.isBlank())) {
             feedback = if (target.custom) "请先填写接口地址、API Key 和模型。" else "请先粘贴服务商的 API Key。"; feedbackError = true
             return
@@ -174,8 +176,7 @@ fun MainSettingsScreen(
                 val ready = if (target.model.isBlank()) {
                     val catalog = client.models(target)
                     if (catalog.has("ok") && !catalog.optBoolean("ok")) error(providerFailureCopy(catalog.optString("error")))
-                    val array = catalog.optJSONArray("chat_models") ?: catalog.optJSONArray("models") ?: JSONArray()
-                    val available = (0 until array.length()).mapNotNull { array.optString(it).takeIf(String::isNotBlank) }
+                    val available = modelChoices(catalog, target.key).chat
                     target.withModel(pickPresetModel(target, available)
                         ?: if (available.isNotEmpty()) throw PresetModelSelectionRequired(available)
                         else error("没有找到可用的对话模型，请选择其他模型或检查账户权限。"))
@@ -198,7 +199,7 @@ fun MainSettingsScreen(
                     }
                 }.onFailure {
                     if (it is PresetModelSelectionRequired) {
-                        models = it.available; showModels = true
+                        choices = ModelChoices(chat = it.available); showModels = true
                         feedback = "请选择要使用的对话模型，然后再次连接。"; feedbackError = false
                     } else { feedback = providerFailureCopy(it.message.orEmpty()); feedbackError = true }
                 }
@@ -276,14 +277,14 @@ fun MainSettingsScreen(
                             } else {
                                 activeId = provider.id; selectedId = provider.id
                                 rememberKey = repository.rememberKeyForProvider(provider.id)
-                                models = emptyList(); showEditor = false; showAdvanced = false
+                                showEditor = false; showAdvanced = false
                                 feedback = ""
                                 onKeyEdited()
                             }
                         }) else null,
                         trailing = {
                             Box(
-                                Modifier.size(36.dp).clip(CircleShape)
+                                Modifier.size(44.dp).clip(CircleShape)
                                     .clickable(enabled = busy.isEmpty(), role = Role.Button) {
                                         selectedId = provider.id
                                         showEditor = !editing
@@ -299,7 +300,7 @@ fun MainSettingsScreen(
                         },
                     )
                     RailReveal(editing && selected != null, spacing = 14.dp, modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = if (editing) 16.dp else 0.dp)) {
-                        if (selected != null) ProviderEditor(
+                        if (selected != null && provider.id == selected.id) ProviderEditor(
                             selected = selected,
                             busy = busy,
                             keyError = keyError,
@@ -318,12 +319,14 @@ fun MainSettingsScreen(
                             onOpenGuide = { help ->
                                 if (providerSetupGuide(selected.id) != null) setupProviderId = selected.id else onOpenUrl(help.guideUrl)
                             },
-                            onFetchModels = { fetchModels(selected) },
+                            choices = choices,
+                            onSelectModel = { if (choices.all.isEmpty()) refresh++ else showModels = true },
+                            onRefreshModels = { refresh++ },
                             onConnect = { connect(selected) },
                             onDelete = {
                                 configs = configs.filterNot { it.id == selectedId }
                                 activeId = configs.firstOrNull()?.id.orEmpty(); selectedId = activeId
-                                models = emptyList(); feedback = ""; showEditor = false
+                                feedback = ""; showEditor = false
                             },
                         )
                     }
@@ -542,8 +545,14 @@ fun MainSettingsScreen(
 
     if (showModels) Dialog(onDismissRequest = { showModels = false }) {
         SettingsSheetDialog(title = "选择模型", icon = "list", tone = RailTone.ACCENT) {
-            Column(Modifier.heightIn(max = 360.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                models.forEach { model ->
+            var showAll by remember(modelSession) { mutableStateOf(choices.chat.isEmpty()) }
+            val models = if (showAll) choices.all else choices.chat
+            if (choices.chat.isNotEmpty() && choices.chat != choices.all) {
+                RailButton(if (showAll) "只看候选对话模型" else "显示全部 ${choices.all.size} 个模型",
+                    { showAll = !showAll }, style = RailButtonStyle.GHOST, compact = true)
+            }
+            LazyColumn(Modifier.heightIn(max = 360.dp).weight(1f, fill = false), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                items(models, key = { it }) { model ->
                     val isSelected = selected?.model == model
                     RailListRow(
                         title = model,
@@ -822,7 +831,9 @@ private fun ProviderEditor(
     onKeyEdited: () -> Unit,
     onPaste: () -> Unit,
     onOpenGuide: (ProviderPresetHelp) -> Unit,
-    onFetchModels: () -> Unit,
+    choices: ModelChoices,
+    onSelectModel: () -> Unit,
+    onRefreshModels: () -> Unit,
     onConnect: () -> Unit,
     onDelete: () -> Unit,
 ) {
@@ -857,13 +868,24 @@ private fun ProviderEditor(
     ) { value -> onKeyEdited(); onEdit { it.copy(key = value.trim()) } }
     if (keyError) RailStatusPill("密钥无效，请检查后重试", tone = RailTone.DANGER, icon = "circle-x")
 
-    RailGroupRowCompact(
-        title = "模型",
-        value = selected.model.ifBlank { "自动选择" },
-        enabled = idle,
-        loading = busy == "models",
-        onClick = onFetchModels,
-    )
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        RailGroupRowCompact(
+            title = "模型",
+            value = selected.model.ifBlank { if (choices.all.isEmpty()) "选择模型" else "点击选择" },
+            enabled = idle && !choices.loading,
+            loading = choices.loading,
+            onClick = onSelectModel,
+            modifier = Modifier.weight(1f).testTag("settings-model-picker"),
+        )
+        RailButton("刷新", onRefreshModels, style = RailButtonStyle.GHOST, compact = true,
+            enabled = idle && !choices.loading, tag = "settings-model-refresh")
+    }
+    if (choices.message.isNotBlank()) {
+        BasicText(choices.message, Modifier.testTag("settings-model-status"), style = RailTheme.captionStyle())
+    }
+    if (choices.manualInput && !showAdvanced) {
+        Field("模型名称", selected.model, enabled = idle) { value -> onEdit { it.withModel(value) } }
+    }
     RailButton(
         label = if (busy == "test") "正在连接…" else "连接并使用",
         onClick = onConnect,
@@ -906,9 +928,9 @@ private fun ProviderEditor(
 }
 
 @Composable
-private fun RailGroupRowCompact(title: String, value: String, enabled: Boolean, loading: Boolean, onClick: () -> Unit) {
+private fun RailGroupRowCompact(title: String, value: String, enabled: Boolean, loading: Boolean, onClick: () -> Unit, modifier: Modifier) {
     Row(
-        Modifier.fillMaxWidth().heightIn(min = 52.dp).clip(RoundedCornerShape(RailTheme.controlRadius))
+        modifier.fillMaxWidth().heightIn(min = 52.dp).clip(RoundedCornerShape(RailTheme.controlRadius))
             .background(RailTheme.surfaceVariant)
             .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
             .semantics { contentDescription = "选择模型，当前 $value" }
