@@ -66,6 +66,8 @@ private val EXPORT_LIMITS = listOf(200, 500, 1000, 5000, 10000)
 
 @Composable
 internal fun TrainScheduleToolView(
+    onSettings: () -> Unit,
+    onAction: (JSONObject, String, Boolean) -> Unit,
     baseUrl: String?,
     onBack: () -> Unit,
     onAskWithContext: (String, UiContextPayload) -> Unit,
@@ -118,16 +120,16 @@ internal fun TrainScheduleToolView(
         WorkbenchToolTopBar(
             title = "查时刻",
             onBack = onBack,
-            askAiEnabled = result != null,
+            askAiEnabled = result != null && !loading && error == null && result?.status != "error",
             onAskAi = {
                 val res = result ?: return@WorkbenchToolTopBar
-                val code = trainInput.trim().uppercase(Locale.ROOT)
+                val code = res.arguments.getString("train")
                 val ctx = UiContextPayload(
                     sourcePage = "train_schedule",
                     summary = "$code 时刻查询",
-                    payload = JSONObject().put("train_code", code).put("summary", res.summary),
+                    payload = res.snapshot(),
                 )
-                onAskWithContext("结合 $code 的时刻表，帮我分析车型、经停和运转亮点", ctx)
+                onAskWithContext("结合 $code ${res.date} 的时刻表，帮我分析车型、经停和运转亮点", ctx)
             },
         )
 
@@ -193,6 +195,9 @@ internal fun TrainScheduleToolView(
             loadingText = "正在查询 ${trainInput.trim().uppercase(Locale.ROOT)} 时刻表…",
             error = error,
             result = result,
+            onRetry = { query(trainInput) },
+            onSettings = onSettings,
+            onAction = onAction,
             emptyIcon = "clock",
             emptyTitle = "车次时刻直查",
             emptyBody = "输入车次（可附带 YYYY-MM-DD 日期），秒查经停站、到发时刻与车型信息。",
@@ -204,6 +209,8 @@ internal fun TrainScheduleToolView(
 
 @Composable
 internal fun TicketQueryToolView(
+    onSettings: () -> Unit,
+    onAction: (JSONObject, String, Boolean) -> Unit,
     baseUrl: String?,
     onBack: () -> Unit,
     onAskWithContext: (String, UiContextPayload) -> Unit,
@@ -261,17 +268,17 @@ internal fun TicketQueryToolView(
         WorkbenchToolTopBar(
             title = "查余票票价",
             onBack = onBack,
-            askAiEnabled = result != null,
+            askAiEnabled = result != null && !loading && error == null && result?.status != "error",
             onAskAi = {
                 val res = result ?: return@WorkbenchToolTopBar
-                val from = fromInput.trim()
-                val to = toInput.trim()
+                val from = res.arguments.getString("from_station")
+                val to = res.arguments.getString("to_station")
                 val ctx = UiContextPayload(
                     sourcePage = "ticket_query",
                     summary = "$from → $to 余票票价",
-                    payload = JSONObject().put("from_station", from).put("to_station", to).put("summary", res.summary),
+                    payload = res.snapshot(),
                 )
-                onAskWithContext("对比一下 $from 到 $to 这批车次的性价比和推荐车次", ctx)
+                onAskWithContext("对比一下 ${res.date} $from 到 $to 这批车次的性价比和推荐车次", ctx)
             },
         )
 
@@ -352,6 +359,9 @@ internal fun TicketQueryToolView(
             loadingText = "正在查询 ${fromInput.trim()} → ${toInput.trim()} 余票与票价…",
             error = error,
             result = result,
+            onRetry = { query(fromInput, toInput) },
+            onSettings = onSettings,
+            onAction = onAction,
             emptyIcon = "ticket",
             emptyTitle = "余票与票价直查",
             emptyBody = "输入出发站与到达站，直接拉取 12306 实时余票、历时与各席别票价。",
@@ -363,6 +373,8 @@ internal fun TicketQueryToolView(
 
 @Composable
 internal fun EmuRoutingToolView(
+    onSettings: () -> Unit,
+    onAction: (JSONObject, String, Boolean) -> Unit,
     baseUrl: String?,
     onBack: () -> Unit,
     onAskWithContext: (String, UiContextPayload) -> Unit,
@@ -420,16 +432,16 @@ internal fun EmuRoutingToolView(
         WorkbenchToolTopBar(
             title = "查交路",
             onBack = onBack,
-            askAiEnabled = result != null,
+            askAiEnabled = result != null && !loading && error == null && result?.status != "error",
             onAskAi = {
                 val res = result ?: return@WorkbenchToolTopBar
-                val q = queryInput.trim().uppercase(Locale.ROOT)
+                val q = res.arguments.optString("train").ifBlank { res.arguments.optString("emu_no") }
                 val ctx = UiContextPayload(
                     sourcePage = "emu_routing",
                     summary = "$q 动车组交路",
-                    payload = JSONObject().put("query", q).put("summary", res.summary),
+                    payload = res.snapshot(),
                 )
-                onAskWithContext("解读一下 $q 今天的动车组担当和交路套跑安排", ctx)
+                onAskWithContext("解读一下 $q ${res.date} 的动车组担当和交路套跑安排", ctx)
             },
         )
 
@@ -478,6 +490,9 @@ internal fun EmuRoutingToolView(
             loadingText = "正在查询 ${queryInput.trim().uppercase(Locale.ROOT)} 动车组交路…",
             error = error,
             result = result,
+            onRetry = { query(queryInput) },
+            onSettings = onSettings,
+            onAction = onAction,
             emptyIcon = "repeat",
             emptyTitle = "动车组交路直查",
             emptyBody = "输入车次（如 G1）或动车组编号（如 CR400BF-5001），查询担当车组与套跑交路。",
@@ -489,6 +504,9 @@ internal fun EmuRoutingToolView(
 
 @Composable
 internal fun PhotoSpotToolView(
+    onSettings: () -> Unit,
+    onAction: (JSONObject, String, Boolean) -> Unit,
+    onTrainTap: (String) -> Unit,
     baseUrl: String?,
     onBack: () -> Unit,
     onAskWithContext: (String, UiContextPayload) -> Unit,
@@ -537,14 +555,14 @@ internal fun PhotoSpotToolView(
         WorkbenchToolTopBar(
             title = "查拍车机位",
             onBack = onBack,
-            askAiEnabled = result != null,
+            askAiEnabled = result != null && !loading && error == null && result?.status != "error",
             onAskAi = {
                 val res = result ?: return@WorkbenchToolTopBar
-                val q = queryInput.trim()
+                val q = res.arguments.getString("location")
                 val ctx = UiContextPayload(
                     sourcePage = "photo_spot_search",
                     summary = "$q 机位检索",
-                    payload = JSONObject().put("query", q).put("summary", res.summary),
+                    payload = res.snapshot(),
                 )
                 onAskWithContext("从 $q 的机位里帮我挑 3 个适合顺光拍车的机位并给交通建议", ctx)
             },
@@ -604,11 +622,14 @@ internal fun PhotoSpotToolView(
             loadingText = "正在离线检索「${queryInput.trim()}」拍车机位…",
             error = error,
             result = result,
+            onRetry = { query(queryInput) },
+            onSettings = onSettings,
+            onAction = onAction,
             emptyIcon = "camera",
             emptyTitle = "离线拍车机位库",
             emptyBody = "输入城市、车站或线路名，直接从离线机位库检索可拍机型、线路与参考机位图。",
             baseUrl = baseUrl,
-            onTrainTap = {},
+            onTrainTap = onTrainTap,
         )
     }
 }
@@ -634,6 +655,7 @@ internal fun RailLoreToolView(
     var error by remember { mutableStateOf<String?>(null) }
     var items by remember { mutableStateOf<List<RailLoreItem>>(emptyList()) }
     var summary by remember { mutableStateOf("") }
+    var searched by remember { mutableStateOf("") }
     var activeJob by remember { mutableStateOf<Job?>(null) }
 
     fun query(raw: String, category: String = selectedCategory) {
@@ -660,6 +682,7 @@ internal fun RailLoreToolView(
                 val res = withContext(Dispatchers.IO) {
                     WorkbenchRepository(baseUrl).invokeCapability("rail_knowledge_lookup", args)
                 }
+                searched = q.ifBlank { category }
                 summary = res.summary
                 items = parseRailLoreItems(res.observation)
             } catch (e: CancellationException) {
@@ -680,9 +703,9 @@ internal fun RailLoreToolView(
         WorkbenchToolTopBar(
             title = "查热梗与铁路科普",
             onBack = onBack,
-            askAiEnabled = items.isNotEmpty(),
+            askAiEnabled = items.isNotEmpty() && !loading && error == null,
             onAskAi = {
-                val q = queryInput.trim().ifBlank { selectedCategory }
+                val q = searched
                 val ctx = UiContextPayload(
                     sourcePage = "rail_knowledge_lookup",
                     summary = "铁路热梗科普：$q（${items.size} 条）",
@@ -909,6 +932,12 @@ internal fun DataExportToolView(
             ?.toMap()
             ?: emptyMap()
 
+    var previewQuery by remember { mutableStateOf<String?>(null) }
+    fun exportQuery() = JSONObject()
+        .put("dataset", selectedDatasetId).put("keyword", keyword.trim())
+        .put("filters", JSONObject(activeFiltersSnapshot()))
+        .put("format", selectedFormat).put("limit", selectedLimit)
+
     fun runPreview() {
         if (baseUrl == null) {
             error = "设备内服务尚未就绪，请稍后重试"
@@ -920,14 +949,17 @@ internal fun DataExportToolView(
             error = null
             exportSuccessMsg = null
             try {
-                preview = withContext(Dispatchers.IO) {
+                val request = exportQuery()
+                val filters = activeFiltersSnapshot()
+                val response = withContext(Dispatchers.IO) {
                     WorkbenchRepository(baseUrl).previewExport(
-                        dataset = selectedDatasetId,
-                        keyword = keyword,
-                        filters = activeFiltersSnapshot(),
-                        format = selectedFormat,
-                        limit = selectedLimit,
+                        request.getString("dataset"), request.getString("keyword"), filters,
+                        request.getString("format"), request.getInt("limit"),
                     )
+                }
+                if (request.toString() == exportQuery().toString()) {
+                    preview = response
+                    previewQuery = request.toString()
                 }
             } catch (e: CancellationException) {
                 throw e
@@ -996,7 +1028,10 @@ internal fun DataExportToolView(
                     .put("filters", filtersJson)
                     .put("format", selectedFormat)
                     .apply {
-                        preview?.let {
+                        preview?.takeIf { previewQuery == exportQuery().toString() }?.let {
+                            put("sample", JSONArray(it.previewRows.take(3).map { row ->
+                                JSONObject(row.entries.take(6).associate { (key, value) -> key to value.take(80) })
+                            }))
                             put("total_matched", it.totalMatched)
                             put("exported_rows", it.exportedRows)
                         }
@@ -1312,6 +1347,9 @@ private fun ColumnScope.WorkbenchCapabilityResultBody(
     loadingText: String,
     error: String?,
     result: CapabilityInvokeResult?,
+    onRetry: () -> Unit,
+    onSettings: () -> Unit,
+    onAction: (JSONObject, String, Boolean) -> Unit,
     emptyIcon: String,
     emptyTitle: String,
     emptyBody: String,
@@ -1331,16 +1369,24 @@ private fun ColumnScope.WorkbenchCapabilityResultBody(
             loading -> WorkbenchLoadingCard(loadingText)
             error != null -> RailCard(contentPadding = PaddingValues(RailTheme.space2)) {
                 RailEmptyState(icon = "warning", title = "查询失败", body = error, tone = RailTone.DANGER)
+                RailButton(label = "重试", onClick = onRetry)
             }
             result != null -> {
-                if (result.cards.isNotEmpty()) {
+                val fares = result.cards.filterIsInstance<TicketFareDisplay>()
+                if (fares.isNotEmpty() && fares.size == result.cards.size) {
+                    FareResultList(fares, onTrainTap = onTrainTap)
+                } else if (result.cards.isNotEmpty()) {
                     result.cards.forEach { card ->
                         DisplayResultCard(
                             result = card,
                             request = dummyState,
-                            onAction = { _, _, _ -> },
-                            onRetry = {},
-                            onSettings = {},
+                            onAction = onAction,
+                            onRetry = onRetry,
+                            onSettings = onSettings,
+                            onFollowup = { prompt ->
+                                val train = prompt.substringAfter("查 ").substringBefore(" ")
+                                onAction(JSONObject().put("kind", "train_schedule").put("train", train), prompt, false)
+                            },
                             onTrainTap = onTrainTap,
                             memoryBaseUrl = baseUrl,
                         )
@@ -1356,6 +1402,89 @@ private fun ColumnScope.WorkbenchCapabilityResultBody(
             }
             else -> RailCard(contentPadding = PaddingValues(RailTheme.space2)) {
                 RailEmptyState(icon = emptyIcon, title = emptyTitle, body = emptyBody, tone = RailTone.ACCENT)
+            }
+        }
+    }
+}
+
+@Composable
+internal fun DelayHistoryToolView(
+    baseUrl: String?,
+    onBack: () -> Unit,
+    onAskWithContext: (String, UiContextPayload) -> Unit,
+) {
+    val scope = rememberCoroutineScope()
+    var mode by remember { mutableStateOf("train") }
+    var input by remember { mutableStateOf("") }
+    var loading by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+    var result by remember { mutableStateOf<CapabilityInvokeResult?>(null) }
+
+    Column(Modifier.fillMaxSize().testTag("tool-delay-history-view")) {
+        WorkbenchToolTopBar(
+            title = "历史正晚点",
+            onBack = onBack,
+            askAiEnabled = result?.status == "ok" && !loading,
+            onAskAi = {
+                val res = result ?: return@WorkbenchToolTopBar
+                onAskWithContext(
+                    "结合这份历史正晚点记录，分析样本覆盖范围和晚点情况",
+                    UiContextPayload("delay_history", "历史正晚点", res.snapshot()),
+                )
+            },
+        )
+        Column(
+            Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(RailTheme.gutter),
+            verticalArrangement = Arrangement.spacedBy(RailTheme.space3),
+        ) {
+            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                for ((key, label) in listOf("train" to "车次", "station" to "车站", "top" to "晚点榜")) {
+                    RailChip(label = label, selected = mode == key, onClick = {
+                        if (!loading && key != mode) {
+                            mode = key
+                            input = ""
+                            result = null
+                            error = null
+                        }
+                    })
+                }
+            }
+            if (mode != "top") {
+                RailTextField(
+                    value = input, onValueChange = { input = it },
+                    placeholder = if (mode == "train") "车次，如 G1" else "站名或电报码，如 北京南",
+                    modifier = Modifier.fillMaxWidth(), tag = "delay-history-input",
+                )
+            }
+            RailButton(
+                label = if (loading) "查询中" else "查询",
+                enabled = !loading && (mode == "top" || input.isNotBlank()),
+                tag = "delay-history-query",
+                onClick = {
+                    val args = JSONObject().put(mode, if (mode == "top") 10 else input.trim())
+                    scope.launch {
+                        loading = true
+                        result = null
+                        error = null
+                        try {
+                            if (baseUrl == null) error = "设备内服务尚未就绪，请稍后重试"
+                            else result = withContext(Dispatchers.IO) {
+                                WorkbenchRepository(baseUrl).invokeCapability("train_delay_history", args)
+                            }
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (_: Exception) {
+                            error = "历史正晚点查询失败，请稍后重试"
+                        } finally {
+                            loading = false
+                        }
+                    }
+                },
+            )
+            (error ?: result?.summary)?.let { text ->
+                RailCard(Modifier.fillMaxWidth()) {
+                    BasicText(text.ifBlank { "暂无归档样本" }, style = RailTheme.cardBodyStyle(RailTheme.inkPrimary))
+                }
             }
         }
     }

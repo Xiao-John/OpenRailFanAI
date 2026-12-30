@@ -24,7 +24,7 @@ LABELS = {
     'ticket_query': '12306 余票与票价', 'emu_routing': '动车组交路查询',
     'station_screen': '12306 车站大屏', 'station_lookup': '车站与电报码查询',
     'rail_route_mileage': '铁路径路与里程', 'photo_spot_search': '拍车机位检索',
-    'rail_news': '铁路新闻',
+    'rail_news': '铁路新闻', 'train_delay_history': '历史正晚点',
     'rail_knowledge_lookup': '铁路知识与黑话词典', 'local_data_export': '本地数据筛选导出',
     'web_search': '公开资料检索',
 }
@@ -53,6 +53,8 @@ _SPECS = {
         'window_start': text('窗口起始 HH:MM，与after_time等价'), 'window_end': text('窗口结束 HH:MM，与before_time等价'), 'train_type': text('车次前缀过滤'),
         'align_now': {'type': 'boolean'}, 'include_route': {'type': 'boolean'}, 'limit': _LIMIT}, ['station']),
     'station_lookup': ({'name': text('车站名、拼音或电报码'), 'limit': _LIMIT}, ['name']),
+    'train_delay_history': ({'train': text('车次号'), 'station': text('车站名或电报码'),
+                             'top': {'type': 'integer', 'minimum': 1, 'maximum': 30}}, []),
     'rail_news': ({'channel': text(enum=['all', 'report', 'notice']),
                    'keyword': text('标题关键词', maxLength=40), 'refresh': {'type': 'boolean'},
                    'limit': {'type': 'integer', 'minimum': 1, 'maximum': 20}}, []),
@@ -189,6 +191,8 @@ def validate(name: str, arguments: dict) -> dict:
         if raw and not recognized:
             raise ValueError('无法识别业务日期，请提供 YYYY-MM-DD')
         args['date'] = day or railway_today().isoformat()
+    if name == 'train_delay_history' and args.get('station') and args.get('train'):
+        raise ValueError('请分别查询车次或车站的历史统计')
     if name == 'train_schedule':
         args.setdefault('include_reference', True)
         if bool(args.get('from_station')) != bool(args.get('to_station')):
@@ -391,7 +395,7 @@ async def _execute(name: str, args: dict, user_context) -> list[dict]:
                     await asyncio.gather(*tasks, return_exceptions=True)
     target = {'emu_routing': 'emu.routing', 'station_screen': 'station.screen', 'station_lookup': 'station.lookup',
               'photo_spot_search': 'photo.spot', 'rail_knowledge_lookup': 'rail.lore',
-              'rail_news': 'rail.news', 'local_data_export': 'data.export'}.get(name)
+              'train_delay_history': 'train.delay_history', 'rail_news': 'rail.news', 'local_data_export': 'data.export'}.get(name)
     if name == 'station_screen' and args['direction'] == 'all':
         return await asyncio.gather(*(_receipt('station.screen', {**args, 'direction': direction, '_requested_direction': 'all'})
                                       for direction in ('departure', 'arrival')))
@@ -428,6 +432,12 @@ async def execute(name: str, arguments: dict, *, user_context=None) -> dict:
     statuses = [r['status'] for r in receipts]
     status = 'ok' if 'ok' in statuses else 'error' if 'error' in statuses else 'empty'
     cards = projection.project(name, receipts)
+    if name == 'ticket_query':
+        for receipt in receipts:
+            if receipt['tool'] == 'ticket.price':
+                receipt['comparisons'] = [{k: card.get(k) for k in
+                    ('train_code', 'date', 'from_station', 'to_station', 'duration', 'comparison')}
+                    for card in cards if card.get('comparison')]
     if name == 'rail_route_mileage':
         # The coordinates belong to the card. Sending the polyline to the model
         # a second time can crowd actual station and mileage evidence out of context.
@@ -446,6 +456,8 @@ async def execute(name: str, arguments: dict, *, user_context=None) -> dict:
     sources = list(dict.fromkeys(s for r in receipts for s in r.get('sources', [])))
     summaries = [r.get('error') or r.get('note') or r.get('text') or r['status'] for r in receipts]
     summary = '；'.join(dict.fromkeys(s.splitlines()[0] for s in summaries if s))[:500]
+    if name == 'train_delay_history':
+        summary = receipts[0].get('text') or summary
     if name == 'rail_news' and status == 'ok' and receipts[0].get('total') is not None:
         summary = f"近 30 天匹配 {receipts[0]['total']} 条，按发布日期排序"
     partial = len(set(statuses)) > 1 or any(card.get('partial') for card in cards)

@@ -296,6 +296,9 @@ def project(name: str, receipts: list[dict]) -> list[dict]:
                            'train_code': receipt.get('query_context', {}).get('train'),
                            'date': receipt.get('query_context', {}).get('date')})
     cards = serialize_display_results(good, errors)
+    if name == "ticket_query":
+        from app.data.fare_analytics import compare_fare_cards
+        compare_fare_cards(cards)
     if not cards and any(r['status'] == 'empty' for r in receipts):
         cards = [{'kind': 'empty', 'status': 'empty', 'tool': name,
                   'message': '；'.join(dict.fromkeys(r.get('error') or r.get('note') or '未查询到符合条件的记录' for r in receipts)), 'sources': list(dict.fromkeys(s for r in receipts for s in r.get('sources', [])))}]

@@ -560,7 +560,17 @@ class TrainScheduleTool(Tool):
             from app.data import dict as _dict
 
             if _dict.available():
-                local_stops = _dict.trip_stops(train_code)
+                state, local_stops = _dict.trip_snapshot(train_code, date_str)
+                problem = {
+                    "invalid": "本地开行日历不完整",
+                    "ambiguous": "同号车次匹配多条行程，无法确定唯一站序",
+                    "outside": "查询日期超出本地开行日历覆盖范围",
+                    "unmatched": "本地日历中没有匹配该日的行程",
+                }.get(state)
+                if problem:
+                    return ToolResult(ok=False, status="error",
+                        error=f"实时查询未成功，{problem}，无法确认当日运行情况。")
+                coverage = "未提供开行日历，无法确认当日开行" if state == "undated" else "已匹配开行日历"
                 if local_stops:
                     names = [x["station"] for x in local_stops]
                     fetched = _now_iso()
@@ -588,7 +598,7 @@ class TrainScheduleTool(Tool):
                         ok=True,
                         data={
                             "train_code": train_code, "source": "local-gtfs",
-                            "schedule_type": "图定（本地快照）",
+                            "schedule_type": f"图定（本地快照，{coverage}）",
                             "train_date": date_str,
                             "stops": local_stops, "stop_count": len(local_stops),
                             "stops_with_times": bool(include_reference),
@@ -596,9 +606,9 @@ class TrainScheduleTool(Tool):
                             "first_station": names[0], "last_station": names[-1],
                             "distance_km": local_stops[-1].get("distance_km"),
                         },
-                        text=text,
+                        text=text + "\n" + coverage,
                         sources=["https://github.com/wensimehrp/chinese-railway-gtfs"],
-                        note=("本地 GTFS 快照（周更）：可回答经停站/站序/图定时刻；"
+                        note=(f"本地 GTFS 快照（周更），{coverage}。可回答经停站/站序/图定时刻；"
                               "**不是**实时数据，也不能给出余票"),
                         total=len(local_stops), shown=len(local_stops),
                         filters={"车次": train_code}, fetched_at=fetched,

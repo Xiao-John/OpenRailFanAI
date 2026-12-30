@@ -234,18 +234,16 @@ internal fun MainChatScreen(
     val tokenTotal = remember(conversationTokens, messages) {
         conversationTokens ?: messages.filter { it.role == "assistant" }.sumOf { replyTokenUsage(it.meta) ?: 0L }
     }
-    val persistedResults = remember(messages) {
-        messages.filter { it.role == "assistant" }.flatMap {
-            DisplayResultParser.parseArray(it.meta?.optJSONArray("displayResults"))
-        }
-    }
-    val unpersistedResults = remember(chatState.results, persistedResults) {
-        chatState.results.filterNot { it in persistedResults }
-    }
     val stoppedAnswerPersisted = remember(messages, chatState.answer) {
         messages.lastOrNull()?.let {
             it.role == "assistant" && it.meta?.optBoolean("stopped") == true && it.content == chatState.answer
         } == true
+    }
+    val liveBlocks = remember(chatState.answer, chatState.results, chatState.streamedCards, stoppedAnswerPersisted, chatState.phase) {
+        if (chatState.busy || (chatState.phase == ChatPhase.STOPPED && !stoppedAnswerPersisted)) {
+            replyBlocks(chatState.answer, chatState.results,
+                chatState.streamedCards.map { it?.optInt("answer_offset_utf16", -1) ?: -1 })
+        } else emptyList()
     }
     val followupSchedule = remember(messages) {
         messages.lastOrNull()?.takeIf { it.role == "assistant" }?.let { message ->
@@ -462,7 +460,11 @@ internal fun MainChatScreen(
                         val storedLatencyMs = remember(metadata) { metadata?.takeIf { it.has("latencyMs") && !it.isNull("latencyMs") }?.optDouble("latencyMs") }
                         val storedMemoryContext = remember(metadata) { MemoryContextParser.parse(metadata?.optJSONObject("memoryContext")) }
                         val messageProfile = remember(metadata, assistantProfile) { metadata?.optJSONObject("assistant")?.let(AssistantProfileRepository::parseProfile) ?: assistantProfile }
-                        val presentationBody = remember(message.content, storedResults) { farePresentationBody(message.content, storedResults) }
+                        val blocks = remember(message.content, metadata) {
+                            val offsets = cardOffsets(metadata?.optJSONArray("displayResults"))
+                            val text = if (offsets.any { it >= 0 }) message.content else farePresentationBody(message.content, storedResults)
+                            replyBlocks(text, storedResults, offsets)
+                        }
                         val hasHeaderMeta = message.meta?.optString("thinking").orEmpty().isNotBlank() ||
                             storedToolSteps.isNotEmpty() ||
                             (storedMemoryContext != null && !storedMemoryContext.stale && (storedMemoryContext.refs.isNotEmpty() || storedMemoryContext.sessionRefs.isNotEmpty()))
@@ -499,54 +501,49 @@ internal fun MainChatScreen(
                             toolSteps = storedToolSteps,
                             answerPolicy = storedAnswerPolicy,
                         )
-                        val storedFareCards = storedResults.filterIsInstance<TicketFareDisplay>()
-                        val useGroupedFares = storedFareCards.size >= 2
-                        val renderedResults = if (useGroupedFares) storedResults.filterNot { it is TicketFareDisplay } else storedResults
                         val legacyPhotoSnapshot = metadata?.optJSONObject("photoSpots")
                         val fallbackErrorMsg = metadata?.optString("error")?.takeIf { it.isNotBlank() && storedResults.none { result -> result is ErrorDisplay } }
                         var avatarRendered = hasHeaderMeta
                         var hasAboveBlock = hasHeaderMeta
-                        if (useGroupedFares) {
+                        val firstMarkdown = blocks.indexOfFirst { it is ReplyBlock.Markdown }
+                        blocks.forEachIndexed { part, block ->
                             val showAvatarHere = !avatarRendered
                             avatarRendered = true
-                            Row(Modifier.fillMaxWidth().padding(top = if (hasAboveBlock) 8.dp else 0.dp).captureLayoutConstraints("result-card-host", onLayoutDiagnostics)) {
-                                Box(Modifier.width(42.dp).heightIn(min = 32.dp), contentAlignment = androidx.compose.ui.Alignment.TopStart) {
+                            val row = Modifier.fillMaxWidth().padding(top = if (hasAboveBlock) 8.dp else 0.dp)
+                            Row(if (block is ReplyBlock.Markdown) row else row.captureLayoutConstraints("result-card-host", onLayoutDiagnostics)) {
+                                Box(Modifier.width(42.dp).heightIn(min = if (showAvatarHere) 34.dp else 0.dp), contentAlignment = androidx.compose.ui.Alignment.TopStart) {
                                     if (showAvatarHere) AssistantAvatar(tagged = true, profile = messageProfile, baseUrl = photoBackendUrl)
                                 }
-                                FareResultList(storedFareCards, Modifier.weight(1f), onTrainTap = onTrainTap)
-                            }
-                            hasAboveBlock = true
-                        }
-                        renderedResults.forEachIndexed { _, result ->
-                            val showAvatarHere = !avatarRendered
-                            avatarRendered = true
-                            Row(Modifier.fillMaxWidth().padding(top = if (hasAboveBlock) 8.dp else 0.dp).captureLayoutConstraints("result-card-host", onLayoutDiagnostics)) {
-                                Box(
-                                    Modifier.width(42.dp).heightIn(min = 32.dp),
-                                    contentAlignment = androidx.compose.ui.Alignment.TopStart,
-                                ) {
-                                    if (showAvatarHere) {
-                                        AssistantAvatar(tagged = true, profile = messageProfile, baseUrl = photoBackendUrl)
+                                when (block) {
+                                    is ReplyBlock.Markdown -> {
+                                        val tag = if (part == firstMarkdown) "main-answer-$index" else "main-answer-$index-$part"
+                                        Box(Modifier.weight(1f)) {
+                                            MarkdownAnswer(block.text, Modifier.testTag(tag), firstTextTag = "$tag-text")
+                                        }
+                                    }
+                                    is ReplyBlock.Fares -> FareResultList(block.results, Modifier.weight(1f), onTrainTap = onTrainTap)
+                                    is ReplyBlock.Card -> {
+                                        val result = block.result
+                                        DisplayResultCard(
+                                            result, storedRequest, onAction,
+                                            onRetry = { onRegenerateMessage?.invoke(message) ?: onRetryQuery(metadata?.optString("query").orEmpty()) },
+                                            modifier = Modifier.weight(1f).captureLayoutConstraints("result-card", onLayoutDiagnostics),
+                                            onSettings = {
+                                                val category = (result as? ErrorDisplay)?.value?.message?.let(::mainErrorCategory)
+                                                    ?: metadata?.optString("error")?.let(::mainErrorCategory)
+                                                onSettings(category)
+                                            },
+                                            datePicker = datePicker,
+                                            onFollowup = { draft -> onFollowup(draft); inputFocusRequester.requestFocus() },
+                                            onTrainTap = onTrainTap,
+                                            onSaveRailLogEntry = onSaveRailLogEntry,
+                                            memoryBaseUrl = photoBackendUrl,
+                                            memorySessionId = memorySessionId,
+                                            excludedMemoryIds = excludedMemoryIds,
+                                            onToggleExcludeMemory = onToggleExcludeMemory,
+                                        )
                                     }
                                 }
-                                DisplayResultCard(
-                                    result, storedRequest, onAction,
-                                    onRetry = { onRegenerateMessage?.invoke(message) ?: onRetryQuery(metadata?.optString("query").orEmpty()) },
-                                    modifier = Modifier.weight(1f).captureLayoutConstraints("result-card", onLayoutDiagnostics),
-                                    onSettings = {
-                                        val category = (result as? ErrorDisplay)?.value?.message?.let(::mainErrorCategory)
-                                            ?: metadata?.optString("error")?.let(::mainErrorCategory)
-                                        onSettings(category)
-                                    },
-                                    datePicker = datePicker,
-                                    onFollowup = { draft -> onFollowup(draft); inputFocusRequester.requestFocus() },
-                                    onTrainTap = onTrainTap,
-                                    onSaveRailLogEntry = onSaveRailLogEntry,
-                                    memoryBaseUrl = photoBackendUrl,
-                                    memorySessionId = memorySessionId,
-                                    excludedMemoryIds = excludedMemoryIds,
-                                    onToggleExcludeMemory = onToggleExcludeMemory,
-                                )
                             }
                             hasAboveBlock = true
                         }
@@ -592,23 +589,7 @@ internal fun MainChatScreen(
                             }
                             hasAboveBlock = true
                         }
-                        val hasAnswerBlock = presentationBody.isNotBlank()
-                        if (hasAnswerBlock) {
-                            val showAvatarHere = !avatarRendered
-                            avatarRendered = true
-                            Row(Modifier.fillMaxWidth().padding(top = if (hasAboveBlock) 8.dp else 0.dp), verticalAlignment = androidx.compose.ui.Alignment.Top) {
-                                Box(Modifier.width(42.dp).heightIn(min = if (showAvatarHere) 34.dp else 0.dp), contentAlignment = androidx.compose.ui.Alignment.TopStart) {
-                                    if (showAvatarHere) {
-                                        AssistantAvatar(tagged = true, profile = messageProfile, baseUrl = photoBackendUrl)
-                                    }
-                                }
-                                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    MarkdownAnswer(presentationBody, Modifier.testTag("main-answer-$index"), firstTextTag = "main-answer-$index-text")
-                                }
-                            }
-                        }
-                        val replyText = listOf(presentationBody.takeIf(String::isNotBlank),
-                            storedResults.joinToString("\n\n") { replyClipboardText(it) }.takeIf(String::isNotBlank),
+                        val replyText = listOf(replyText(blocks).takeIf(String::isNotBlank),
                             photoClipboardText(metadata?.optJSONObject("photoSpots")).takeIf(String::isNotBlank),
                             metadata?.optString("error")?.takeIf(String::isNotBlank)).filterNotNull().distinct().joinToString("\n\n")
                         val originalQuery = metadata?.optString("query")?.takeIf(String::isNotBlank)
@@ -663,42 +644,33 @@ internal fun MainChatScreen(
                         }
                         ThinkingDisclosure(chatState.thinking, thinkingDefaultCollapsed, "live-thinking",
                             busy = chatState.busy, stateKey = chatState.requestId.orEmpty())
-                        RailReveal(chatState.answer.isBlank() && chatState.toolSteps.isEmpty() && unpersistedResults.isEmpty()) {
+                        RailReveal(chatState.answer.isBlank() && chatState.toolSteps.isEmpty() && chatState.results.isEmpty()) {
                             QueryLoadingCard(chatState.recognized, chatState.stage)
                         }
                     }
                 }
             }
-            itemsIndexed(if (showLiveReply && (chatState.busy || chatState.phase == ChatPhase.STOPPED)) unpersistedResults else emptyList()) { resultIndex, result ->
+            itemsIndexed(if (showLiveReply) liveBlocks else emptyList()) { part, block ->
                 Row(Modifier.fillMaxWidth()) {
                     Box(Modifier.width(42.dp)) {
-                        if (!chatState.busy && resultIndex == 0) {
-                            AssistantAvatar(tagged = false)
-                        }
+                        if (!chatState.busy && part == 0) AssistantAvatar(tagged = false)
                     }
-                    DisplayResultCard(
-                        result, chatState, onAction, onRetry,
-                        onSettings = { onSettings(chatState.error?.let(::mainErrorCategory)) },
-                        modifier = Modifier.weight(1f),
-                        onFollowup = { draft -> onFollowup(draft); inputFocusRequester.requestFocus() },
-                        onTrainTap = onTrainTap,
-                        onSaveRailLogEntry = onSaveRailLogEntry,
-                        memoryBaseUrl = photoBackendUrl,
-                        memorySessionId = memorySessionId,
-                        excludedMemoryIds = excludedMemoryIds,
-                        onToggleExcludeMemory = onToggleExcludeMemory,
-                    )
-                }
-            }
-            if (showLiveReply && chatState.answer.isNotBlank() &&
-                (chatState.busy || (chatState.phase == ChatPhase.STOPPED && !stoppedAnswerPersisted))) item(key = "live-answer") {
-                Row(Modifier.fillMaxWidth()) {
-                    Box(Modifier.width(42.dp)) {
-                        if (!chatState.busy && unpersistedResults.isEmpty()) {
-                            AssistantAvatar(tagged = false)
-                        }
+                    when (block) {
+                        is ReplyBlock.Markdown -> Box(Modifier.weight(1f)) { MarkdownAnswer(block.text) }
+                        is ReplyBlock.Fares -> FareResultList(block.results, Modifier.weight(1f), onTrainTap = onTrainTap)
+                        is ReplyBlock.Card -> DisplayResultCard(
+                            block.result, chatState, onAction, onRetry,
+                            onSettings = { onSettings(chatState.error?.let(::mainErrorCategory)) },
+                            modifier = Modifier.weight(1f),
+                            onFollowup = { draft -> onFollowup(draft); inputFocusRequester.requestFocus() },
+                            onTrainTap = onTrainTap,
+                            onSaveRailLogEntry = onSaveRailLogEntry,
+                            memoryBaseUrl = photoBackendUrl,
+                            memorySessionId = memorySessionId,
+                            excludedMemoryIds = excludedMemoryIds,
+                            onToggleExcludeMemory = onToggleExcludeMemory,
+                        )
                     }
-                    Box(Modifier.weight(1f)) { MarkdownAnswer(chatState.answer) }
                 }
             }
             if (!chatState.busy && messages.any { it.role == "assistant" }) item(key = "assistant-ai-disclaimer") {
@@ -1262,7 +1234,8 @@ private fun suggestedQuery(choice: String, value: ScheduleResult): String = when
     else -> "查一下 ${value.date.orEmpty()} ${value.trainCode.orEmpty()} 的担当车组"
 }
 
-private fun replyClipboardText(result: DisplayResult): String = when (result) {
+internal fun replyClipboardText(result: DisplayResult): String = when (result) {
+    is TrainComparisonDisplay -> result.value.clipboard()
     is TrainScheduleDisplay -> scheduleClipboardText(result.value)
     is TicketFareDisplay -> fareClipboardText(result.value)
     is TrainBatchDisplay -> result.value.items.joinToString("\n\n") { replyClipboardText(it) }

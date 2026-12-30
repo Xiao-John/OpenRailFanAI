@@ -1,6 +1,7 @@
 package org.openrailfanai.app
 
 import java.util.UUID
+import org.json.JSONObject
 
 enum class ChatPhase { IDLE, CONNECTING, STREAMING, COMPLETED, FAILED, STOPPED }
 
@@ -79,6 +80,7 @@ data class ChatUiState(
     val memoryContext: MemoryContextInfo? = null,
     val assistantProfileJson: String? = null,
     val assistantPersonalityJson: String? = null,
+    val streamedCards: List<JSONObject?> = emptyList(),
 ) {
     val busy: Boolean get() = phase == ChatPhase.CONNECTING || phase == ChatPhase.STREAMING
     val terminal: Boolean get() = phase == ChatPhase.COMPLETED || phase == ChatPhase.FAILED || phase == ChatPhase.STOPPED
@@ -102,7 +104,7 @@ class ChatStateMachine(initial: ChatUiState = ChatUiState()) {
         preservedResults = if (preserveResults) state.results else emptyList()
         streamedCardIds.clear()
         state = ChatUiState(requestId = id, query = query, phase = ChatPhase.CONNECTING,
-            results = preservedResults)
+            results = preservedResults, streamedCards = List(preservedResults.size) { null })
         return id
     }
 
@@ -121,6 +123,7 @@ class ChatStateMachine(initial: ChatUiState = ChatUiState()) {
         memoryContext: MemoryContextInfo? = null,
         assistantProfileJson: String? = null,
         assistantPersonalityJson: String? = null,
+        displayCardJson: JSONObject? = null,
     ): Boolean {
         if (!accepts(id)) return false
         state = when (type) {
@@ -134,8 +137,20 @@ class ChatStateMachine(initial: ChatUiState = ChatUiState()) {
                 state.copy(phase = ChatPhase.STREAMING, toolSteps = updated)
             }
             "display_result" -> {
-                val updated = if (displayCard != null) upsertDisplayCard(state.results, displayCardId, displayCard) else state.results
-                state.copy(phase = ChatPhase.STREAMING, results = updated)
+                if (displayCard == null) state else {
+                    val cardId = displayCardId?.takeIf(String::isNotBlank)
+                    val index = if (cardId == null) -1 else streamedCardIds.indexOf(cardId)
+                    if (index < 0) {
+                        streamedCardIds.add(cardId)
+                        state.copy(phase = ChatPhase.STREAMING, results = state.results + displayCard,
+                            streamedCards = state.streamedCards + displayCardJson)
+                    } else {
+                        val position = preservedResults.size + index
+                        state.copy(phase = ChatPhase.STREAMING,
+                            results = state.results.toMutableList().also { it[position] = displayCard },
+                            streamedCards = state.streamedCards.toMutableList().also { it[position] = displayCardJson })
+                    }
+                }
             }
             "memory_context" -> {
                 val ctx = if (memoryContext?.stale == true) memoryContext.copy(refs = emptyList()) else memoryContext
@@ -160,18 +175,6 @@ class ChatStateMachine(initial: ChatUiState = ChatUiState()) {
         return if (index >= 0) steps.toMutableList().also { it[index] = incoming } else steps + incoming
     }
 
-    private fun upsertDisplayCard(cards: List<DisplayResult>, cardId: String?, incoming: DisplayResult): List<DisplayResult> {
-        val normalizedId = cardId?.takeIf(String::isNotBlank)
-        if (normalizedId != null) {
-            val index = streamedCardIds.indexOfFirst { it == normalizedId }
-            if (index >= 0 && preservedResults.size + index < cards.size) {
-                return cards.toMutableList().also { it[preservedResults.size + index] = incoming }
-            }
-        }
-        streamedCardIds.add(normalizedId)
-        return cards + incoming
-    }
-
     fun complete(id: String, outcome: ChatStreamOutcome): Boolean {
         if (!accepts(id)) return false
         val finalSteps = if (outcome.toolSteps.isNotEmpty()) outcome.toolSteps else state.toolSteps
@@ -181,6 +184,7 @@ class ChatStateMachine(initial: ChatUiState = ChatUiState()) {
             thinking = outcome.thinking,
             // Done is authoritative for this turn. Streamed cards already occur in the outcome.
             results = if (preservedResults.isNotEmpty()) mergeResults(preservedResults, outcome.displayResults) else outcome.displayResults,
+            streamedCards = emptyList(),
             error = outcome.error,
             intent = outcome.intent,
             sources = outcome.sources,

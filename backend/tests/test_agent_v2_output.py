@@ -21,6 +21,51 @@ def fare(code='G1', amount='553', seat='二等座', day=TODAY):
 
 
 class OutputTests(unittest.TestCase):
+    def test_supported_timetable_keeps_analysis_tables_and_followup(self):
+        cards = [dict(schedule(), to_station='上海虹桥', arrive_time='11:24')]
+        text = ('**G1 今天图定 08:00 发车，11:24 到达上海虹桥。**\n\n'
+                '| 约见地点 | 建议 |\n|---|---|\n| 虹桥站内 | 可以考虑 |\n| 市区 | 换早一班 |\n\n'
+                '从下车到约见只剩 36 分钟。建议提前 30 分钟到场。你约在哪儿？')
+        for visible in (cards, []):
+            result = publish(text, visible, evidence_cards=cards)
+            self.assertEqual(text, result['answer'])
+            self.assertFalse(result['degraded'])
+
+    def test_an_appointment_in_the_next_clause_is_not_a_train_time(self):
+        card = dict(schedule(), to_station="上海虹桥", arrive_time="11:24")
+        text = "G1 在 11:24 到上海虹桥，离12点约见只有36分钟，打车预算100元。"
+        self.assertEqual(publish(text, [card])["answer"], text)
+        self.assertTrue(publish("G1 从北京南出发，12点到达上海虹桥。", [card])["degraded"])
+
+    def test_reference_comparisons_versus_live_delay(self):
+        cards = [{'kind':'train_schedule_batch', 'items':[schedule(), schedule('G936', '07:51')]}]
+        text = ('G1 比 G936 晚走 9 分钟，只晚到 5 分钟。\n'
+                '- 选 G1：可以晚 **9分钟**出发，只晚 **5分钟**到。\n'
+                '- 选 G936：早到 **5分钟**。')
+        self.assertEqual(publish(text, cards)['answer'], text)
+        self.assertTrue(publish('G1今天晚了12分钟。', cards)['degraded'])
+
+    def test_do_not_replace_good_prose_around_an_unsupported_claim(self):
+        text = '我建议先看出站距离。G1今天09:00发车。\n\n### 备选\n也可以提前一天到。'
+        result = publish(text, [schedule()])
+        self.assertTrue(result['degraded'])
+        self.assertNotIn('09:00', result['answer'])
+        self.assertTrue(result['answer'].startswith('我建议先看出站距离。'))
+        self.assertTrue(result['answer'].endswith('\n\n### 备选\n也可以提前一天到。'))
+        self.assertEqual(publish('今天 G1 的时刻表没查到。可以按出站距离做准备。', [])['degraded'], False)
+
+    def test_fare_analysis_and_snapshot_inventory(self):
+        card = fare(seat='second_class')
+        card['availability'] = {'status':'success', 'fetched_at':'10:00',
+                                'seats':[{'seat':'二等座','availability':5,'status':'available'}]}
+        text = ('G1 二等座 **553 元**，二等座仅剩 5 张。\n一等座有优势，但我想把 380 元差价留给住宿。'
+                '如果需要办公，我才会加这 380 元上一等座。')
+        self.assertEqual(text, publish(text, [card])['answer'])
+        for invalid in ('G1今天二等座仅剩6张。', 'G1今天一等座仅剩5张。'):
+            self.assertTrue(publish(invalid, [card])['degraded'])
+        card['availability'].pop('fetched_at')
+        self.assertTrue(publish('G1今天二等座仅剩5张。', [card])['degraded'])
+
     def test_specific_time_without_tools_is_replaced(self):
         for text in ('G1 今日08:00发车。','G1今天8点发车。','今天08:00发车。'):
             with self.subTest(text=text):
@@ -64,7 +109,8 @@ class OutputTests(unittest.TestCase):
 
     def test_fares_bound_to_train_date_and_seat(self):
         cards=[fare('G1','553','二等座'),fare('G2','100','一等座')]
-        self.assertIn('二等座 553 元', publish('G1今天二等座票价553元。',cards)['answer'])
+        text = 'G1今天二等座票价553元。'
+        self.assertEqual(text, publish(text, cards)['answer'])
         self.assertTrue(publish('G1今天票价100元。',cards)['degraded'])
         self.assertTrue(publish('G1今天一等座票价553元。',cards)['degraded'])
         self.assertTrue(publish('G1明天二等座票价553元。',cards)['degraded'])

@@ -5,10 +5,11 @@
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <title>RailFanAI</title>
   <meta name="description" content="RailFanAI 提供 Android 免费版和 macOS、Windows 桌面专业版。用手机查车次、余票和担当车组，在电脑上查看列车运行图、比较换乘方案和票价。">
-  <meta name="theme-color" content="#fcfaf3">
-  <link rel="icon" href="/mark.svg">
-  <link rel="stylesheet" href="/style.css">
-  <script defer src="/main.js"></script>
+  <meta name="theme-color" content="#ffffff">
+  <link rel="icon" type="image/svg+xml" href="favicon.svg">
+  <link rel="stylesheet" href="style.css">
+  <script defer src="demo.js"></script>
+  <script defer src="main.js"></script>
 </head>
 <body id="home">
   <svg xmlns="http://www.w3.org/2000/svg" style="display:none" aria-hidden="true">
@@ -19,68 +20,130 @@
   </svg>
   <header>
     <div class="wrap bar">
-      <a class="brand" href="#home"><img src="/mark.svg" width="45" height="36" alt="">RailFan<span>AI</span></a>
+      <a class="brand" href="#home"><img src="mark.svg" width="68" height="39" alt="RailFanAI 首页"></a>
       <nav id="nav" aria-label="主导航">
         <a href="#home" aria-current="location">首页</a>
-        <a href="#features">功能实览</a>
+        <a href="#features">功能演示</a>
         <a href="#buy">购买与激活</a>
         <a href="#free">免费版</a>
         <a href="#delays">正晚点查询</a>
         <a href="#data">数据资源</a>
       </nav>
       <a class="btn top-download" href="#downloads"><svg class="icon" aria-hidden="true"><use href="#download"/></svg>下载应用</a>
-      <button id="menu" aria-label="导航菜单" aria-controls="nav" aria-expanded="false"><svg class="icon"><path d="M2 5h16M2 10h16M2 15h16"/></svg></button>
+      <button id="menu" aria-label="导航菜单" aria-controls="nav" aria-expanded="false">
+        <svg class="icon" aria-hidden="true" viewBox="0 0 20 20"><path d="M2 5h16M2 10h16M2 15h16"/><path d="M4 4l12 12M4 16 16 4"/></svg>
+      </button>
     </div>
   </header>
   <main>
     <section class="hero">
-      <img src="/landscape.svg" alt="" fetchpriority="high">
+      <img class="landscape" src="landscape.svg" width="1440" height="570" alt="" fetchpriority="high">
       <div class="wrap">
-        <h1>RailFan<em>AI</em></h1>
+        <h1><img src="wordmark.svg" width="690" height="126" alt="RailFanAI"></h1>
         <p class="tagline">铁路出行与数据分析</p>
-        <p>用手机查车次、余票和担当车组。<br>在电脑上看运行图、算换乘、比票价。</p>
         <div class="actions">
-          <a class="btn" href="#buy">
-            <span>专业版 <span class="price">¥8.90 / 月</span><small>macOS · Windows</small></span>
+          <a href="#buy">
+            <span>桌面专业版 <span class="price">¥8.90 / 月</span></span>
             <svg class="icon" aria-hidden="true"><use href="#arrow"/></svg>
           </a>
-          <a class="btn secondary" href="#free">
-            <span>免费版<small>Android</small></span>
+          <a href="#free">
+            <span>Android 免费版</span>
             <svg class="icon" aria-hidden="true"><use href="#arrow"/></svg>
           </a>
         </div>
       </div>
     </section>
-    <section id="features" class="wrap">
-      <h2>桌面专业版功能</h2>
-      <div class="choices" role="group" aria-label="选择专业版功能">
+    <section id="features" class="wrap" aria-labelledby="demo-title">
+      <div class="demo-head">
+        <h2 id="demo-title">桌面专业版演示</h2>
+        <div class="choices" role="group" aria-label="选择专业版功能">
           <button aria-pressed="true" aria-controls="atlas" aria-label="区段图集"><span class="wide">区段图集</span><span class="brief">图集</span></button>
           <button aria-pressed="false" aria-controls="transfer" aria-label="换乘试算"><span class="wide">换乘试算</span><span class="brief">换乘</span></button>
           <button aria-pressed="false" aria-controls="fares" aria-label="票价分析"><span class="wide">票价分析</span><span class="brief">票价</span></button>
           <button aria-pressed="false" aria-controls="copilot">Copilot</button>
           <button aria-pressed="false" aria-controls="shortcuts" aria-label="快捷指令"><span class="wide">快捷指令</span><span class="brief">指令</span></button>
+        </div>
       </div>
       <div class="screens">
         <figure id="atlas">
-          <figcaption>在地图上选中一趟车，对照运行图和沿途停站，查看它何时经过哪座车站。</figcaption>
-          <a href="/pro/atlas.webp" target="_blank" rel="noopener" aria-label="查看区段图集原图"><img src="/pro/atlas.webp" alt="杭州东至上海虹桥区段，G1632 次的线路、运行图与到发时刻" loading="lazy" decoding="async"></a>
+          <a class="preview" href="pro/atlas.webp" target="_blank" rel="noopener" aria-label="查看区段图集原图">
+            <img src="pro/atlas.webp" width="2200" height="1330" alt="G1632 在沪昆高铁杭州东至上海虹桥段的线路、运行图与到发时刻" fetchpriority="high">
+            <span class="spot map-stop"></span><span class="spot chart-stop"></span>
+          </a>
+          <figcaption>
+            <h3>跟着 G1632 看停站</h3>
+            <p>从杭州东到上海虹桥，区段用时 59 分钟。点选车站，在地图和运行图上找到它。</p>
+            <div class="stops" role="group" aria-label="在地图和运行图上定位车站">
+              <button aria-pressed="false" data-map="41,52.4" data-chart="47.25,74"><strong>杭州东</strong><span>10:15 发</span></button>
+              <button aria-pressed="false" data-map="42.2,50" data-chart="50.05,75.7"><strong>临平南</strong><span>10:25 到<small>10:27 发</small></span></button>
+              <button aria-pressed="true" data-map="49.4,41.5" data-chart="55.2,82.6"><strong>嘉兴南</strong><span>10:45 到<small>10:47 发</small></span></button>
+              <button aria-pressed="false" data-map="56.7,28" data-chart="62.4,92.2"><strong>上海虹桥</strong><span>11:14 到</span></button>
+            </div>
+          </figcaption>
         </figure>
         <figure id="transfer" hidden>
-          <figcaption>设置中转站和最短换乘时间，比较能到达的车站、到达时刻和换乘余量。</figcaption>
-          <a href="/pro/transfer.webp" target="_blank" rel="noopener" aria-label="查看换乘试算原图"><img src="/pro/transfer.webp" alt="从帽儿山西经哈尔滨换乘的可达车站与用时对比" loading="lazy" decoding="async"></a>
+          <a class="preview" href="pro/transfer.webp" target="_blank" rel="noopener" aria-label="查看换乘试算原图">
+            <img src="pro/transfer.webp" width="2200" height="1330" alt="从帽儿山西经哈尔滨换乘，最短换乘 15 分钟时的桌面版示例" loading="lazy">
+          </a>
+          <figcaption>
+            <h3>在哈尔滨，能赶上 D552 吗？</h3>
+            <p>从帽儿山西乘 D7964，15:00 到哈尔滨。去长春的 D552 在 15:30 发车。原图预留 15 分钟，试试改成 31 分钟。</p>
+            <label for="buffer">最短换乘时间 <span id="buffer-value"></span></label>
+            <input type="range" id="buffer" min="5" max="60" value="15">
+            <output for="buffer" id="connection"></output>
+          </figcaption>
         </figure>
         <figure id="fares" hidden>
-          <figcaption>查询在线报价，或调出历史样本。按席别、预算和发车时段筛选，找出票价和历时都占优的方案。</figcaption>
-          <a href="/pro/fares.webp" target="_blank" rel="noopener" aria-label="查看票价分析原图"><img src="/pro/fares.webp" alt="票价记录与区间用时对照，报价不代表有余票" loading="lazy" decoding="async"></a>
+          <a class="preview" href="pro/fares.webp" target="_blank" rel="noopener" aria-label="查看票价分析原图">
+            <img src="pro/fares.webp" width="2200" height="1330" alt="南京南至上海虹桥，二等座历史票价与区间用时的对比" loading="lazy">
+            <span class="spot fare-point"></span>
+          </a>
+          <figcaption>
+            <h3>预算内，哪趟车最快？</h3>
+            <p>从南京南到上海虹桥。调整二等座预算，比较图中四个优选车次的用时。</p>
+            <label for="budget">二等座预算 <span id="budget-value"></span></label>
+            <input type="range" id="budget" min="120" max="160" value="130">
+            <output for="budget" id="fastest"></output>
+          </figcaption>
         </figure>
         <figure id="copilot" hidden>
-          <figcaption>接入自己的模型，围绕当前车次和区间追问。选中项目工作区后，还能让助手读写项目文件。</figcaption>
-          <a href="/pro/copilot.webp" target="_blank" rel="noopener" aria-label="查看Copilot原图"><img src="/pro/copilot.webp" alt="Windows 版票价表与右侧 Copilot 对话区" loading="lazy" decoding="async"></a>
+          <a class="preview" href="pro/copilot.webp" target="_blank" rel="noopener" aria-label="查看 Copilot 原图">
+            <img src="pro/copilot.webp" width="1440" height="900" alt="Windows 版票价表与右侧 Copilot 对话区" loading="lazy">
+          </a>
+          <figcaption>
+            <h3>问问 Copilot</h3>
+            <p>桌面版可接入自己的模型，围绕当前车次和区间追问。选个问题，看看基于这张票价表的示例回答。</p>
+            <div class="questions" role="group" aria-label="预设问题">
+              <button aria-pressed="true" aria-controls="lowest">最低票价是哪几趟？</button>
+              <button aria-pressed="false" aria-controls="arrival">G7569 几点到上海虹桥？</button>
+            </div>
+            <div class="answer" aria-live="polite">
+              <p id="lowest">表中 K871 和 K875 都是 98 元。这两趟没有列出到发时刻，无法从表里比较用时。</p>
+              <p id="arrival" hidden>G7569 在 08:48 从南京南出发，10:42 到上海虹桥，用时 114 分钟。表中二等座票价为 122 元。</p>
+            </div>
+          </figcaption>
         </figure>
         <figure id="shortcuts" hidden>
-          <figcaption>把时段、预算、排序存成一条 .rfa 指令，下次换个区间就能重跑。也可以请 Copilot 编写和校验。</figcaption>
-          <a href="/pro/shortcuts.webp" target="_blank" rel="noopener" aria-label="查看快捷指令原图"><img src="/pro/shortcuts.webp" alt="快捷指令编辑器的步骤、筛选条件和每一步的剩余记录数" loading="lazy" decoding="async"></a>
+          <a class="preview" href="pro/shortcuts.webp" target="_blank" rel="noopener" aria-label="查看快捷指令原图">
+            <img src="pro/shortcuts.webp" width="1130" height="730" alt="上午出发、130 元内优选的五步快捷指令与各步剩余记录数" loading="lazy">
+            <span class="step-mark"></span>
+          </a>
+          <figcaption>
+            <h3>把筛选条件存成一条指令</h3>
+            <p>上午出发，预算 130 元。逐步查看这条 .rfa 指令怎样从 180 条历史记录里筛出一条。</p>
+            <ol class="steps">
+              <li><button aria-pressed="true">历史票价 <span>180 条</span></button></li>
+              <li><button aria-pressed="false">不超过 130 元 <span>20 条</span></button></li>
+              <li><button aria-pressed="false">06:00 至 12:00 前出发 <span>1 条</span></button></li>
+              <li><button aria-pressed="false">票价与历时优选 <span>1 条</span></button></li>
+              <li><button aria-pressed="false">按用时从短到长排序 <span>1 条</span></button></li>
+            </ol>
+          </figcaption>
         </figure>
+      </div>
+      <div class="demo-footer">
+        <small>桌面版截图演示，时刻和票价均为样本。</small>
+        <a id="original" href="pro/atlas.webp" target="_blank" rel="noopener">查看原图<svg class="icon outbound" aria-hidden="true"><use href="#arrow"/></svg></a>
       </div>
     </section>
     <section id="buy">
@@ -105,7 +168,7 @@
         <h2>桌面专业版 <span id="version"></span></h2>
         <a href="#free" class="link">下载 Android 免费版<svg class="icon" aria-hidden="true"><use href="#arrow"/></svg></a>
       </div>
-      <p>首次打开时输入激活码，联网完成激活。同一设备和系统账户升级 0.x 版本时沿用原授权。</p>
+      <p>支持 macOS 和 Windows。首次打开时输入激活码，联网完成激活。同一设备和系统账户升级 0.x 版本时沿用原授权。</p>
       <div id="desktop" aria-live="polite">正在获取安装包…</div>
       <template id="mac-first-open">
         <aside class="mac-help" aria-label="macOS 首次打开">
@@ -129,9 +192,8 @@
     </section>
     <section id="delays">
       <div class="wrap">
-        <div class="eyebrow">12306 历史归档</div>
         <h2>这趟车，平时准点吗？</h2>
-        <p id="coverage">按车次或车站查询历史停站实绩。</p>
+        <p>12306 历史归档<span id="coverage">按车次或车站查询历史停站实绩。</span></p>
         <form id="lookup" role="search">
           <svg class="icon"><use href="#search"/></svg>
           <input type="search" id="query" maxlength="30" placeholder="输入车次、车站或电报码" aria-label="车次、车站或电报码" required>
@@ -146,7 +208,7 @@
       </div>
     </section>
     <section class="wrap" id="data">
-      <div class="eyebrow">数据资源</div><h2>离线数据与历史归档</h2>
+      <h2>离线数据与历史归档</h2>
       <p>数据包独立更新。可按需切换下载线路，使用文件详情中的 SHA-256 核对下载内容。</p>
       <details><summary>Android 免费版离线词典</summary><div id="dict">正在获取词典…</div></details>
       <details><summary>中国铁路 GTFS 与线路数据</summary><div id="gtfs">正在获取数据包…</div></details>
@@ -155,9 +217,9 @@
       </details>
     </section>
   </main>
-  <footer><div class="wrap"><a class="brand" href="#home"><img src="/mark.svg" width="38" height="30" alt="">RailFan<span>AI</span></a>
+  <footer><div class="wrap"><a class="brand" href="#home"><img src="wordmark.svg" width="154" height="28" alt="RailFanAI"></a>
     <small>Android 免费版 · <a href="https://github.com/Xiao-John/OpenRailFanAI/blob/main/LICENSE">MITNC-1.0</a> <span>桌面专业版 · 保留所有权利</span></small>
-    <a href="https://github.com/Xiao-John/OpenRailFanAI/issues">问题反馈 ↗</a></div>
+    <a href="https://github.com/Xiao-John/OpenRailFanAI/issues">问题反馈<svg class="icon outbound" aria-hidden="true"><use href="#arrow"/></svg></a></div>
   </footer>
 </body>
 </html>

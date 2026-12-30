@@ -8,12 +8,91 @@ from unittest.mock import patch
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from app.data import photo_annotations as a
+from app.data import photo_spots
 from app.api.photo_spots import router
 from app.tools.photo_spot import PhotoSpotTool
 
 ROOT=Path(__file__).resolve().parents[2]
 FIXTURE=json.loads((Path(__file__).parent/'fixtures/photo_annotations.json').read_text())
 def rows(p):return [json.loads(s) for s in p.read_text().splitlines() if s.strip()]
+
+class LocationSearch(unittest.TestCase):
+    def setUp(self):
+        self.conn = sqlite3.connect(':memory:')
+        self.addCleanup(self.conn.close)
+        self.conn.row_factory = sqlite3.Row
+        self.conn.executescript(photo_spots.SCHEMA)
+        self.conn.executescript("""
+            CREATE TABLE station_profile(station TEXT, region TEXT);
+            INSERT INTO station_profile VALUES ('通州', '北京市'), ('北京南', '北京');
+        """)
+        for name, city, line in [('通州路天府麓里机位','成都','成昆线'), ('通州运河公园','北京','京哈线'),
+                                 ('其他地点','成都','京哈线'), ('其他天桥','北京','京承线'),
+                                 ('通州街天桥','北京','京承线'), ('北京南站东侧','北京','京沪线'),
+                                 ('石景山南站','北京','京原线'), ('通州运河公园','南通','其他线')]:
+            key = city + name
+            self.conn.execute("""INSERT INTO photo_spot_clean
+                (spot_id,url,name,city,stations_json,lines_json,subjects_json,status,confidence,evidence_json,cleaned_at)
+                VALUES(?,?,?,?,'[]',?,'[]','active','L2_verified','[]','')""",
+                (key, key, name, city, json.dumps([line], ensure_ascii=False)))
+            self.conn.execute("""INSERT INTO photo_spot_doc(url,title,scope,page_text,fetched_at)
+                                VALUES(?,?,?,?,'')""", (key, name, city, name + line))
+
+    def query(self, scope, line=''):
+        return PhotoSpotTool()._query(self.conn, scope, line, 20)
+
+    def test_district_never_selects_an_unrelated_road_or_another_city(self):
+        for scope in ('通州', '通州站', '通州区', '北京通州', '北京市通州区'):
+            with self.subTest(scope=scope):
+                result = self.query(scope)
+                self.assertEqual(result.sources, ['北京通州运河公园'])
+                self.assertEqual([s['name'] for s in result.data['clean_spots']], ['通州运河公园'])
+                self.assertNotIn('成都', result.text)
+                self.assertNotIn('通州街', result.text)
+        self.assertEqual(self.query('南通通州').sources, ['南通通州运河公园'])
+        self.assertEqual(self.query('北京南站').sources, ['北京北京南站东侧'])
+
+    def test_article_scope_cannot_override_spot_city_tag(self):
+        self.conn.execute("UPDATE photo_spot_doc SET scope='北京通州',title='北京通州机位' WHERE url='成都其他地点'")
+        self.assertEqual(self.query('通州').sources, ['北京通州运河公园'])
+        self.assertNotIn('成都其他地点', self.query('北京').sources)
+        self.assertIn('成都其他地点', self.query('成都').sources)
+
+    def test_street_and_line_remain_searchable(self):
+        for scope in ('通州路', '成都通州路', '成都市通州路'):
+            self.assertEqual(self.query(scope).sources, ['成都通州路天府麓里机位'])
+        self.assertEqual(self.query('通州', '京哈线').sources, ['北京通州运河公园'])
+        self.assertEqual(self.query('通州', '成昆线').status, 'empty')
+        self.assertEqual(self.query('北京通州路').status, 'empty')
+        self.assertEqual(self.query('通州', '不限').sources, ['北京通州运河公园'])
+
+    def test_street_only_body_match_is_excluded_without_station_table(self):
+        self.conn.executescript("""
+          DROP TABLE station_profile;
+          DELETE FROM photo_spot_clean;
+          DELETE FROM photo_spot_doc;
+          INSERT INTO photo_spot_doc(url,scope,title,page_text,fetched_at)
+          VALUES ('wrong','成都','外绕线','经过通州路一带',''), ('right','北京','机位合集','通州区的河桥','');
+        """)
+        self.assertEqual(self.query('通州').sources, ['right'])
+        self.assertEqual(self.query('通州路').sources, ['wrong'])
+
+    def test_city_is_a_filter_in_photo_search_api(self):
+        app = FastAPI()
+        app.include_router(router, prefix='/api')
+        with TemporaryDirectory() as directory:
+            path = Path(directory)/'dict.db'
+            self.conn.commit()
+            db = sqlite3.connect(path)
+            self.conn.backup(db)
+            db.close()
+            with patch('app.api.photo_spots.db_path', return_value=path), TestClient(app) as client:
+                for city in ('北京', '南通', '成都'):
+                    resp = client.get('/api/photo-spots/search', params={'scope':'通州','city':city})
+                    self.assertEqual(resp.status_code, 200)
+                    self.assertEqual([s['city'] for s in resp.json()['clean_spots']],
+                                     [] if city == '成都' else [city])
+
 
 class AnnotationIntegration(unittest.TestCase):
     def setUp(self):

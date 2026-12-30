@@ -1,5 +1,11 @@
 import assert from "node:assert/strict";
-import { themeCommand, fileCommand, fileHistory, inputTypes, pickTextFile, downloadArtifact } from "../src/agent.js";
+import { themeCommand, fileCommand, fileHistory, historyText, inputTypes, pickTextFile, downloadArtifact } from "../src/agent.js";
+
+const longText = "🚄".repeat(16000);
+assert.equal(historyText(longText), longText);
+const sentText = fileHistory([{role: "assistant", content: longText + "终"}])[0].content;
+assert.equal([...sentText].length, 16000);
+assert.ok(sentText.endsWith("🚄…[历史已截断]"));
 
 for (const [input, expected] of [
   ["切换到深色模式", "dark"], ["请把主题改成浅色", "light"],

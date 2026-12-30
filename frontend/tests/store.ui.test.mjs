@@ -1,6 +1,7 @@
 // 离线加载完整 WebUI，通过真实按钮和消息事件验证会话冲突路径。
 // node frontend/tests/store.ui.test.mjs
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { webcrypto } from "node:crypto";
 globalThis.crypto ??= webcrypto;
 
@@ -129,8 +130,11 @@ const retracted = [];
 const log = [];
 let memory = { enabled: true, advanced_enabled: true };
 let onRetract = () => ({ ok: true, json: async () => ({ status: "retracted" }) });
-let duringReply;
+let duringReply, replyEvents;
 globalThis.fetch = async (url, options) => {
+  if (url === "/api/sessions") return { ok: true, json: async () => ({
+    supported_client_capabilities: ["agent_v2", "display_schema_v2", "train_comparison_v1"],
+  }) };
   if (url === "/api/providers") return { ok: true, json: async () => ({ llm_ready: true }) };
   if (url === "/api/memory/v2/settings") return { ok: true, json: async () => memory };
   if (url === "/api/memory/v2/sources/retract") {
@@ -143,9 +147,13 @@ globalThis.fetch = async (url, options) => {
   log.push("chat");
   sent.push(JSON.parse(options.body));
   duringReply?.();
-  const data = new TextEncoder().encode('data: {"type":"done","answer":"正常回答"}\n\n');
+  const events = replyEvents || [{type: "done", answer: "正常回答"}];
+  const data = new TextEncoder().encode(events.map(ev => "data: " + JSON.stringify(ev) + "\n\n").join(""));
   let done = false;
-  const reader = { async read() { if (done) return { done }; done = true; return { done: false, value: data }; } };
+  const reader = {
+    async read() { if (done) return { done }; done = true; return { done: false, value: data }; },
+    async cancel() { done = true; },
+  };
   return { ok: true, body: { getReader: () => reader } };
 };
 
@@ -304,4 +312,87 @@ assert.notEqual(disk[CURRENT], "b");
 assert.equal(location.hash, "#/c/" + disk[CURRENT]);
 assert.ok(!Object.keys(disk).some(key => key.startsWith(PREFIX)));
 console.log("[PASS] 删除弹窗说明自动记忆范围，删除提交成功后才撤回全部来源");
+
+const longAnswer = "查询结果如下。\n\n" + "甲".repeat(16000) + "接续建议";
+const card = {kind: "empty", status: "empty", schema_version: 2, card_id: "tc_1:0"};
+replyEvents = [{type:"display_result", card}, {type:"answer", delta:longAnswer},
+               {type:"done", answer:longAnswer, display_results:[card]}];
+input.value = "查交路，再说说其他方案";
+await send.click();
+const reply = chat.querySelector(".has-structured");
+const answerBox = reply.querySelector(".bubble");
+assert.ok(reply.children.indexOf(reply.querySelector(".structured-results")) < reply.children.indexOf(answerBox));
+assert.ok(!answerBox.hidden && !reply.querySelector(".md").hidden);
+assert.match(reply.querySelector(".md").textContent, /接续建议/);
+assert.equal(rows()[0].messages.at(-1).content, longAnswer);
+assert.ok(!rows()[0].messages.at(-1).meta.error, rows()[0].messages.at(-1).meta.error);
+replyEvents = null;
+input.value = "接着说";
+await send.click();
+assert.equal(sent.at(-1).history.at(-1).content.length, 16000);
+assert.match(sent.at(-1).history.at(-1).content, /历史已截断/);
+assert.equal(rows()[0].messages.at(-3).content, longAnswer);
+console.log("[PASS] 卡片下方完整呈现并保存长回答，追问仅裁剪发送的历史副本");
+const lead = "🚄 先看北京\n", mid = "\n再看成都\n", tail = "\n总结一下";
+const first = {...card, answer_offset_utf16:lead.length};
+const second = {kind:"photo_spots", status:"success", card_id:"tc_2:0", schema_version:2,
+  answer_offset_utf16:(lead + mid).length, scope:"成都", clean_spots:[{city:"成都", name:"通州路"}]};
+replyEvents = [{type:"answer", delta:lead}, {type:"display_result", card:first},
+  {type:"answer", delta:mid}, {type:"display_result", card:second}, {type:"answer", delta:tail},
+  {type:"done", answer:lead + mid + tail, display_results:[first, second]}];
+input.value = "分别介绍两个地方";
+await send.click();
+function checkRichOrder() {
+  const row = chat.children.filter(c => c.classList.contains("has-structured")).at(-1);
+  const parts = row.querySelector(".structured-results").children;
+  assert.equal(parts.length, 4);
+  assert.match(parts[0].textContent, /🚄 先看北京/);
+  assert.ok(parts[1].classList.contains("empty-routing-card"));
+  assert.match(parts[2].textContent, /再看成都/);
+  assert.match(parts[3].querySelector(".photo-spot-link").textContent, /成都 · 通州路/);
+  const after = row.querySelector(".bubble").querySelector(".md").textContent;
+  assert.match(after, /总结一下/);
+  assert.doesNotMatch(after, /北京|成都/);
+}
+checkRichOrder();
+const stored = rows()[0].messages.at(-1);
+assert.equal(stored.content, lead + mid + tail);
+assert.deepEqual(stored.meta.displayResults, [first, second]);
+composeWrite(list => { list[0].messages[0].content = "刷新已有消息"; });
+await chat.button("重新生成").click();
+checkRichOrder();
+console.log("[PASS] 同条消息交错显示文字和卡片，刷新会话后顺序一致");
+
+const sample = JSON.parse(readFileSync(new URL("../../android/app/src/androidTest/assets/comparison-timeline.json", import.meta.url), "utf8"));
+replyEvents = [{type:"display_result", card:sample}, {type:"answer", delta:"分析"},
+  {type:"done", answer:"分析", display_results:[sample]}];
+input.value = "交互选车";
+await send.click();
+assert.ok(sent.at(-1).client_capabilities.includes("train_comparison_v1"));
+const sends = sent.length;
+const comp = chat.querySelector(".train-comparison");
+assert.equal(comp.querySelector(".tc-count").textContent, "3/4 趟");
+assert.equal(comp.querySelector(".tc-stops"), null);
+const timeline = comp.querySelector(".tc-timeline");
+const firstTrain = () => timeline.children[1].querySelector("b").textContent;
+assert.equal(firstTrain(), "G7");
+await comp.button("用时").click();
+assert.equal(firstTrain(), "G11");
+await timeline.children[2].click();
+await comp.button("继续问").click();
+assert.match(input.value, /G9.*南京南.*上海虹桥.*12:00.*按用时/);
+const slider = comp.querySelector("input");
+slider.value = "812";
+slider.events.input();
+assert.equal(comp.querySelector(".tc-count").textContent, "0/4 趟");
+assert.equal(comp.querySelector(".tc-tickets"), null);
+await comp.querySelector(".tc-clear").click();
+assert.equal(comp.querySelector(".tc-count").textContent, "4/4 趟");
+assert.equal(sent.length, sends);
+replyEvents = null;
+await comp.querySelector(".tc-tickets").click();
+await tick();
+assert.deepEqual(sent.at(-1).display_action, {kind:"ticket_query", train:"G9", date:sample.date,
+  from_station:"南京南", to_station:"上海虹桥", operation:"both"});
+console.log("[PASS] 比较器本地筛选、排序、选车、追问和查票回传");
 process.exit(0);

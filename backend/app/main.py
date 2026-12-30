@@ -122,7 +122,7 @@ app.add_middleware(GZipMiddleware, minimum_size=1024)
 async def _unhandled_exception_handler(request: Request, exc: Exception) -> JSONResponse:
     entry = record_error(
         exc,
-        source=f"http:{request.method} {request.url.path}",
+        source=f"http:{request.method} {getattr(request.scope.get('route'), 'path', '-')}",
         category="internal",
         user_message="服务内部异常，请查看错误详情日志。",
     )
@@ -133,7 +133,6 @@ async def _unhandled_exception_handler(request: Request, exc: Exception) -> JSON
             "error_id": entry["error_id"],
             "error_type": entry["exc_type"],
             "error_category": "internal",
-            "error_detail": entry["detail"],
         },
     )
 

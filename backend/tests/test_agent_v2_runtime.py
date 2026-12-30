@@ -25,6 +25,56 @@ def result(card=True):
 
 
 class RuntimeTests(unittest.IsolatedAsyncioTestCase):
+    async def test_full_answer_survives_card_choice_and_stream(self):
+        from app.dates import railway_today
+        async def execute(*args, **kwargs):
+            receipt = result()
+            receipt['cards'][0].update(status='success', date=railway_today().isoformat(),
+                                       time_basis='reference', start_time='08:00', from_station='北京南')
+            return receipt
+
+        prose = 'G1 今天图定 08:00 发车。\n\n### 我的建议\n' + '\n'.join(
+            f'- 第 {i} 种情况，按约见地点和出站距离安排接驳。' for i in range(40))
+        for ids in (['tc_1:0'], []):
+            control = '<!--cards:' + json.dumps({'show': ids}) + '-->'
+            events = await self.collect([turn([call()]), turn(answer=prose+'\n'+control)], execute=execute)
+            self.assertEqual([e['type'] for e in events if e['type'] in ('display_result','answer','done')],
+                             ['answer'] + ['display_result'] * len(ids) + ['done'])
+            self.assertEqual(''.join(e['delta'] for e in events if e['type']=='answer'), prose)
+            self.assertEqual(events[-1]['answer'], prose)
+            self.assertFalse(events[-1]['degraded'])
+
+    async def test_multi_card_stream_uses_model_order_and_round_trips_utf16(self):
+        async def execute(*args, **kwargs):
+            data = result()
+            data["cards"].append({"kind": "train_schedule", "train_code": "G2"})
+            return data
+
+        raw = ('🚄先看回程。\n<!--cards:{"show":["tc_1:1"]}-->\n'
+               '### 去程\n<!--cards:{"show":["tc_1:0"]}-->\n我的建议。')
+        events = await self.collect([turn([call()]), turn(answer=raw)], execute=execute)
+        stream = [e for e in events if e['type'] in ('answer', 'display_result')]
+        self.assertEqual([e['type'] for e in stream], ['answer', 'display_result', 'answer', 'display_result', 'answer'])
+        done = events[-1]
+        self.assertEqual([c['train_code'] for c in done['display_results']], ['G2', 'G1'])
+        self.assertEqual(done['display_results'], [e['card'] for e in stream if 'card' in e])
+        text = ''
+        for event in stream:
+            if 'card' in event:
+                self.assertEqual(event['card']['answer_offset_utf16'], len(text.encode('utf-16-le')) // 2)
+            else:
+                text += event['delta']
+        self.assertEqual(text, '🚄先看回程。\n\n### 去程\n\n我的建议。')
+        self.assertEqual(done['answer'], text)
+
+    async def test_plain_text_and_card_only_are_complete_replies(self):
+        done = (await self.collect([turn([call()]), turn(answer="只写文字。")]))[-1]
+        self.assertEqual(done['display_results'], [])
+        done = (await self.collect([turn([call()]), turn(answer='<!--cards:{"show":["tc_1:0"]}-->')]))[-1]
+        self.assertEqual(done['answer'], '')
+        self.assertEqual(done['display_results'][0]['answer_offset_utf16'], 0)
+        self.assertIsNone(done['error'])
+
     async def collect(self, turns, execute=None, **kwargs):
         async def stream(*args,**kw):
             value = turns.pop(0)
@@ -37,7 +87,7 @@ class RuntimeTests(unittest.IsolatedAsyncioTestCase):
             return [event async for event in runtime.run_stream("查G1",**kwargs)]
 
     async def test_chain_and_unique_done(self):
-        events = await self.collect([turn([call("train_code_lookup",{"q":"K285"})]),turn([call()]),turn(answer="结果已核实")])
+        events = await self.collect([turn([call("train_code_lookup",{"q":"K285"})]),turn([call()]),turn(answer='结果已核实<!--cards:{"show":["tc_1:0","tc_2:0"]}-->')])
         self.assertEqual(sum(e["type"]=="done" for e in events),1)
         self.assertEqual(events[-1]["answer"],"结果已核实")
         self.assertEqual(len(events[-1]["tool_steps"]),2)

@@ -17,7 +17,7 @@ class ComposeRailRouteQueryTest {
     @Test fun workbenchQueryDisplaysV2NodesAndDecimalKilometers() {
         RailRouteHttpFixture().use { fixture ->
             compose.setContent { UsabilityCaptureRoot {
-                ToolsWorkbenchScreen(fixture.url, {}, { _, _ -> }, {}, {}, applySystemInsets = false)
+                ToolsWorkbenchScreen(fixture.url, {}, { _, _ -> }, {}, {}, applySystemInsets = false, onSettings = {}, onCardAction = { _, _, _ -> })
             } }
             compose.onNodeWithTag("tool-card-rail-route").performScrollTo().performClick()
             compose.onNodeWithText("北京→上海").performClick()

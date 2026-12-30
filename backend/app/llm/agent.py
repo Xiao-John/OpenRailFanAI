@@ -58,8 +58,10 @@ async def stream_agent_turn(messages, tools, thinking_enabled=False):
         if ladder.dialect == "responses":
             kw["input"] = responses_messages(messages if native else request_messages)
         if native:
+            # Responses may otherwise require every property, including both
+            # sides of mutually exclusive options such as train and trains.
             kw["tools"] = tools if ladder.dialect == "chat_completions" else [
-                {"type": "function", **tool["function"]} for tool in tools]
+                {"type": "function", "strict": False, **tool["function"]} for tool in tools]
         try:
             stream = await transport._create_stream(client, ladder, kw)
             iterator = stream.__aiter__()

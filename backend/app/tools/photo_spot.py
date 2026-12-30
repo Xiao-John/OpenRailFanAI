@@ -26,6 +26,7 @@ from pathlib import Path
 from app.tools.base import Tool, ToolResult
 from app.data import photo_annotations as annotations
 from app.data import photo_spots as photo_data
+from app.data.photo_location import PhotoLocation
 
 _log = logging.getLogger("railfan.photo_spot")
 
@@ -87,6 +88,8 @@ class PhotoSpotTool(Tool):
 
     def _query(self, conn: sqlite3.Connection, scope: str, extra: str,
                limit: int) -> ToolResult:
+        if extra in {'不限', '全部', '未指定'}:
+            extra = ''
         if not scope and not extra:
             total = conn.execute("SELECT COUNT(*) FROM photo_spot_doc").fetchone()[0]
             return ToolResult(
@@ -96,40 +99,53 @@ class PhotoSpotTool(Tool):
                 total=total, shown=0,
             )
 
-        # 匹配口径：scope / entities / 标题 / **正文**。
-        #
-        # 为什么必须匹配正文（2026-10-06 用户洞察）：机位的**具体点位**大量藏在盘点文里 ——
-        # 实测"克俭公园"（沈阳的经典拍车点）在任何文档的 scope/标题里都没有，但它出现在
-        # 《沈阳约拍圣地｜JK女孩的火车公园梦》《沈阳火车头拍照圣地》的**正文**中
-        # （含最佳时段"下午4-6点"与到达方式"皇姑屯地铁站"）。
-        # 只匹配 scope 会导致用户问"克俭公园怎么拍车"时查不到 —— 而这正是最该答上的问题。
-        # 库规模小（百级），LIKE 扫正文足够；不引入全文索引依赖。
+        location = PhotoLocation.resolve(conn, scope)
         keys = [k for k in (scope, extra) if k]
-        clean_spots = photo_data.query_clean_spots(conn, keys, limit=max(6, limit * 2))
-
-        conds, args = [], []
-        for k in keys:
-            conds.append("(scope = ? OR scope LIKE ? OR entities LIKE ?"
-                         " OR title LIKE ? OR page_text LIKE ?)")
-            args += [k, f"%{k}%", f"%{k}%", f"%{k}%", f"%{k}%"]
-        where = " OR ".join(conds)
-        # 排序按**相关度**，不能按正文长度：实测查"上海"时，一篇只顺带提到上海的
-        # 《追车记--新成都西环线》因为正文更长而排在南翔编组站机位小结**前面**。
-        # 故：scope 精确 > 标题命中 > scope 包含 > 正文命中，最后才比长度。
+        clean_spots = photo_data.query_clean_spots(conn, keys, limit=max(6, limit * 2),
+                                                 location=location if scope else None)
+        # Preserve body-only matches for landmarks in a multi-spot article.
+        # City and line constraints must also hold before applying the limit.
+        primary = location.place or location.city or extra
+        fields = ('scope', 'entities', 'title', 'page_text')
+        conditions, args = [], []
+        for key in (location.place, extra):
+            if key:
+                conditions.append('(' + ' OR '.join(f'instr(lower({f}), lower(?))' for f in fields) + ')')
+                args.extend([key] * len(fields))
+        if location.city:
+            city_filter = "instr(scope, ?) = 1 OR instr(title, ?) > 0"
+            if photo_data.clean_table_exists(conn):
+                # An article's title and auto-assigned scope can name another
+                # city. Prefer its explicit spot tags when present.
+                city_filter = (
+                    "EXISTS (SELECT 1 FROM photo_spot_clean sp WHERE sp.url=photo_spot_doc.url "
+                    "AND sp.city IN (?, ?)) OR (NOT EXISTS (SELECT 1 FROM photo_spot_clean sp "
+                    "WHERE sp.url=photo_spot_doc.url AND sp.city!='') AND (" + city_filter + "))"
+                )
+                args.extend([location.city, location.city + '市'])
+            args.extend([location.city, location.city])
+            conditions.append('(' + city_filter + ')')
+        where = " AND ".join(conditions)
         annotation_priority = (
             "CASE WHEN EXISTS (SELECT 1 FROM photo_annotation_doc a "
             "WHERE a.url=photo_spot_doc.url AND a.reviewed=1) THEN 0 ELSE 1 END, "
             if annotations.exists(conn) else ""
         )
-        rows = conn.execute(
+        candidates = conn.execute(
             f"SELECT * FROM photo_spot_doc WHERE {where}"
             f" ORDER BY {annotation_priority}CASE WHEN scope = ? THEN 0"
-            "               WHEN title LIKE ? THEN 1"
-            "               WHEN scope LIKE ? THEN 2"
-            "               ELSE 3 END,"
-            "          char_count DESC LIMIT ?",
-            (*args, keys[0], f"%{keys[0]}%", f"%{keys[0]}%", max(1, limit)),
-        ).fetchall()
+            "               WHEN instr(title, ?) THEN 1"
+            "               WHEN instr(scope, ?) THEN 2"
+            "               WHEN instr(page_text, ?) THEN 3 ELSE 4 END,"
+            "          char_count DESC, url",
+            (*args, primary, primary, primary, primary + '区'),
+        )
+        rows = []
+        for row in candidates:
+            if location.matches(*(row[f] for f in fields)):
+                rows.append(row)
+                if len(rows) >= max(1, limit):
+                    break
         total = len(rows) + len(clean_spots)
 
         if not rows and not clean_spots:
@@ -194,7 +210,7 @@ class PhotoSpotTool(Tool):
                 body = reviewed if reviewed is not None else (r["page_text"] or "")[:PAGE_CHARS]
                 src = r["url"] or ""
                 head = f"{i}. {r['title'] or '(无标题)'}"
-                scope_label = '原文归类（不代表站位所属）' if reviewed is not None else '地点'
+                scope_label = '原文归类（不代表站位所属）' if reviewed is not None or clean_spots else '地点'
                 block = [head, f"   {scope_label}：{r['scope']}（{r['scope_kind']}）｜来源：{src}"]
                 if r["entities"] and reviewed is None:
                     try:

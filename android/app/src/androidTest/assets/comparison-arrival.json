@@ -1,0 +1,147 @@
+{
+  "kind": "train_comparison",
+  "schema_version": 2,
+  "card_id": "compare:1",
+  "status": "success",
+  "date": "2026-12-29",
+  "from_station": "北京南",
+  "to_station": "上海虹桥",
+  "layout": [
+    [
+      "before"
+    ],
+    [
+      "table"
+    ],
+    [
+      "sort"
+    ],
+    [
+      "actions"
+    ]
+  ],
+  "trains": [
+    {
+      "train_code": "G1",
+      "departure": 390,
+      "arrival": 684,
+      "duration": 294,
+      "via": [
+        {
+          "station": "沧州西",
+          "arrival": 438,
+          "departure": 440
+        },
+        {
+          "station": "德州东",
+          "arrival": 465,
+          "departure": 467
+        },
+        {
+          "station": "曲阜东",
+          "arrival": 514,
+          "departure": 516
+        },
+        {
+          "station": "南京南",
+          "arrival": 613,
+          "departure": 615
+        },
+        {
+          "station": "苏州北",
+          "arrival": 659,
+          "departure": 661
+        }
+      ],
+      "stops": 5,
+      "boarding_date": "2026-12-29",
+      "basis": "图定（本地快照，未提供开行日历，无法确认当日开行）"
+    },
+    {
+      "train_code": "G7",
+      "departure": 540,
+      "arrival": 817,
+      "duration": 277,
+      "via": [
+        {
+          "station": "济南西",
+          "arrival": 622,
+          "departure": 625
+        },
+        {
+          "station": "南京南",
+          "arrival": 744,
+          "departure": 746
+        },
+        {
+          "station": "苏州北",
+          "arrival": 791,
+          "departure": 793
+        }
+      ],
+      "stops": 3,
+      "boarding_date": "2026-12-29",
+      "basis": "图定（本地快照，未提供开行日历，无法确认当日开行）"
+    },
+    {
+      "train_code": "G9",
+      "departure": 600,
+      "arrival": 875,
+      "duration": 275,
+      "via": [
+        {
+          "station": "济南西",
+          "arrival": 683,
+          "departure": 686
+        },
+        {
+          "station": "南京南",
+          "arrival": 804,
+          "departure": 806
+        },
+        {
+          "station": "无锡东",
+          "arrival": 845,
+          "departure": 847
+        }
+      ],
+      "stops": 3,
+      "boarding_date": "2026-12-29",
+      "basis": "图定（本地快照，未提供开行日历，无法确认当日开行）"
+    },
+    {
+      "train_code": "G11",
+      "departure": 603,
+      "arrival": 879,
+      "duration": 276,
+      "via": [
+        {
+          "station": "济南西",
+          "arrival": 686,
+          "departure": 690
+        },
+        {
+          "station": "南京南",
+          "arrival": 808,
+          "departure": 811
+        },
+        {
+          "station": "常州北",
+          "arrival": 840,
+          "departure": 842
+        }
+      ],
+      "stops": 3,
+      "boarding_date": "2026-12-29",
+      "basis": "图定（本地快照，未提供开行日历，无法确认当日开行）"
+    }
+  ],
+  "omitted": [],
+  "sort": "arrival",
+  "after": null,
+  "before": 840,
+  "sources": [
+    "https://github.com/wensimehrp/chinese-railway-gtfs"
+  ],
+  "answer_offset_utf16": 0
+}

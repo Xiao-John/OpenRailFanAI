@@ -1,28 +1,37 @@
 body { min-height:100dvh; display:flex; flex-direction:column; font-variant-numeric:tabular-nums }
-.wrap { width:min(90%, 940px) }
-.bar .link { margin:0 }
-main { display:grid; grid-template-columns:1fr 1fr; flex:1; align-content:center; padding-block:clamp(36px,7vh,92px) }
-main section { min-width:0; padding-block:12px }
-.plan { padding-right:clamp(28px,5vw,72px); align-self:center }
+.wrap { width:min(90%, 960px) }
+main { display:grid; grid-template-columns:1fr 1fr; gap:8%; flex:1; align-content:center; padding-block:clamp(36px,6vh,80px) }
+main section { min-width:0; align-self:center }
+.plan { background:var(--sky); border-radius:16px; overflow:hidden }
+.plan>div { padding-inline:clamp(22px,3vw,36px) }
+.plan>div:first-child { padding-top:28px }
+.plan::after {
+  content:""; display:block; aspect-ratio:1.78;
+  background:url(/landscape.svg) right bottom / 165% auto no-repeat;
+  mask-image:linear-gradient(transparent,black 28%);
+}
 h1 { font-size:clamp(24px,2.4vw,32px); font-weight:650; line-height:1.35; letter-spacing:-.02em }
-.amount { font:650 clamp(54px,6vw,72px)/1.2 system-ui,sans-serif; color:var(--ink); margin:8px 0 24px; letter-spacing:-.035em }
+.amount { font-size:clamp(52px,5vw,64px); font-weight:650; line-height:1.2; color:var(--blue); margin:6px 0 16px; letter-spacing:-.035em }
 .amount span { font-size:.6em; margin-right:5px; font-weight:500 }
-dl { margin:0; border-block:1px solid var(--line); padding:8px 0 }
-dl div { min-height:42px; display:flex; justify-content:space-between; align-items:center; gap:10px; font-size:15px }
+dl { margin:0; border-top:1px dashed #abc0dd; padding-top:12px }
+dl div { min-height:36px; display:flex; justify-content:space-between; align-items:center; gap:10px; font-size:15px }
 dt { color:var(--muted); flex:none }
 dd { text-align:right; margin:0; font-weight:550 }
-.terms p { margin-top:20px; font-size:14px; text-wrap:pretty }
-#payment { padding-left:clamp(28px,5vw,72px); border-left:1px solid var(--line); overflow-wrap:anywhere; align-self:center }
+.terms p { margin-top:12px; font-size:14px; text-wrap:pretty }
+#payment { overflow-wrap:anywhere }
 .choices { border-bottom:1px solid var(--line); margin-bottom:26px }
+.choices button { flex:1; min-height:48px; border-bottom:3px solid transparent }
+.choices button[aria-pressed=true] { border-bottom-color:currentColor }
 #purchase { display:flex; align-items:center; flex-direction:column; gap:12px; text-align:center }
 form { width:100%; text-align:left }
 form label { display:block; font-weight:600; margin:12px 0 6px }
 form p, #retention { font-size:14px; line-height:1.7; margin-top:8px }
-form input { padding:9px 12px; border-radius:8px; border:1px solid #839d91; width:100%; min-height:46px }
+form input { padding:10px 14px; border-radius:10px; border:1px solid #829ec2; width:100%; min-height:50px }
+form input:focus { outline:2px solid var(--blue); outline-offset:0; border-color:transparent }
 form small { display:block; margin-top:10px; text-align:center }
 .password { position:relative }
 .password input { padding-right:64px }
-.password button { position:absolute; right:2px; padding:0 10px; inset-block:2px; color:var(--green); font-size:14px }
+.password button { position:absolute; right:4px; padding:0 10px; inset-block:3px; color:var(--blue); font-size:14px }
 #payment form button[type=submit] { width:100%; margin-top:20px }
 #payment #pay:not(.btn) { justify-content:center }
 #receipt { width:100%; text-align:left; border-top:1px solid var(--line); padding-top:8px; font-size:14px }
@@ -32,29 +41,32 @@ form small { display:block; margin-top:10px; text-align:center }
 #retention { margin-top:0 }
 #lookup-message, #feedback:not(.copied) { color:#89440f }
 h2 { font-size:clamp(21px,2vw,26px); margin:0; letter-spacing:-.015em }
-#message { max-width:21em; line-height:1.7; margin:12px auto 0; text-wrap:pretty }
+#message { max-width:21em; line-height:1.7; margin:12px auto 0; text-wrap:balance }
+#create-hint { text-wrap:balance }
 #qr { max-width:100%; height:auto; background:white }
 #timer, #feedback, #order { font-size:14px; line-height:1.6 }
 #timer { margin-top:-8px }
-#feedback { color:var(--green) }
+#feedback { color:var(--blue) }
 #order, #code, #qq { user-select:all }
-#code { width:100%; background:#ecf5ef; padding:16px; color:#064c43; font:600 18px/1.6 ui-monospace,monospace }
+#code { width:100%; background:var(--sky); padding:16px; border-radius:10px; color:var(--ink); font:600 18px/1.6 ui-monospace,monospace }
 #feedback:empty, #order:empty, #copy-state:empty { display:none }
 #payment .btn { margin-top:6px; max-width:100% }
-#payment :is(#check, #pay):not(.btn) { color:var(--green); min-height:44px; text-decoration:underline; text-underline-offset:4px }
+#payment :is(#check, #pay):not(.btn) { color:var(--blue); min-height:44px; text-decoration:underline; text-underline-offset:4px }
 #payment button:disabled { opacity:.65; cursor:wait }
 #copy-group { font-size:14px }
-#copy-state { color:var(--green); margin:0 }
+#copy-state { color:var(--blue); margin:0 }
 @media(max-width:740px) {
-  main { display:flex; flex-direction:column; padding-block:24px }
+  .brand img { width:clamp(134px,38vw,160px) }
+  main.wrap { display:flex; flex-direction:column; gap:0; padding-block:24px; max-width:480px }
   .plan { display:contents }
-  .plan>div:first-child { text-align:center }
+  .plan::after { display:none }
+  .plan>div:first-child { text-align:center; padding:0 }
   h1 { font-size:22px }
   .amount { margin:2px 0 10px; font-size:46px }
-  .terms { order:1; padding:0; border:0 }
+  .plan .terms { order:1; padding:0 }
   .terms p { margin-top:14px }
-  #payment { width:100%; padding:0 0 24px; border:0 }
-  .choices { justify-content:center; gap:24px; margin-bottom:18px }
+  #payment { width:100%; padding:0 0 24px }
+  .choices { margin-bottom:18px }
   #purchase { gap:8px }
   form label { margin-top:8px }
   #message { margin-top:8px; font-size:15px }
@@ -63,4 +75,3 @@ h2 { font-size:clamp(21px,2vw,26px); margin:0; letter-spacing:-.015em }
   footer .wrap { padding-block:16px }
   #copy-group { margin-inline:8px 0 }
 }
-@media(prefers-reduced-motion:reduce) { .btn { transition:none } }

@@ -47,6 +47,7 @@ SUITES=(
   test_agent_v2_runtime
   test_agent_v2_output
   test_card_curation
+  test_train_comparison
   test_agent_v2_api
   test_agent_v2_staging
   test_fuck_cr_api
@@ -148,6 +149,10 @@ SUITES=(
   test_fuck_cr_parser
   test_fare_contract
   test_github_updates
+  test_delay_history_and_cdn
+  test_error_journal
+  test_fare_analytics
+  test_service_calendar
   test_data_pack_update
   test_data_sync
   test_data_sync_resilience
@@ -195,6 +200,8 @@ PARTIAL=()
 PASSED=0
 TOTAL=0
 LOG_DIR="$(mktemp -d "${TMPDIR:-/tmp}/railfan-tests.XXXXXX")"
+export ORFA_ERROR_LOG_PATH="$LOG_DIR/test-errors.jsonl"
+export DATA_STATE_DB_PATH="$LOG_DIR/test-state.db"
 trap 'rm -rf "$LOG_DIR"' EXIT
 for suite in "${SUITES[@]}"; do
   IS_LIVE=false

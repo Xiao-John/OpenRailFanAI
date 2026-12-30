@@ -105,7 +105,18 @@ internal fun photoClaimRows(claim: JSONObject): List<Pair<String, String>> {
 }
 
 internal fun photoClipboardText(snapshot: JSONObject?): String = buildList {
-    photoObjects(snapshot?.optJSONObject("search")?.optJSONArray("items")).forEach { item ->
+    val search = snapshot?.optJSONObject("search")
+    val clean = photoObjects(search?.optJSONArray("clean_spots"))
+    clean.forEach { spot ->
+        add(listOf(spot.optString("city"), spot.optString("name")).filter(String::isNotBlank).joinToString(" · "))
+        spot.optString("location_hint").takeIf(String::isNotBlank)?.let { add(it) }
+        spot.optString("url").takeIf(String::isNotBlank)?.let { add("来源：$it") }
+    }
+    if (clean.isEmpty()) photoObjects(snapshot?.optJSONArray("documents")).forEach { doc ->
+        doc.optString("title").takeIf(String::isNotBlank)?.let { add(it) }
+        doc.optString("url").takeIf(String::isNotBlank)?.let { add("来源：$it") }
+    }
+    photoObjects(search?.optJSONArray("items")).forEach { item ->
         add(item.optString("name_raw").ifBlank { "机位线索" })
         photoObjects(item.optJSONArray("claims")).forEach { claim ->
             photoClaimRows(claim).forEach { (label, value) -> add("$label：$value") }

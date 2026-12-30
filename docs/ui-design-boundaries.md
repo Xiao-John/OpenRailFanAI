@@ -10,8 +10,8 @@ Keep the UI minimal, spacious, and legible. Only the rules below apply — no le
 
 ## Current Chat & Navigation Layout
 - **Welcome / Empty chat**: Keep it calm and spacious (centered avatar, greeting, and optional CR 2026 alias shortcut). Do **not** clutter with example prompt grids.
-- **Message order**: Within an assistant reply, render `[Trace / Memory / Thinking] -> [Curated Cards] -> [Markdown Answer] -> [Actions + Token]`, sharing one left avatar column without duplicate avatars.
-- **AI-curated cards**: Tool results must pass through AI curation before surfacing cards (e.g. photo spot cards match what the model actually recommended).
+- **Message order**: Within an assistant reply, render `[Trace / Memory / Thinking] -> [Markdown and interactive cards in model order] -> [Actions + Token]`, sharing one left avatar column without duplicate avatars.
+- **AI-curated cards**: Each inline reference inserts its selected tool results in place. Preserve the order when streaming and reopening a reply. Direct actions and older messages without positions show their cards first.
 - **Disclaimer**: Place the AI disclaimer (`{assistantName} is AI and can make mistakes...`) at the **bottom of the output stream** (message list footer), not pinned to the composer dock.
 - **Editing & Regenerate**: Editing a user message or regenerating an assistant reply overwrites that turn and subsequent turns in-place.
 - **Thinking switch**: Per-turn thinking toggle must take effect immediately within the same conversation (including regenerate/edit).

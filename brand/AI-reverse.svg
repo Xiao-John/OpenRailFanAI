@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="211" height="122" viewBox="0 0 211 122">
+  <title>RailFanAI · AI</title>
+  <g transform="translate(11 11)">
+    <g id="AI" fill="#FFFFFF" fill-rule="evenodd" transform="matrix(1 0 -0.1494510013491278 1 14.945100134912781 0)">
+      <path transform="scale(1 1)" d="M15 100C-6 100 -2.74 86.7095 11 74C49 38.85 91 0 136 0H144V100H122V77H74C60 77 53 84 37 100Z M62 59H114C119 59 122 56 122 51V17C109 20 96 28 62 59Z"/>
+      <path transform="translate(0 0)" d="M152 0H174V100H152Z"/>
+    </g>
+  </g>
+</svg>

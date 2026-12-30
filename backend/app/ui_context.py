@@ -3,16 +3,20 @@ from __future__ import annotations
 
 from app.prompts import load_text
 import json
-from typing import Literal
+from typing import Literal, get_args
 from pydantic import BaseModel, Field, root_validator
 
-PAGES = ('station_screen', 'rail_route', 'rail_code_lookup', 'raillog', 'photo_spot',
-         'ocr_extract', 'spotting_window', 'transfer_plan', 'favorites', 'rail_news')
+Page = Literal[
+    'station_screen', 'rail_route', 'rail_code_lookup', 'raillog', 'photo_spot',
+    'ocr_extract', 'spotting_window', 'transfer_plan', 'favorites', 'rail_news',
+    'train_schedule', 'ticket_query', 'emu_routing', 'photo_spot_search',
+    'rail_knowledge_lookup', 'data_export', 'delay_history',
+]
+PAGES = get_args(Page)
 
 
 class UIContext(BaseModel):
-    source_page: Literal['station_screen','rail_route','rail_code_lookup','raillog','photo_spot',
-                         'ocr_extract','spotting_window','transfer_plan','favorites','rail_news']
+    source_page: Page
     summary: str = Field('', max_length=1000)
     payload: dict = Field(default_factory=dict)
 

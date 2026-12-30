@@ -201,12 +201,17 @@ class Workflows(unittest.IsolatedAsyncioTestCase):
             self.assertTrue(stopped.is_set())
 
     async def test_timeout_preserves_completed_first_leg_card(self):
+        # Expire the real asyncio deadline once the first leg has been recorded.
+        # A fixed 30 ms budget can expire during station lookup on a busy host.
+        deadline = asyncio.timeout(5)
         async def fake(name,args):
             if name=='station_lookup':return station(args['name'])
             if args['from_station']=='甲站':return ticket('甲站','乙站',TODAY,'G1','08:00','09:00','01:00')
-            await asyncio.sleep(10)
-        with patch.object(workflows,'_TIMEOUT',0.03):
+            deadline.reschedule(asyncio.get_running_loop().time())
+            await asyncio.Event().wait()
+        with patch.object(workflows.asyncio, 'timeout', return_value=deadline):
             result,_=await self.run_workflow('plan_rail_transfer',{'origin':'甲站','destination':'丙站','via_station':'乙站','date':TODAY},fake)
+        self.assertTrue(deadline.expired())
         self.assertEqual(result['cards'][0]['status'],'partial')
         self.assertTrue(result['cards'][0]['coverage']['timed_out'])
         self.assertEqual(result['cards'][1]['train_code'],'G1')

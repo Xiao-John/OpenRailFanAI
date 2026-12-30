@@ -458,7 +458,46 @@
                  transition:all .2s ease;
     }
     .sources a:hover { border-color:var(--accent); background:var(--accent-container); color:var(--accent-on-container); }
-    .structured-results:empty { display:none; }
+    .structured-results:empty, .md:empty { display:none; }
+    .train-comparison { font-variant-numeric:tabular-nums; font-size:14px; color:var(--ink-primary); }
+    .train-comparison [hidden], .train-comparison .tc-note:empty { display:none; }
+    .train-comparison button { min-height:44px; padding:8px; border:0; border-radius:11px; background:var(--surface-variant); color:inherit; font:inherit; cursor:pointer; }
+    .train-comparison button:hover { outline:1px solid var(--accent); }
+    .tc-head, .tc-line, .tc-sort, .tc-group, .tc-filter { display:flex; align-items:center; justify-content:space-between; gap:6px; }
+    .tc-head { font-size:17px; }
+    .tc-head strong { flex:1; }
+    .tc-head .tc-count, .tc-head .tc-clear { font-size:14px; }
+    .tc-head .tc-clear { min-width:52px; }
+    .tc-head .tc-clear:disabled { opacity:.45; cursor:default; }
+    .tc-count,.tc-filter strong { color:var(--accent-strong); font-weight:650; white-space:nowrap; }
+    .tc-group { margin-block:12px; align-items:stretch; }
+    .tc-note { margin:4px 0; color:var(--ink-secondary); font-size:13px; }
+    .tc-part { flex:1; min-width:0; }
+    .tc-filter { flex-wrap:wrap; }
+    .tc-filter input { width:100%; height:44px; accent-color:var(--accent); cursor:pointer; }
+    .tc-line { font-size:13px; padding-inline:4px; }
+    .train-comparison .tc-row { margin-top:5px; text-align:left; width:100%; }
+    .train-comparison .tc-grid { display:grid; grid-template-columns:1fr 1fr 1fr 1.25fr .75fr; align-items:center; font-size:13px; padding-inline:8px; }
+    .tc-grid span:last-child { text-align:right; }
+    .tc-track { display:block; margin:12px 7px 5px; height:2px; background:var(--outline-strong); position:relative; }
+    .tc-track span { position:absolute; top:-2px; border-radius:4px; height:5px; background:currentColor; color:var(--info); }
+    .tc-track span::before,.tc-track span::after { content:""; position:absolute; top:-2px; width:5px; height:5px; border-radius:50%; border:2px solid currentColor; background:var(--surface); }
+    .tc-track span::before { left:-4px; }
+    .tc-track span::after { right:-4px; }
+    .tc-stops span { display:block; margin-top:4px; }
+    .tc-row[aria-pressed=true] .tc-track span { color:var(--accent); }
+    .tc-sort button { flex:1; }
+    .train-comparison .tc-stat { width:100%; }
+    .train-comparison .tc-stat { display:grid; gap:3px; text-align:left; padding:10px; }
+    .tc-stat strong { font-size:19px; }
+    .train-comparison .tc-stat, .train-comparison .tc-row[aria-pressed=true], .train-comparison .tc-clear { background:var(--accent-container); color:var(--accent-on-container); }
+    .tc-actions { display:grid; grid-template-columns:1fr 1fr; gap:8px; }
+    .tc-actions strong { grid-column:1/-1; }
+    .train-comparison .tc-sort button[aria-pressed=true], .train-comparison .tc-tickets { background:var(--accent-fill); color:var(--on-accent); }
+    .structured-results > .md { margin-block:12px; }
+    .structured-results > .md:first-child { margin-top:0; }
+    .structured-results:not(:empty) + .bubble .md { margin-top:12px; }
+    .photo-spot-link { display:flex; align-items:center; min-height:44px; line-height:1.5; }
 
     /* ============ Agent Trace（追踪信息，可展开） ============ */
     .agent-trace { margin:0 0 12px; padding:11px 13px; border:1px solid var(--outline-subtle);
@@ -1036,7 +1075,6 @@
       .row.assistant.has-routing-result .routing-batch { margin-left:0; margin-right:0; }
       #chat > .row.assistant.has-schedule-result { margin-top:6px; }
       #chat > .row.assistant.has-routing-result { margin-top:3px; }
-      .row.assistant.has-structured:not(.has-schedule-result):not(.has-news-result):not(.has-rail-route-result) .actions,
       .row.assistant.has-structured:not(.has-schedule-result) > .followups { display:none !important; }
       .row.assistant.has-structured .schedule-card { margin-top:0; }
       .row.assistant.has-structured .routing-card { margin-top:7px; }

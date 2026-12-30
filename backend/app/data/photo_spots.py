@@ -2,8 +2,10 @@
 from contextlib import closing
 import json
 import sqlite3
-from urllib.parse import urlsplit
 from datetime import datetime, timezone, timedelta
+from urllib.parse import urlsplit
+
+from app.data.photo_location import PhotoLocation
 
 TABLES = ('photo_spot_doc', 'photo_spot_seed', 'photo_spot_clean')
 VERSION_KEY = 'photo_spots_version'
@@ -134,14 +136,6 @@ def clean_table_exists(conn) -> bool:
     )
 
 
-def _norm_key(raw: str) -> str:
-    s = (raw or '').strip()
-    for suf in ('火车站', '高铁站', '市', '站'):
-        if len(s) > len(suf) and s.endswith(suf):
-            return s[:-len(suf)]
-    return s
-
-
 def _jlist(val):
     try:
         v = json.loads(val or '[]')
@@ -171,62 +165,43 @@ def _clean_row(r) -> dict:
     }
 
 
-def query_clean_spots(conn, keys: list[str], limit: int = 8) -> list[dict]:
-    """Query structured dual-model-verified photo spots by city, station, line, or landmark."""
-    if not keys or not clean_table_exists(conn):
+def query_clean_spots(conn, keys: list[str], limit: int = 8, *, city=None, location=None) -> list[dict]:
+    """Match a location first, then any requested line or subject within it."""
+    if not clean_table_exists(conn) or (not keys and not city):
+        return []
+    location = location or PhotoLocation.resolve(conn, keys[0] if keys else '', city)
+    primary = location.place or location.city
+    if not primary:
         return []
 
-    norm_keys = []
-    for k in keys:
-        k = (k or '').strip()
-        if not k:
-            continue
-        if k not in norm_keys:
-            norm_keys.append(k)
-        nk = _norm_key(k)
-        if nk and nk not in norm_keys:
-            norm_keys.append(nk)
-    if not norm_keys:
-        return []
-
-    conds, args = [], []
-    for k in norm_keys:
-        conds.append(
-            "(city = ? OR name LIKE ? OR location_hint LIKE ? "
-            "OR stations_json LIKE ? OR lines_json LIKE ? OR subjects_json LIKE ?)"
-        )
-        args.extend([k, f'%{k}%', f'%{k}%', f'%{k}%', f'%{k}%', f'%{k}%'])
-
-    primary = norm_keys[-1] if len(norm_keys) > 1 and len(norm_keys[-1]) < len(norm_keys[0]) else norm_keys[0]
-    sql = (
-        f"SELECT * FROM photo_spot_clean WHERE {' OR '.join(conds)} "
-        "ORDER BY "
-        "  CASE WHEN name = ? THEN 0 "
-        "       WHEN name LIKE ? THEN 1 "
-        "       WHEN city = ? THEN 2 "
-        "       WHEN stations_json LIKE ? OR lines_json LIKE ? THEN 3 "
-        "       ELSE 4 END, "
-        "  CASE WHEN confidence = 'L2_verified' THEN 0 ELSE 1 END, "
-        "  CASE WHEN status = 'active' THEN 0 WHEN status = 'uncertain' THEN 1 ELSE 2 END, "
-        "  pub_time DESC "
-        "LIMIT ?"
-    )
+    fields = ('name', 'location_hint', 'stations_json', 'lines_json', 'subjects_json')
+    conditions, args = [], []
+    if location.city:
+        conditions.append("city IN (?, ?)")
+        args.extend([location.city, location.city + '市'])
+    for key in [location.place, *keys[1:]]:
+        if key:
+            conditions.append('(' + ' OR '.join(f'instr(lower({f}), lower(?))' for f in fields) + ')')
+            args.extend([key] * len(fields))
     rows = conn.execute(
-        sql,
-        (*args, primary, f'%{primary}%', primary, f'%{primary}%', f'%{primary}%', max(1, limit) * 3),
-    ).fetchall()
-
-    out = []
-    seen_name: set[tuple[str, str]] = set()
-    for r in rows:
-        dedup_key = (str(r['city'] or '').strip(), str(r['name'] or '').strip())
-        if dedup_key in seen_name:
+        f"SELECT * FROM photo_spot_clean WHERE {' AND '.join(conditions)} "
+        "ORDER BY CASE WHEN name = ? THEN 0 WHEN instr(name, ?) THEN 1 "
+        "WHEN city = ? THEN 2 WHEN instr(stations_json, ?) OR instr(lines_json, ?) THEN 3 ELSE 4 END, "
+        "CASE WHEN confidence = 'L2_verified' THEN 0 ELSE 1 END, "
+        "CASE WHEN status = 'active' THEN 0 WHEN status = 'uncertain' THEN 1 ELSE 2 END, "
+        "pub_time DESC, spot_id",
+        (*args, primary, primary, primary, primary, primary),
+    )
+    out, seen = [], set()
+    for row in rows:
+        if not location.matches(*(row[f] for f in fields)):
             continue
-        seen_name.add(dedup_key)
-
-        out.append(_clean_row(r))
-        if len(out) >= limit:
-            break
+        identity = (row['city'].strip(), row['name'].strip())
+        if identity not in seen:
+            seen.add(identity)
+            out.append(_clean_row(row))
+            if len(out) >= limit:
+                break
     return out
 
 

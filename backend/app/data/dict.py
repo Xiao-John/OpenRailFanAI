@@ -93,25 +93,48 @@ def _norm_train(code: str | None) -> str:
     return str(code or "").strip().upper()
 
 
-def trip_stops(train_code: str) -> list[dict]:
-    """车次的图定站序（含到发时刻与**累计里程**）；本地快照，非实时。
-
-    `DUMMY_*` 占位车次一律排除（它们的到发时刻是伪造的 00:00）。
-    """
+def trip_snapshot(train_code: str, day: str | None = None) -> tuple[str, list[dict]]:
+    """Select one trip in one read transaction, including across a concurrent refresh."""
     code = _norm_train(train_code)
-    if not code:
-        return []
-    rows = _read(
-        "SELECT st.seq, s.name AS station, st.arr, st.dep, st.dist "
-        "FROM g_trip t JOIN g_stop_time st ON st.trip_id = t.trip_id "
-        "JOIN g_stop s ON s.stop_id = st.stop_id "
-        "WHERE t.is_dummy = 0 AND (t.short_name = ? OR t.trip_id = ?) "
-        "ORDER BY st.seq",
-        (code, code),
-    )
-    return [{"seq": r["seq"], "station": r["station"],
-             "arrive": (r["arr"] or "")[:5], "depart": (r["dep"] or "")[:5],
-             "distance_km": r["dist"]} for r in rows]
+    path = db_path()
+    if not code or not path.exists():
+        return "missing", []
+    with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)) as conn:
+        conn.row_factory = sqlite3.Row
+        conn.execute("BEGIN")
+        tables = {r[0] for r in conn.execute(
+            "SELECT name FROM sqlite_master WHERE name IN ('g_trip_service','g_service_day')")}
+        if tables and len(tables) != 2:
+            return "invalid", []
+        calendar = bool(tables and conn.execute("SELECT 1 FROM g_service_day LIMIT 1").fetchone())
+        if tables and calendar != bool(conn.execute("SELECT 1 FROM g_trip_service LIMIT 1").fetchone()):
+            return "invalid", []
+        sql = """SELECT t.trip_id FROM g_trip t
+                 WHERE t.is_dummy=0 AND (t.short_name=? OR t.trip_id=?)"""
+        params = [code, code]
+        if calendar and day:
+            sql += """ AND EXISTS (SELECT 1 FROM g_trip_service s
+                      JOIN g_service_day d ON d.service_id=s.service_id
+                      WHERE s.trip_id=t.trip_id AND d.day=?)"""
+            params.append(day.replace("-", ""))
+        candidates = conn.execute(sql + " LIMIT 2", params).fetchall()
+        if len(candidates) > 1:
+            return "ambiguous", []
+        if not candidates:
+            if calendar and day:
+                bounds = conn.execute("SELECT MIN(day), MAX(day) FROM g_service_day").fetchone()
+                return ("unmatched" if bounds[0] <= params[-1] <= bounds[1] else "outside"), []
+            return "missing", []
+        rows = conn.execute("""SELECT st.seq, s.name AS station, st.arr, st.dep, st.dist
+            FROM g_stop_time st JOIN g_stop s ON s.stop_id=st.stop_id
+            WHERE st.trip_id=? ORDER BY st.seq""", (candidates[0][0],)).fetchall()
+    return ("matched" if calendar and day else "undated"), [
+        {"seq": r["seq"], "station": r["station"], "arrive": (r["arr"] or "")[:5],
+         "depart": (r["dep"] or "")[:5], "distance_km": r["dist"]} for r in rows]
+
+
+def trip_stops(train_code: str, day: str | None = None) -> list[dict]:
+    return trip_snapshot(train_code, day)[1]
 
 
 def station_coord(name: str) -> dict | None:

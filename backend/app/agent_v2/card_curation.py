@@ -1,18 +1,4 @@
-"""AI-controlled card presentation curation.
-
-Allows the model to decide WHICH cards (and how many items inside list-like cards
-such as ``photo_spots``) are surfaced to the user, instead of blindly dumping every
-raw tool result onto the screen.
-
-Two layers work together with zero extra LLM round-trips:
-  1. Explicit control directive: the model may append a hidden HTML comment
-     ``<!--cards:{"show":["tc_1:0"],"spots":["spot_id_or_name"],"max":3}-->``
-     (or ``<!--cards:{"show":[]}-->`` to suppress cards). The tag is stripped
-     cleanly before the prose answer is shown to the user.
-  2. Automatic prose alignment fallback: if a model omits the directive on a
-     ``photo_spots`` card, we match the spots actually mentioned in the model's
-     prose answer (preserving order), or otherwise cap to the tool's ``requested_limit``.
-"""
+"""Resolve inline card references into ordered Markdown and tool-backed blocks."""
 from __future__ import annotations
 
 from copy import deepcopy
@@ -20,7 +6,17 @@ import json
 import re
 from typing import Any
 
-_DIRECTIVE_RE = re.compile(r"\s*<!--\s*cards\s*:\s*(\{.*?\})\s*-->\s*", re.S | re.I)
+from . import train_comparison
+
+_DIRECTIVE_RE = re.compile(r"<!--\s*cards\s*:\s*(\{.*?\})\s*-->", re.S | re.I)
+
+
+def _schedule_items(card):
+    """Expose each train in a batch without duplicating the timetable in the prompt."""
+    if card.get("kind") == "train_schedule_batch" and card.get("card_id"):
+        for index, child in enumerate(card.get("items") or []):
+            if isinstance(child, dict) and child.get("kind") == "train_schedule":
+                yield {**child, "card_id": f"{card['card_id']}:item:{index}"}
 
 
 def summarize_cards_for_observation(cards: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -31,173 +27,102 @@ def summarize_cards_for_observation(cards: list[dict[str, Any]]) -> list[dict[st
             "card_id": card.get("card_id"),
             "kind": card.get("kind"),
         }
-        if card.get("kind") == "photo_spots":
+        if card.get("kind") == "train_schedule_batch":
+            item["items"] = summarize_cards_for_observation(list(_schedule_items(card)))
+        elif card.get("kind") == "photo_spots":
             item["spots"] = [
-                {"spot_id": sp.get("spot_id"), "name": sp.get("name")}
+                {"spot_id": sp.get("spot_id"), "name": sp.get("name"), "city": sp.get("city")}
                 for sp in (card.get("clean_spots") or [])
                 if isinstance(sp, dict)
             ]
         elif card.get("train_code"):
-            item["train_code"] = card.get("train_code")
+            for key in ("train_code", "date", "from_station", "to_station"):
+                if card.get(key):
+                    item[key] = card[key]
         summary.append(item)
     return summary
 
 
-def parse_directive(answer: str) -> tuple[str, dict[str, Any] | None]:
-    """Strip any ``<!--cards:{...}-->`` tag from ``answer`` and return parsed dict."""
-    if not answer:
-        return answer, None
-    directive: dict[str, Any] | None = None
-    matches = list(_DIRECTIVE_RE.finditer(answer))
-    if not matches:
-        return answer, None
-    # Use the last valid JSON directive if the model emitted more than one.
-    for match in reversed(matches):
+def _select(directive, by_id):
+    """Each insertion selects its own cards. Unknown IDs cannot create a card."""
+    show = directive.get("show")
+    if not isinstance(show, list):
+        return
+    limit = directive.get("max")
+    if not isinstance(limit, int) or limit < 0:
+        limit = None
+    keys = list(dict.fromkeys(cid.strip() for cid in show if isinstance(cid, str) and cid.strip() in by_id))
+    for key in keys[:limit]:
+        card = by_id[key]
+        if card.get("kind") == "photo_spots":
+            spots = card.get("clean_spots") or []
+            refs = directive.get("spots")
+            if isinstance(refs, list):
+                indexed = {str(spot[field]): spot for spot in spots for field in ("name", "spot_id")
+                           if isinstance(spot, dict) and spot.get(field)}
+                spots = []
+                for ref in refs:
+                    if isinstance(ref, str) and ref in indexed and indexed[ref] not in spots:
+                        spots.append(indexed[ref])
+                if not spots:
+                    continue
+            if spots:
+                if len(keys) == 1:
+                    spots = spots[:limit]
+                urls = {sp["url"] for sp in spots if sp.get("url")}
+                card = {**card, "clean_spots": spots,
+                        "documents": [doc for doc in card.get("documents") or [] if doc.get("url") in urls]}
+        yield card
+
+
+def compose(answer: str, cards: list[dict[str, Any]], *, allow_comparison: bool = True) -> list[str | dict[str, Any]]:
+    """Read the reply in author order, without guessing layout from its prose."""
+    by_id = {c["card_id"]: c for c in cards if c.get("card_id")}
+    by_id.update((child["card_id"], child) for card in cards for child in _schedule_items(card))
+    blocks = []
+    seen = set()
+    counts = {}
+    cursor = 0
+    comparison_count = 0
+    for match in _DIRECTIVE_RE.finditer(answer):
+        blocks.append(answer[cursor:match.start()])
+        cursor = match.end()
         try:
-            parsed = json.loads(match.group(1))
-            if isinstance(parsed, dict):
-                directive = parsed
-                break
+            directive = json.loads(match[1])
         except ValueError:
             continue
-    cleaned = _DIRECTIVE_RE.sub("", answer).strip()
-    return cleaned, directive
-
-
-def _spot_name_variants(name: str) -> list[str]:
-    base = (name or "").strip()
-    if not base:
-        return []
-    variants = [base]
-    # Also match without trailing parenthetical qualifier, e.g. "北京西站天桥（南侧）" -> "北京西站天桥"
-    stripped = re.sub(r"[（(][^）)]*[）)]\s*$", "", base).strip()
-    if stripped and len(stripped) >= 2 and stripped not in variants:
-        variants.append(stripped)
-    return variants
-
-
-def _filter_photo_spots_by_refs(card: dict[str, Any], refs: list[str]) -> dict[str, Any]:
-    out = deepcopy(card)
-    clean_spots = [sp for sp in (out.get("clean_spots") or []) if isinstance(sp, dict)]
-    if not clean_spots:
-        return out
-    selected: list[dict[str, Any]] = []
-    used_indices: set[int] = set()
-    for raw_ref in refs:
-        ref = str(raw_ref or "").strip()
-        if not ref:
-            continue
-        ref_low = ref.lower()
-        for idx, sp in enumerate(clean_spots):
-            if idx in used_indices:
+        selected = list(_select(directive, by_id))
+        if allow_comparison and "compare" in directive:
+            comparison_count += 1
+            comparison = train_comparison.build(directive["compare"], selected, f"compare:{comparison_count}")
+            if comparison:
+                blocks.append(comparison)
                 continue
-            sid = str(sp.get("spot_id") or "").strip().lower()
-            name = str(sp.get("name") or "").strip().lower()
-            if (sid and ref_low == sid) or (name and (ref_low == name or ref_low in name or name in ref_low)):
-                selected.append(sp)
-                used_indices.add(idx)
-                break
-    out["clean_spots"] = selected
-    if selected:
-        kept_urls = {str(sp.get("url") or "").strip() for sp in selected if sp.get("url")}
-        out["documents"] = [
-            doc for doc in (out.get("documents") or [])
-            if isinstance(doc, dict) and str(doc.get("url") or "").strip() in kept_urls
-        ]
-    return out
-
-
-def _align_photo_spots_to_prose(card: dict[str, Any], answer: str) -> dict[str, Any]:
-    out = deepcopy(card)
-    clean_spots = [sp for sp in (out.get("clean_spots") or []) if isinstance(sp, dict)]
-    if not clean_spots:
-        return out
-    matched: list[tuple[int, int, dict[str, Any]]] = []
-    answer_low = (answer or "").lower()
-    for idx, sp in enumerate(clean_spots):
-        pos = -1
-        sid = str(sp.get("spot_id") or "").strip()
-        if sid and sid.lower() in answer_low:
-            pos = answer_low.find(sid.lower())
-        if pos < 0:
-            for variant in _spot_name_variants(str(sp.get("name") or "")):
-                p = answer_low.find(variant.lower())
-                if p >= 0:
-                    pos = p
-                    break
-        if pos >= 0:
-            matched.append((pos, idx, sp))
-    if matched:
-        matched.sort(key=lambda item: (item[0], item[1]))
-        selected = [item[2] for item in matched]
-        out["clean_spots"] = selected
-        kept_urls = {str(sp.get("url") or "").strip() for sp in selected if sp.get("url")}
-        out["documents"] = [
-            doc for doc in (out.get("documents") or [])
-            if isinstance(doc, dict) and str(doc.get("url") or "").strip() in kept_urls
-        ]
-        return out
-    limit = out.get("requested_limit")
-    if isinstance(limit, int) and limit > 0 and len(clean_spots) > limit:
-        out["clean_spots"] = clean_spots[:limit]
-    return out
+        for card in selected:
+            cid = card["card_id"]
+            # Different selections of the same photo search are separate blocks.
+            selection = tuple(sp.get("spot_id") or sp.get("name") for sp in card.get("clean_spots") or [])
+            if (cid, selection) in seen:
+                continue
+            seen.add((cid, selection))
+            counts[cid] = counts.get(cid, 0) + 1
+            if counts[cid] > 1:
+                card = {**card, "card_id": f"{cid}:{counts[cid]}"}
+            blocks.append(deepcopy(card))
+    blocks.append(answer[cursor:])
+    # Preserve Markdown whitespace around insertions. Trim only the outside
+    # of the plain-text copy, including blank lines between adjacent cards.
+    if cursor:
+        for positions, trim in ((range(len(blocks)), str.lstrip), (reversed(range(len(blocks))), str.rstrip)):
+            for index in positions:
+                if isinstance(blocks[index], str):
+                    blocks[index] = trim(blocks[index])
+                    if blocks[index]:
+                        break
+    return [block for block in blocks if block]
 
 
 def curate(answer: str, cards: list[dict[str, Any]]) -> tuple[str, list[dict[str, Any]]]:
-    """Return ``(cleaned_answer, curated_cards)`` honoring AI selection or prose alignment."""
-    cleaned, directive = parse_directive(answer)
-    if not cards:
-        return cleaned, []
-
-    curated = [deepcopy(c) for c in cards]
-
-    if directive is not None:
-        show = directive.get("show")
-        if show == "none" or (isinstance(show, list) and len(show) == 0):
-            return cleaned, []
-        if isinstance(show, list):
-            by_id = {str(c.get("card_id")): c for c in curated if c.get("card_id")}
-            picked = []
-            seen_ids: set[str] = set()
-            for cid in show:
-                key = str(cid or "").strip()
-                if key in by_id and key not in seen_ids:
-                    picked.append(by_id[key])
-                    seen_ids.add(key)
-            curated = picked
-
-        spots_sel = directive.get("spots")
-        if isinstance(spots_sel, list):
-            if len(spots_sel) == 0:
-                curated = [c for c in curated if c.get("kind") != "photo_spots"]
-            else:
-                curated = [
-                    _filter_photo_spots_by_refs(c, [str(s) for s in spots_sel])
-                    if c.get("kind") == "photo_spots" else c
-                    for c in curated
-                ]
-                curated = [
-                    c for c in curated
-                    if c.get("kind") != "photo_spots" or c.get("clean_spots") or c.get("documents")
-                ]
-
-        max_count = directive.get("max")
-        if isinstance(max_count, int) and max_count >= 0:
-            if max_count == 0:
-                return cleaned, []
-            if len(curated) == 1 and curated[0].get("kind") == "photo_spots":
-                spots = curated[0].get("clean_spots") or []
-                if len(spots) > max_count:
-                    curated[0]["clean_spots"] = spots[:max_count]
-            elif len(curated) > max_count:
-                curated = curated[:max_count]
-
-        return cleaned, curated
-
-    # Fallback when the model did not emit an explicit <!--cards:...--> directive:
-    # align photo_spots cards to the spots the model actually discussed in its reply.
-    curated = [
-        _align_photo_spots_to_prose(c, cleaned) if c.get("kind") == "photo_spots" else c
-        for c in curated
-    ]
-    return cleaned, curated
+    """Compatibility view for callers which consume text and cards separately."""
+    blocks = compose(answer, cards)
+    return ("".join(b for b in blocks if isinstance(b, str)), [b for b in blocks if isinstance(b, dict)])

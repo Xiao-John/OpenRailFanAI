@@ -13,7 +13,52 @@ data class CapabilityInvokeResult(
     val cards: List<DisplayResult>,
     val observation: JSONObject?,
     val rawJson: JSONObject,
-)
+    val arguments: JSONObject = JSONObject(),
+) {
+    val date: String get() = observation?.optJSONArray("results")?.optJSONObject(0)
+        ?.optJSONObject("query_context")?.optString("date")?.takeIf { it.isNotBlank() }
+        ?: arguments.optString("date")
+
+    /** Attach the query that produced this result, even after the form has changed. */
+    fun snapshot(): JSONObject {
+        val data = JSONObject(arguments.toString()).put("summary", summary.take(800))
+        if (date.isNotBlank()) data.put("date", date)
+        val cards = rawJson.optJSONArray("cards") ?: return data
+        val selected = JSONArray()
+        data.put("cards", selected)
+        for (i in 0 until cards.length()) {
+            val item = cards.optJSONObject(i) ?: continue
+            val compact = JSONObject()
+            for (key in listOf("train_code", "from_station", "to_station", "date", "duration",
+                    "start_time", "arrive_time", "prices", "fare_basis", "comparison", "fetched_at", "status")) {
+                if (item.has(key)) compact.put(key, item.opt(key))
+            }
+            item.optJSONObject("availability")?.let { compact.put("seats", it.optJSONArray("seats")) }
+            for (key in listOf("stops", "records", "clean_spots")) {
+                item.optJSONArray(key)?.let { rows ->
+                    val subset = JSONArray()
+                    for (j in 0 until minOf(rows.length(), 12)) {
+                        val row = rows.optJSONObject(j) ?: continue
+                        val fields = JSONObject()
+                        for (k in listOf("name", "station", "arrive_time", "start_time", "train_code", "date", "units")) {
+                            if (row.has(k)) fields.put(k, row.opt(k))
+                        }
+                        subset.put(fields)
+                    }
+                    compact.put(key, subset)
+                    if (rows.length() > subset.length()) data.put("partial", true)
+                }
+            }
+            selected.put(compact)
+            if (data.toString().toByteArray().size > 12_000) {
+                selected.remove(selected.length() - 1)
+                data.put("partial", true)
+                break
+            }
+        }
+        return data
+    }
+}
 
 data class RailRouteSuggestion(val name: String, val telecode: String?)
 
@@ -121,6 +166,7 @@ class WorkbenchRepository(private val baseUrl: String) {
             cards = cards,
             observation = json.optJSONObject("observation"),
             rawJson = json,
+            arguments = JSONObject(arguments.toString()),
         )
     }
 

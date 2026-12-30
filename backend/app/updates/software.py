@@ -13,8 +13,24 @@ def version(value):
 async def check(current: str, abi='arm64') -> dict:
     abi={'arm64-v8a':'arm64'}.get(abi,abi)
     if abi not in ('arm64','armeabi-v7a','x86_64'):raise github.UpdateError('abi','不支持的处理器架构')
-    releases=await github.metadata(github.APP_REPO,'releases?per_page=100')
-    if not isinstance(releases,list):raise github.UpdateError('metadata','软件发布信息格式无效')
+    def supports_abi(rows):
+        for row in rows:
+            if not isinstance(row, dict) or row.get('draft') or row.get('prerelease') or not version(row.get('tag_name')):
+                continue
+            name = f"OpenRailFanAI-{row['tag_name'].removeprefix('v')}-{abi}-release.apk"
+            if any(isinstance(asset, dict) and asset.get('name') == name for asset in row.get('assets', [])):
+                return True
+        return False
+
+    releases = []
+    for page in range(1, 11):
+        endpoint = 'releases?per_page=100' + (f'&page={page}' if page > 1 else '')
+        batch = await github.metadata(github.APP_REPO, endpoint, accepts=supports_abi)
+        if not isinstance(batch, list):
+            raise github.UpdateError('metadata', '软件发布信息格式无效')
+        releases.extend(batch)
+        if supports_abi(batch) or len(batch) < 100:
+            break
     valid=[r for r in releases if isinstance(r,dict) and not r.get('draft') and not r.get('prerelease') and version(r.get('tag_name'))]
     if not valid:raise github.UpdateError('not_published','尚无可用的正式软件版本')
     # 缺少本架构安装包的较新发布不应遮挡仍可下载的正式版本。

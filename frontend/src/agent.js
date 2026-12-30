@@ -16,16 +16,26 @@ export function fileCommand(text) {
   return operation && (!databaseQuery || suppliedMaterial);
 }
 
+// Bound only the copy sent as ChatMessage.content. Keep long replies in the
+// transcript for reading, copying and sharing.
+export function historyText(text) {
+  if (text.length <= 16000) return text;
+  const chars = Array.from(text);
+  if (chars.length <= 16000) return text;
+  const marker = "…[历史已截断]";
+  return chars.slice(0, 16000 - marker.length).join("") + marker;
+}
+
 export function fileHistory(messages, upto = messages.length) {
   return messages.slice(0, upto)
     .filter(m => ["user", "assistant"].includes(m.role) && !m.meta?.error && !m.meta?.stopped)
     .slice(-20)
-    .map(m => ({ role: m.role, content: [m.content || "",
+    .map(m => ({ role: m.role, content: historyText([m.content || "",
       m.role === "assistant" && m.meta?.displayResults?.length
         ? "[已展示的结构化结果]\n" + JSON.stringify(m.meta.displayResults) : "",
       m.role === "assistant" && m.meta?.sources?.length
         ? "[来源]\n" + JSON.stringify(m.meta.sources) : "",
-    ].filter(Boolean).join("\n\n") }));
+    ].filter(Boolean).join("\n\n")) }));
 }
 
 export function inputTypes(entry) {

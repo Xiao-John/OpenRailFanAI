@@ -94,7 +94,12 @@ class MainComposeActivity : ComponentActivity(), BackendService.Listener {
     private var selectedTrainChip by mutableStateOf<String?>(null)
     private var ocrExtractedEntities by mutableStateOf<OcrExtractedEntities?>(null)
     private var pendingCameraOcrMode by mutableStateOf(false)
-    private var pendingUiContext by mutableStateOf<UiContextPayload?>(null)
+    private val pageDrafts = mutableStateMapOf<String, UiContextPayload>()
+    private var pendingUiContext: UiContextPayload?
+        get() = pageDrafts[conversationId]
+        set(value) {
+            if (value == null) pageDrafts.remove(conversationId) else pageDrafts[conversationId] = value
+        }
     private var memorySettings by mutableStateOf<MemorySettings?>(null)
     private var excludedMemoryIds by mutableStateOf<Set<String>>(emptySet())
     private var assistantProfile by mutableStateOf(AssistantProfile())
@@ -381,6 +386,11 @@ class MainComposeActivity : ComponentActivity(), BackendService.Listener {
                 applySystemInsets = false,
                 ) }
                 WorkspaceTab.TOOLS -> ToolsWorkbenchScreen(
+                    onSettings = { pageNavigation = pageNavigation.navigateTo(MainPage.SETTINGS) },
+                    onCardAction = { action, prompt, preserve ->
+                        if (submitQuery(prompt, action, preserve)) activeTab = WorkspaceTab.CHAT
+                        else if (busy) Toast.makeText(this@MainComposeActivity, "请等待当前回答结束后再查询", Toast.LENGTH_SHORT).show()
+                    },
                     baseUrl = baseUrl,
                     onOpenRailCodeLookup = { lookupInitialQuery = ""; pageNavigation = pageNavigation.navigateTo(MainPage.RAIL_CODE_LOOKUP) },
                     onAskWithContext = { draft, ctx ->
@@ -520,6 +530,7 @@ class MainComposeActivity : ComponentActivity(), BackendService.Listener {
                             sessionQuestions.remove(id)
                             unreadCompletedSessions = unreadCompletedSessions - id
                             if (baseUrl != null) retryMemoryRetractions(baseUrl, notifyPending = true)
+                            pageDrafts.remove(id)
                             agentFiles.remove(id)
                             io.execute { runCatching { attachmentStore.deleteConversation(id) } }
                             conversationId = conversationStore.currentId()
@@ -708,6 +719,7 @@ class MainComposeActivity : ComponentActivity(), BackendService.Listener {
             .put("message", clean)
             .put("attachments", attachments)
             .put("memory_source_id", editedMemorySource(conversationId, messages, messageIndex, clean, original))
+        original?.optJSONObject("ui_context")?.let { editReplay.put("ui_context", it) }
         return submitQuery(replay = editReplay, truncateFromIndex = messageIndex, editSnapshot = messages)
     }
 
@@ -805,8 +817,13 @@ class MainComposeActivity : ComponentActivity(), BackendService.Listener {
         val attachmentRefs = replay?.optJSONArray("attachments") ?: org.json.JSONArray().also { refs ->
             if (savedAction == null) agentFiles[requestConversationId]?.let { refs.put(org.json.JSONObject(it.toString())) }
         }
+        val requestContext = when {
+            replay != null -> replay.optJSONObject("ui_context")?.let { UiContextPayload.restore(it) }
+            retryQuery != null || savedAction != null -> null
+            else -> pendingUiContext
+        }
         val effectiveAction = savedAction
-            ?: if (pendingUiContext == null && attachmentRefs.length() == 0) railNewsAction(query) else null
+            ?: if (requestContext == null && attachmentRefs.length() == 0) railNewsAction(query) else null
         val newsOnly = effectiveAction?.optString("kind") == "rail_news"
         val fileOperation = effectiveAction == null && (AppAgent.fileCommand(query) || attachmentRefs.length() > 0)
         val sourceMessages = editSnapshot ?: conversationStore.find(requestConversationId)?.messages.orEmpty()
@@ -839,6 +856,8 @@ class MainComposeActivity : ComponentActivity(), BackendService.Listener {
             .put("history", org.json.JSONArray().also { rows -> requestHistory.forEach { rows.put(it.toJson()) } })
             .put("attachments", attachmentRefs).put("thinking_enabled", requestThinking)
             .put("input_types", spec?.optJSONArray("input_types") ?: org.json.JSONArray().put("text"))
+        val attachedContext = requestContext.takeUnless { fileOperation || effectiveAction != null }
+        attachedContext?.let { snapshot.put("ui_context", it.toJson()) }
         effectiveAction?.let { snapshot.put("display_action", it) }
         val requestRef = runCatching { attachmentStore.saveRequest(requestConversationId, snapshot) }.getOrElse {
             status = "无法保存请求，请检查本机存储后重试。"; Toast.makeText(this, status, Toast.LENGTH_LONG).show(); return false
@@ -868,8 +887,7 @@ class MainComposeActivity : ComponentActivity(), BackendService.Listener {
         status = "正在查询…"
         val requestId = sm.begin(query, preserveResults = preserveResults)
         sessionStates[requestConversationId] = sm.state
-        val attachedContext = if (effectiveAction == null) pendingUiContext else null
-        if (attachedContext != null) pendingUiContext = null
+        if (clearDraft && attachedContext != null) pendingUiContext = null
         val requestExcluded = excludedMemoryIds.toList()
         if (requestExcluded.isNotEmpty()) excludedMemoryIds = emptySet()
         val requestMemory = memorySettings
@@ -964,6 +982,7 @@ class MainComposeActivity : ComponentActivity(), BackendService.Listener {
                                 toolStep = toolStep,
                                 displayCard = displayCard,
                                 displayCardId = displayCardId,
+                                displayCardJson = cardObj,
                                 memoryContext = memCtx,
                                 assistantProfileJson = profileStr,
                                 assistantPersonalityJson = persStr,
@@ -1001,7 +1020,6 @@ class MainComposeActivity : ComponentActivity(), BackendService.Listener {
                             meta.put("error", outcome.error).put("errorCategory", mainErrorCategory(outcome.error))
                             outcome.errorId?.let { meta.put("errorId", it) }
                             outcome.errorType?.let { meta.put("errorType", it) }
-                            outcome.errorDetail?.let { meta.put("errorDetail", it) }
                         }
                         val consumed = if (outcome.intent == "file_tool" && replay == null) {
                             attachmentRefs.optJSONObject(0)?.optString("id")?.takeIf(String::isNotBlank)
@@ -1019,22 +1037,13 @@ class MainComposeActivity : ComponentActivity(), BackendService.Listener {
                         is MemoryRetractionPendingException -> error.message.orEmpty()
                         is AttachmentInputException -> error.message.orEmpty()
                         is ChatHttpException -> error.serverMessage?.let { "请求失败（HTTP ${error.statusCode}）：$it" } ?: "请求失败（HTTP ${error.statusCode}）"
-                        else -> "连接失败：${error.message ?: error.javaClass.simpleName}"
-                    }
-                    val detailLog = when (error) {
-                        is ChatHttpException -> error.errorDetail ?: "HTTP ${error.statusCode}\n${error.serverMessage.orEmpty()}"
-                        else -> buildString {
-                            append("异常类型: ").append(error.javaClass.name).append('\n')
-                            append("错误信息: ").append(error.message.orEmpty()).append('\n')
-                            append("客户端堆栈:\n").append(error.stackTraceToString().take(2400))
-                        }
+                        else -> "连接失败，请重试（${error.javaClass.simpleName}）"
                     }
                     if (sm.fail(requestId, message)) {
                         val failMeta = org.json.JSONObject()
                             .put("thinking", sm.state.thinking)
                             .put("error", message)
                             .put("errorCategory", mainErrorCategory(message))
-                            .put("errorDetail", detailLog)
                         if (error is ChatHttpException) {
                             error.errorId?.let { failMeta.put("errorId", it) }
                             error.errorType?.let { failMeta.put("errorType", it) }
@@ -1059,6 +1068,9 @@ class MainComposeActivity : ComponentActivity(), BackendService.Listener {
         consumedAttachmentId: String? = null,
     ): ReplyPlacement {
         val question = sessionQuestions[id]
+        if (!meta.has("displayResults") && machine.state.streamedCards.isNotEmpty()) {
+            meta.put("displayResults", org.json.JSONArray(machine.state.streamedCards.filterNotNull()))
+        }
         val saved = runCatching {
             if (question == null) ReplyPlacement.STALE else conversationStore.commitReply(id, question, content, meta, consumedAttachmentId)
         }

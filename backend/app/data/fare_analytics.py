@@ -243,3 +243,56 @@ def import_fare_csv(db_path: Path, csv_path: Path, *, default_source: str = "use
                 }
             )
     return upsert_fare_snapshots(db_path, rows)
+
+
+def compare_fare_cards(cards: list[dict]) -> None:
+    """Annotate comparable ticket cards in place. Never mix dates, OD, seat or price basis."""
+    import re
+    from app.ticket_copy import seat_label
+
+    groups = {}
+    for index, card in enumerate(cards):
+        if card.get("kind") != "ticket_fare" or card.get("fare_status", card.get("status")) not in {"success", "partial"}:
+            continue
+        identity = tuple(card.get(k) for k in ("date", "from_station", "to_station", "fare_basis"))
+        if not all(identity) or not card.get("train_code"):
+            continue
+        availability = card.get("availability") or {}
+        if availability.get("time_discrepancy"):
+            continue
+        duration = card.get("duration") or availability.get("duration") or ""
+        match = re.fullmatch(r"(\d{1,3}):([0-5]\d)", str(duration))
+        if not match:
+            continue
+        minutes = int(match[1]) * 60 + int(match[2])
+        seats = {s["seat"]: s["status"] for s in availability.get("seats", [])}
+        for price in card.get("prices", []):
+            seat = seat_label(price.get("seat"))
+            if not seat or not price.get("amount") or seats.get(seat) in {"unavailable", "waitlist"}:
+                continue
+            fen = Decimal(price["amount"]) * 100
+            if not 0 < fen < 10**12 or fen != int(fen) or minutes <= 0:
+                continue
+            option = FareOption(str(index), card["train_code"], minutes, int(fen), basis=identity[-1])
+            groups.setdefault((*identity, seat), []).append(option)
+
+    for (*_, basis, seat), options in groups.items():
+        if len({o.train_code for o in options}) < 2:
+            continue
+        winners = pareto_optimal_ids(options)
+        fastest = min(o.duration_min for o in options)
+        cheapest = min(o.price_fen for o in options)
+        for option in options:
+            if option.id not in winners:
+                continue
+            reasons = []
+            if option.price_fen == cheapest:
+                reasons.append("最低价")
+            if option.duration_min == fastest:
+                reasons.append("最快")
+            if not reasons:
+                reasons.append("价格与历时折中")
+            card = cards[int(option.id)]
+            label = "公布参考价" if basis == "published" else "执行价"
+            detail = f"{seat} · {label} · {'、'.join(reasons)}"
+            card["comparison"] = " / ".join(filter(None, (card.get("comparison"), detail)))

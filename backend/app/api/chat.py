@@ -183,7 +183,6 @@ async def chat_stream(req: ChatRequest, request: Request) -> StreamingResponse:
                     "category": "internal",
                     "error_id": err_entry["error_id"],
                     "error_type": err_entry["exc_type"],
-                    "detail": err_entry["detail"],
                 })
                 yield _sse_encode({
                     "type": "done",
@@ -194,7 +193,6 @@ async def chat_stream(req: ChatRequest, request: Request) -> StreamingResponse:
                     "error_category": "internal",
                     "error_id": err_entry["error_id"],
                     "error_type": err_entry["exc_type"],
-                    "error_detail": err_entry["detail"],
                 })
         finally:
             closing = True
@@ -212,6 +210,6 @@ async def chat_stream(req: ChatRequest, request: Request) -> StreamingResponse:
 async def sessions_info() -> dict:
     capabilities = []
     if os.environ.get("APP_VARIANT", "main").lower() != "lm":
-        capabilities = ["ticket_fare_availability_v1", "agent_v2", "rail_code_lookup_v1", "display_schema_v2", "ui_context_v1", "station_screen_v2", "rail_route_v2", "rail_news_v1", "raillog_v1", "ocr_extract_v1", "spotting_window_v1", "transfer_plan_v1", "interaction_timing_v1", "capability_stream_v1", "personal_memory_v2", "advanced_memory_v1", "cross_session_memory_v1", "assistant_profile_v1", "assistant_personality_v1", "prompt_bundle_v1"]
+        capabilities = ["ticket_fare_availability_v1", "agent_v2", "rail_code_lookup_v1", "display_schema_v2", "ui_context_v1", "station_screen_v2", "rail_route_v2", "rail_news_v1", "raillog_v1", "ocr_extract_v1", "spotting_window_v1", "transfer_plan_v1", "train_comparison_v1", "interaction_timing_v1", "capability_stream_v1", "personal_memory_v2", "advanced_memory_v1", "cross_session_memory_v1", "assistant_profile_v1", "assistant_personality_v1", "prompt_bundle_v1"]
     return {**({"supported_client_capabilities": capabilities} if capabilities else {}), "multi_turn": True,
             "cancellable": True, "max_history_turns": 6, "auth_required": False, "billing_enabled": False}

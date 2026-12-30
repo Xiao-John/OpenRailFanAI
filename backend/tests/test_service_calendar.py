@@ -100,3 +100,7 @@ class ServiceCalendarTests(unittest.TestCase):
             with self.assertRaises(github.UpdateError) as exc:
                 self.build(NEXT,shape_bytes=4097)
             self.assertEqual(exc.exception.code,"expanded_size")
+
+
+if __name__ == "__main__":
+    unittest.main()

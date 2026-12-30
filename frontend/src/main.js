@@ -13,9 +13,10 @@
 //   4) 编辑重发 / 重新生成：丢弃目标消息之后的内容后重跑
 //   5) 三端自适应：移动优先（抽屉侧栏），≥1024px 侧栏常驻
 //   6) 无需登录：对话匿名可用，不存任何凭据
+import { renderComparison } from "./train-comparison.js";
 import { safeHttpSource, routingSourceUrl } from "./source-links.js";
 import { store, pendingMemoryRetractions, confirmMemoryRetraction } from "./store.js";
-import { themeCommand, fileCommand, fileHistory, inputTypes, pickTextFile, downloadArtifact } from "./agent.js";
+import { themeCommand, fileCommand, fileHistory, historyText, inputTypes, pickTextFile, downloadArtifact } from "./agent.js";
 import { newsCommand, newsRefreshAction, newsText, renderRailNewsCard } from "./rail-news.js";
 import { renderRailRouteCard } from "./rail-route.js";
 import { renderDataExportCard } from "./data-export.js";
@@ -223,6 +224,7 @@ const SUPPORTED_WEB_CAPABILITIES = [
   "raillog_v1",
   "spotting_window_v1",
   "transfer_plan_v1",
+  "train_comparison_v1",
   "memory_v2",
   "assistant_profile_v1",
   "assistant_personality_v1",
@@ -735,7 +737,7 @@ function buildHistory(messages, upto) {
     .filter((m) => (m.role === "user" || m.role === "assistant") && String(m.content || "").trim())
     .filter((m) => !(m.role === "assistant" && m.meta && (m.meta.stopped || m.meta.error)))
     .slice(-40)
-    .map((m) => ({ role: m.role, content: m === messages[upto - 1] ? newsText(m, true) : m.content }));
+    .map((m) => ({ role: m.role, content: historyText(m === messages[upto - 1] ? newsText(m, true) : m.content) }));
 }
 function updateCtxInfo(messages) {
   if (!ctxEl) return;
@@ -871,11 +873,11 @@ function renderAssistantRow(msg, index) {
   bubble.appendChild(agentTrace);
 
   const structuredBox = el("div", "structured-results");
-  renderTrainScheduleCards(structuredBox, meta.displayResults, meta);
+  const answerStart = renderReplyBlocks(structuredBox, meta, msg.content || "");
   bubble.appendChild(structuredBox);
   const ans = el("div", "md");
-  ans.innerHTML = renderMarkdown(msg.content || "");
-  if (ans.querySelector("table")) row.classList.add("has-table-answer");
+  ans.innerHTML = renderMarkdown((msg.content || "").slice(answerStart));
+  if (ans.querySelector("table") || structuredBox.querySelector(".md table")) row.classList.add("has-table-answer");
   bubble.appendChild(ans);
 
   const stats = el("div", "stats", "");
@@ -957,7 +959,7 @@ function renderAssistantRow(msg, index) {
     row.appendChild(el("div", "reading-guidance", UI_COPY.reading.guidance));
   }
 
-  const refs = { row, intent, progress, loadingCard, loadingFoot, loadingStage: loadingCard.querySelector(".query-loading-stage"), recognized: "", agentTrace, ans, structuredBox, stats, logBody, thinkPre, thinkDetails, bubble, hintBox, sourcesBox, actions, followupBox };
+  const refs = { row, intent, progress, loadingCard, loadingFoot, loadingStage: loadingCard.querySelector(".query-loading-stage"), recognized: "", agentTrace, ans, structuredBox, answerStart, stats, logBody, thinkPre, thinkDetails, bubble, hintBox, sourcesBox, actions, followupBox };
   syncStructuredPresentation(refs, meta);
 
   return refs;
@@ -1008,17 +1010,13 @@ function syncStructuredPresentation(refs, meta) {
     refs.row.insertBefore(refs.loadingCard, refs.actions);
     refs.row.insertBefore(refs.loadingFoot, refs.actions);
   }
-  const genericIntro = /^(查询结果如下[。！!]?|固定验收记录)$/.test(String(refs.ans.textContent || "").trim());
-  if (hasStructured && genericIntro) refs.ans.hidden = true;
-  else refs.ans.hidden = false;
   if (hasStructured) {
-    const before = isNewsResult || isRailRouteResult ? refs.bubble : refs.actions;
+    const before = refs.bubble;
     if (refs.agentTrace && !refs.agentTrace.hidden) {
       refs.row.insertBefore(refs.agentTrace, before);
     }
     refs.row.insertBefore(refs.structuredBox, before);
     if (refs.followupBox) refs.row.insertBefore(refs.followupBox, refs.actions.nextSibling);
-    if (genericIntro && !meta.error) refs.bubble.hidden = true;
   } else if (!isLoading) {
     if (refs.agentTrace && refs.agentTrace.parentElement !== refs.bubble) {
       refs.bubble.insertBefore(refs.agentTrace, refs.ans);
@@ -1074,9 +1072,55 @@ function buildConnectionError(message, retry) {
   return card;
 }
 
-function renderTrainScheduleCards(container, results, requestMeta = {}) {
+// Render finalized Markdown blocks and interactive cards in wire order. The
+// open tail stays in refs.ans so text deltas don't rebuild interactive controls.
+function renderReplyBlocks(container, requestMeta, answer) {
   container.replaceChildren();
-  for (const result of results || []) {
+  let cursor = 0;
+  for (const result of requestMeta.displayResults || []) {
+    const offset = result.answer_offset_utf16;
+    if (Number.isInteger(offset) && offset >= cursor && offset <= answer.length
+        && !(answer.charCodeAt(offset) >= 0xdc00 && answer.charCodeAt(offset) <= 0xdfff)) {
+      const text = answer.slice(cursor, offset);
+      if (text.trim()) {
+        const part = el("div", "md");
+        part.innerHTML = renderMarkdown(text);
+        container.appendChild(part);
+      }
+      cursor = offset;
+    }
+    if (result.kind === "train_comparison") {
+      container.appendChild(renderComparison(result, {
+        el, sendStructuredAction, followup: draft => {
+          inputEl.value = draft;
+          autoGrow();
+          inputEl.focus();
+        },
+      }));
+      continue;
+    }
+    if (result.kind === "photo_spots") {
+      const card = el("section", "schedule-card photo-spots-card");
+      card.appendChild(el("strong", "schedule-head", [result.scope, "拍车机位"].filter(Boolean).join(" · ")));
+      const spots = result.clean_spots || [];
+      const entries = spots.length ? spots : (result.documents || []);
+      for (const item of entries) {
+        const url = safeHttpSource(item.url);
+        const link = el(url ? "a" : "div", "photo-spot-link", [item.city, item.name || item.title].filter(Boolean).join(" · "));
+        if (url) {
+          link.href = url;
+          link.target = "_blank";
+          link.rel = "noopener noreferrer";
+        }
+        card.appendChild(link);
+      }
+      container.appendChild(card);
+      continue;
+    }
+    if (result.kind === "error") {
+      container.appendChild(el("div", "schedule-card", result.message || "查询失败"));
+      continue;
+    }
     if (result.kind === "empty") {
       const card = el("section", "schedule-card empty-routing-card");
       const mark = el("div", "empty-routing-mark");
@@ -1426,6 +1470,7 @@ function renderTrainScheduleCards(container, results, requestMeta = {}) {
     container.appendChild(card);
     container.appendChild(detailsEl);
   }
+  return cursor;
 }
 
 const STATION_SCREEN_DEFAULT_LIMIT = 8;
@@ -2620,8 +2665,12 @@ async function runAssistant(convId, options, displayAction = null) {
   // 长回答（逐站列表、表格）在移动 WebView 上表现为滚动卡顿、键盘跟随迟滞。
   // 现在 delta 只累加到字符串，渲染合并成"每帧最多一次、且间隔 ≥ 50 ms"，
   // 结束时的收尾渲染仍是一次完整渲染（见 finally）。
+  function refreshReplyBlocks() {
+    refs.answerStart = renderReplyBlocks(refs.structuredBox, assistant.meta, answerRaw);
+    refs.ans.innerHTML = renderMarkdown(answerRaw.slice(refs.answerStart));
+  }
   const renderAnswer = rafThrottle(() => {
-    refs.ans.innerHTML = renderMarkdown(answerRaw) + '<span class="caret"></span>';
+    refs.ans.innerHTML = renderMarkdown(answerRaw.slice(refs.answerStart)) + '<span class="caret"></span>';
     if (!state.autoFollow) {
       restoreReadingAnchor();
       state.pendingBottom = true;
@@ -2797,7 +2846,7 @@ async function runAssistant(convId, options, displayAction = null) {
               liveCards = mergeDisplayCard(liveCards, normalized[0]);
               assistant.meta = { ...assistant.meta, displayResults: liveCards };
               refs.loadingCard.hidden = true;
-              renderTrainScheduleCards(refs.structuredBox, liveCards, assistant.meta);
+              refreshReplyBlocks();
               syncStructuredPresentation(refs, assistant.meta);
               scrollBottom();
             }
@@ -2840,6 +2889,7 @@ async function runAssistant(convId, options, displayAction = null) {
             // 整体替换成截断后的版本。没有这个事件，用户会看到一屏复读内容。
             answerRaw = ev.text || "";
             assistant.content = answerRaw;
+            refreshReplyBlocks();
             renderAnswer();
             persistThrottled();
             break;
@@ -2851,7 +2901,7 @@ async function runAssistant(convId, options, displayAction = null) {
             refs.progress.textContent = "";
             refs.progress.hidden = false;
             refs.loadingCard.hidden = true;
-            if (!answerRaw && typeof ev.answer === "string" && ev.answer) {
+            if (typeof ev.answer === "string") {
               answerRaw = ev.answer;
               assistant.content = answerRaw;
             }
@@ -2886,7 +2936,7 @@ async function runAssistant(convId, options, displayAction = null) {
             refs.agentTrace.dataset.programmatic = "true";
             renderAgentTrace(refs.agentTrace, assistant.meta.toolSteps, false);
             delete refs.agentTrace.dataset.programmatic;
-            renderTrainScheduleCards(refs.structuredBox, assistant.meta.displayResults, assistant.meta);
+            refreshReplyBlocks();
             syncStructuredPresentation(refs, assistant.meta);
             renderIntentLine(refs, assistant.meta);
             refs.stats.textContent = formatStats(assistant.meta);
@@ -2939,7 +2989,7 @@ async function runAssistant(convId, options, displayAction = null) {
     if (e && e.name === "AbortError") {
       assistant.meta = { ...assistant.meta, stopped: true };
       renderIntentLine(refs, assistant.meta);
-      refs.ans.innerHTML = renderMarkdown(answerRaw) +
+      refs.ans.innerHTML = renderMarkdown(answerRaw.slice(refs.answerStart)) +
         (answerRaw ? "" : "<em>（未产生内容）</em>");
       refs.progress.textContent = "";
       refs.progress.hidden = false;
@@ -2970,7 +3020,7 @@ async function runAssistant(convId, options, displayAction = null) {
     //    实测踩过：模拟器 LLM_MOCK 下一次回答只剩意图与流程日志，正文空白（1.2ms 就流完了）。
     //    （caret 一旦存在就必然有正文，所以改判据不会放过"流到一半中断"的情况。）
     if (answerRaw) {
-      refs.ans.innerHTML = renderMarkdown(answerRaw);
+      refs.ans.innerHTML = renderMarkdown(answerRaw.slice(refs.answerStart));
     } else if (assistant.meta.stopped) {
       refs.ans.innerHTML = "<em>（未产生内容）</em>";
     }

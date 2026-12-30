@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="690" height="126" viewBox="0 0 690 126">
+  <title>RailFanAI</title>
+  <g transform="translate(12 13)">
+    <g id="RailFan" fill="#FFFFFF">
+      <g transform="matrix(1 0 -0.1494510013491278 1 14.945100134912781 0)" fill-rule="evenodd">
+        <path transform="translate(0 0)" d="M0 100V9Q0 0 9 0H47C68 0 81 11 81 31C81 47 72 58 58 62L84 100H58L35 65H22V100Z M22 18V47H42C53 47 59 42 59 32C59 22 53 18 42 18Z"/>
+        <path transform="translate(87 0)" d="M6 34Q20 25 40 25C61 25 72 35 72 54V100H52V92Q44 102 27 102C11 102 1 93 1 79C1 64 13 55 32 55H51V54Q51 41 35 41Q23 41 11 49Z M51 68H35Q21 68 21 78Q21 87 33 87C44 87 51 81 51 73Z"/>
+        <path transform="translate(172 0)" d="M4 0H17q4 0 4 4v10q0 4 -4 4h-13q-4 0 -4 -4v-10q0 -4 4 -4ZM0 27H21V100H0Z"/>
+        <path transform="translate(207 0)" d="M0 0H21V100H0Z"/>
+        <path transform="translate(243 0)" d="M0 100V9Q0 0 9 0H74L69 19H22V43H63L58 62H22V100Z"/>
+        <path transform="translate(311 0)" d="M6 34Q20 25 40 25C61 25 72 35 72 54V100H52V92Q44 102 27 102C11 102 1 93 1 79C1 64 13 55 32 55H51V54Q51 41 35 41Q23 41 11 49Z M51 68H35Q21 68 21 78Q21 87 33 87C44 87 51 81 51 73Z"/>
+        <path transform="translate(396 0)" d="M0 27H20V37Q29 25 45 25C63 25 73 36 73 55V100H52V60C52 48 47 43 37 43C27 43 21 50 21 61V100H0Z"/>
+      </g>
+    </g>
+    <g id="AI" transform="translate(477 0)" fill="#FFFFFF">
+      <g transform="matrix(1 0 -0.1494510013491278 1 14.945100134912781 0)" fill-rule="evenodd">
+        <path d="M15 100C-6 100 -2.74 86.7095 11 74C49 38.85 91 0 136 0H144V100H122V77H74C60 77 53 84 37 100Z M62 59H114C119 59 122 56 122 51V17C109 20 96 28 62 59Z"/>
+        <path d="M152 0H174V100H152Z"/>
+      </g>
+    </g>
+  </g>
+</svg>

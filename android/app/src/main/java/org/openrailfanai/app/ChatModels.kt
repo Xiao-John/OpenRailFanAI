@@ -3,8 +3,15 @@ package org.openrailfanai.app
 import org.json.JSONArray
 import org.json.JSONObject
 
+/** Preserve the full transcript on disk and bound only the wire representation. */
+internal fun historyText(text: String): String {
+    if (text.length <= 16_000) return text
+    val prefix = text.take(15_990).dropLastWhile { it.isHighSurrogate() }
+    return prefix + "…[历史已截断]"
+}
+
 data class ChatMessage(val role: String, val content: String) {
-    fun toJson() = JSONObject().put("role", role).put("content", content)
+    fun toJson() = JSONObject().put("role", role).put("content", historyText(content))
 }
 
 data class UiContextPayload(
@@ -12,6 +19,12 @@ data class UiContextPayload(
     val summary: String,
     val payload: JSONObject? = null,
 ) {
+    companion object {
+        fun restore(value: JSONObject): UiContextPayload = UiContextPayload(
+            value.getString("source_page"), value.optString("summary"), value.optJSONObject("payload"),
+        )
+    }
+
     fun toJson(): JSONObject = JSONObject()
         .put("source_page", sourcePage)
         .put("summary", summary)
@@ -464,12 +477,13 @@ data class FareResult(val status: String, val trainCode: String?, val date: Stri
     val duration: String?, val prices: List<FarePrice>, val sources: List<String>,
     val fetchedAt: String?, val error: String?, val note: String, val fareBasis: String? = null,
     val fareStatus: String? = null, val fareError: String? = null, val availability: FareAvailability? = null,
-    val trainMeta: TrainMeta? = null) {
+    val trainMeta: TrainMeta? = null, val comparison: String? = null) {
     val priceStatus: String get() = fareStatus ?: status
     val priceError: String? get() = if (fareStatus == null) error else fareError
 }
 
 sealed interface DisplayResult
+internal data class TrainComparisonDisplay(val value: TrainComparison) : DisplayResult
 data class TrainScheduleDisplay(val value: ScheduleResult) : DisplayResult
 data class TrainBatchDisplay(val value: BatchScheduleResult) : DisplayResult
 data class RoutingDisplay(val value: RoutingResult) : DisplayResult
@@ -558,6 +572,8 @@ object DisplayResultParser {
         val version = if (item.has("schema_version")) item.optInt("schema_version", -1) else SCHEMA_VERSION
         if (version !in SUPPORTED_VERSIONS) return UnsupportedDisplay(UnsupportedResult(kind, status, version))
         return when (kind) {
+            "train_comparison" -> TrainComparison.parse(item)?.let(::TrainComparisonDisplay)
+                ?: UnsupportedDisplay(UnsupportedResult(kind, status, version))
             "train_schedule" -> TrainScheduleDisplay(schedule(item))
             "ticket_fare" -> fare(item)?.let(::TicketFareDisplay)
                 ?: UnsupportedDisplay(UnsupportedResult(kind, status, version))
@@ -980,7 +996,7 @@ object DisplayResultParser {
         } else null
         return FareResult(status, item.string("train_code"), item.string("date"), item.string("from_station"),
             item.string("to_station"), item.string("start_time"), item.string("arrive_time"), item.string("duration"),
-            prices, item.stringArray("sources"), item.string("fetched_at"), item.string("error"), item.string("note").orEmpty(), item.string("fare_basis"), fareStatus, item.string("fare_error"), availability, parseTrainMeta(item.optJSONObject("train_meta")))
+            prices, item.stringArray("sources"), item.string("fetched_at"), item.string("error"), item.string("note").orEmpty(), item.string("fare_basis"), fareStatus, item.string("fare_error"), availability, parseTrainMeta(item.optJSONObject("train_meta")), item.string("comparison"))
     }
 
     private fun memoryCandidates(item: JSONObject): MemoryCandidateResult {

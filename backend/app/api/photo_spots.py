@@ -45,6 +45,5 @@ def search(scope: str = Query(default='',max_length=100), city: str | None=None,
         # Normal retrieval never exposes long explanations/evidence.
         for item in result['items']:
             for c in item['claims']: c.pop('evidence',None)
-        clean_keys = [k for k in (scope, city) if k]
-        result['clean_spots'] = photo_data.query_clean_spots(conn, clean_keys, limit=max(limit, 6))
+        result['clean_spots'] = photo_data.query_clean_spots(conn, [scope], city=city, limit=max(limit, 6))
         return result

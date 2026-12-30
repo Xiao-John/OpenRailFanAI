@@ -124,7 +124,7 @@ async def _fetch_json(url: str, cache_key: tuple[str, str], *, headers: dict[str
     return parsed
 
 
-async def metadata(repo: str, endpoint='releases/latest'):
+async def metadata(repo: str, endpoint='releases/latest', *, accepts=None):
     if repo not in (APP_REPO,RFA_REPO,DICT_REPO):raise UpdateError('repository','未知更新仓库')
     # 1. Try CloudFront CDN -> Cloudflare Pages mirrors first, then fall back to GitHub API.
     expect_list = endpoint.startswith('releases') and endpoint != 'releases/latest'
@@ -135,7 +135,9 @@ async def metadata(repo: str, endpoint='releases/latest'):
                 headers={'User-Agent': HEADERS['User-Agent'], 'Accept': 'application/json'},
             )
             if (expect_list and isinstance(parsed, list)) or (not expect_list and isinstance(parsed, dict)):
-                return parsed
+                # A mirror may only contain the latest few mixed app/data releases.
+                if accepts is None or accepts(parsed):
+                    return parsed
         except Exception:
             continue
 

@@ -89,7 +89,8 @@ class ComposeRailNewsTest {
             JSONObject().put("cards", JSONArray().put(fixture(channel, "partial"))).toString()
         }.use { fixture ->
             compose.setContent { UsabilityCaptureRoot {
-                ToolsWorkbenchScreen(fixture.url, {}, { _, ctx -> context = ctx }, {}, {}, applySystemInsets = false)
+                ToolsWorkbenchScreen(fixture.url, {}, { _, ctx -> context = ctx }, {}, {}, applySystemInsets = false,
+                    onSettings = {}, onCardAction = { _, _, _ -> })
             } }
             compose.onNodeWithTag("tool-card-rail-news").performScrollTo().performClick()
             fun awaitCard(count: Int) {

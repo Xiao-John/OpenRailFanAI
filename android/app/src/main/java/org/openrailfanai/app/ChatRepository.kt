@@ -102,7 +102,6 @@ class ChatRepository(private val baseUrl: String, context: Context? = null) {
         var assistantPersonality: JSONObject? = null
         var errorId: String? = null
         var errorType: String? = null
-        var errorDetail: String? = null
         val streamedResults = mutableListOf<Pair<String?, DisplayResult>>()
         val streamedResultsRaw = mutableListOf<Pair<String?, JSONObject>>()
         try {
@@ -119,10 +118,9 @@ class ChatRepository(private val baseUrl: String, context: Context? = null) {
                 val errJson = runCatching { JSONObject(errBody) }.getOrNull()
                 throw ChatHttpException(
                     statusCode = code,
-                    serverMessage = errJson?.string("detail") ?: errBody.take(300).ifBlank { null },
+                    serverMessage = if (code == 422) "请检查输入内容和日期" else null,
                     errorId = errJson?.string("error_id"),
                     errorType = errJson?.string("error_type"),
-                    errorDetail = errJson?.string("error_detail") ?: errBody.ifBlank { null },
                 )
             }
             InputStreamReader(connection.inputStream, StandardCharsets.UTF_8).buffered().use { reader ->
@@ -175,7 +173,6 @@ class ChatRepository(private val baseUrl: String, context: Context? = null) {
                             error = event.optString("message").takeIf(String::isNotBlank)
                             errorId = event.string("error_id") ?: errorId
                             errorType = event.string("error_type") ?: errorType
-                            errorDetail = event.string("detail") ?: event.string("error_detail") ?: errorDetail
                         }
                         "done" -> {
                             receivedDone = true
@@ -215,7 +212,6 @@ class ChatRepository(private val baseUrl: String, context: Context? = null) {
                             if (event.has("error") && !event.isNull("error")) error = event.optString("error")
                             errorId = event.string("error_id") ?: errorId
                             errorType = event.string("error_type") ?: errorType
-                            errorDetail = event.string("error_detail") ?: event.string("detail") ?: errorDetail
                         }
                     }
                     onEvent(event)
@@ -231,7 +227,7 @@ class ChatRepository(private val baseUrl: String, context: Context? = null) {
                 PhotoSpotRepository(baseUrl).snapshot(photoScope(slots), sources).toString()
             } else null
             val resolvedSteps = if (finalToolSteps.isNotEmpty()) finalToolSteps else streamedToolSteps.toList()
-            return ChatStreamOutcome(answer.toString(), error, intent, sources, results, usage, latency, processLogs, displayResultsJson, photoSpotJson, thinking.toString(), resolvedSteps, answerPolicy, memoryContext, assistantProfile, assistantPersonality, errorId, errorType, errorDetail)
+            return ChatStreamOutcome(answer.toString(), error, intent, sources, results, usage, latency, processLogs, displayResultsJson, photoSpotJson, thinking.toString(), resolvedSteps, answerPolicy, memoryContext, assistantProfile, assistantPersonality, errorId, errorType, null)
         } catch (e: ChatHttpException) {
             throw e
         } catch (e: Exception) {
@@ -311,6 +307,7 @@ class ChatRepository(private val baseUrl: String, context: Context? = null) {
                 "ocr_extract_v1",
                 "spotting_window_v1",
                 "transfer_plan_v1",
+                "train_comparison_v1",
                 "memory_v2",
                 "assistant_profile_v1",
                 "assistant_personality_v1",

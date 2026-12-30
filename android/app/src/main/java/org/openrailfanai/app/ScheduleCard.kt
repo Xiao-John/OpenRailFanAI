@@ -122,6 +122,7 @@ fun DisplayResultCard(
     onToggleExcludeMemory: ((String) -> Unit)? = null,
 ) {
     when (result) {
+        is TrainComparisonDisplay -> TrainComparisonCard(result.value, modifier, onAction, onFollowup)
         is TrainScheduleDisplay -> ScheduleCard(result.value, request, modifier, onTrainTap = onTrainTap)
         is TicketFareDisplay -> StructuredFareCard(result.value, modifier, onTrainTap = onTrainTap)
         is TrainBatchDisplay -> BatchCard(result.value, request, onAction, modifier, onTrainTap = onTrainTap)

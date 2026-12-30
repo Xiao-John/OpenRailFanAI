@@ -48,6 +48,7 @@ private enum class WorkbenchTool {
     HOME,
     STATION_SCREEN,
     RAIL_NEWS,
+    DELAY_HISTORY,
     RAIL_ROUTE,
     TRAIN_SCHEDULE,
     TICKET_QUERY,
@@ -70,6 +71,8 @@ fun ToolsWorkbenchScreen(
     onOpenCameraOcr: () -> Unit,
     modifier: Modifier = Modifier,
     applySystemInsets: Boolean = true,
+    onSettings: () -> Unit,
+    onCardAction: (JSONObject, String, Boolean) -> Unit,
 ) {
     val cleanBaseUrl = remember(baseUrl) {
         baseUrl?.trim()?.trimEnd('/')?.takeIf(String::isNotBlank)
@@ -92,6 +95,7 @@ fun ToolsWorkbenchScreen(
             WorkbenchTool.HOME -> ToolsWorkbenchHome(
                 onOpenRailCodeLookup = onOpenRailCodeLookup,
                 onOpenStationScreen = { activeTool = WorkbenchTool.STATION_SCREEN },
+                onOpenDelayHistory = { activeTool = WorkbenchTool.DELAY_HISTORY },
                 onOpenRailNews = { activeTool = WorkbenchTool.RAIL_NEWS },
                 onOpenRailRoute = { activeTool = WorkbenchTool.RAIL_ROUTE },
                 onOpenTrainSchedule = { activeTool = WorkbenchTool.TRAIN_SCHEDULE },
@@ -110,6 +114,10 @@ fun ToolsWorkbenchScreen(
                 onTrainTap = onTrainTap,
             )
 
+            WorkbenchTool.DELAY_HISTORY -> DelayHistoryToolView(
+                cleanBaseUrl, { activeTool = WorkbenchTool.HOME }, onAskWithContext,
+            )
+
             WorkbenchTool.RAIL_NEWS -> RailNewsToolView(
                 baseUrl = cleanBaseUrl,
                 onBack = { activeTool = WorkbenchTool.HOME },
@@ -123,6 +131,8 @@ fun ToolsWorkbenchScreen(
             )
 
             WorkbenchTool.TRAIN_SCHEDULE -> TrainScheduleToolView(
+                onSettings = onSettings,
+                onAction = onCardAction,
                 baseUrl = cleanBaseUrl,
                 onBack = { activeTool = WorkbenchTool.HOME },
                 onAskWithContext = onAskWithContext,
@@ -130,6 +140,8 @@ fun ToolsWorkbenchScreen(
             )
 
             WorkbenchTool.TICKET_QUERY -> TicketQueryToolView(
+                onSettings = onSettings,
+                onAction = onCardAction,
                 baseUrl = cleanBaseUrl,
                 onBack = { activeTool = WorkbenchTool.HOME },
                 onAskWithContext = onAskWithContext,
@@ -137,6 +149,8 @@ fun ToolsWorkbenchScreen(
             )
 
             WorkbenchTool.EMU_ROUTING -> EmuRoutingToolView(
+                onSettings = onSettings,
+                onAction = onCardAction,
                 baseUrl = cleanBaseUrl,
                 onBack = { activeTool = WorkbenchTool.HOME },
                 onAskWithContext = onAskWithContext,
@@ -144,6 +158,9 @@ fun ToolsWorkbenchScreen(
             )
 
             WorkbenchTool.PHOTO_SPOT -> PhotoSpotToolView(
+                onSettings = onSettings,
+                onAction = onCardAction,
+                onTrainTap = onTrainTap,
                 baseUrl = cleanBaseUrl,
                 onBack = { activeTool = WorkbenchTool.HOME },
                 onAskWithContext = onAskWithContext,
@@ -168,6 +185,7 @@ fun ToolsWorkbenchScreen(
 private fun ToolsWorkbenchHome(
     onOpenRailCodeLookup: () -> Unit,
     onOpenStationScreen: () -> Unit,
+    onOpenDelayHistory: () -> Unit,
     onOpenRailNews: () -> Unit,
     onOpenRailRoute: () -> Unit,
     onOpenTrainSchedule: () -> Unit,
@@ -392,6 +410,10 @@ private fun ToolsWorkbenchHome(
                     modifier = Modifier.weight(1f),
                 )
             }
+        }
+
+        RailCard(Modifier.fillMaxWidth(), onClick = onOpenDelayHistory, tag = "tool-card-delay-history") {
+            RailCardHeader("历史正晚点", icon = "clock", subtitle = "按车次、车站查询准点率与晚点排行")
         }
 
         RailCard(Modifier.fillMaxWidth(), onClick = onOpenRailNews, tag = "tool-card-rail-news") {

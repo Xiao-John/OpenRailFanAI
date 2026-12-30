@@ -53,23 +53,42 @@ def test_explicit_directive_can_suppress_all_cards():
     assert curated == []
 
 
-def test_prose_fallback_aligns_photo_spots_when_model_omits_directive():
-    """Even if a smaller model omits <!--cards:...-->, only the 3 spots it discussed are shown."""
-    card = {
-        "card_id": "tc_1:0",
-        "kind": "photo_spots",
-        "status": "success",
-        "scope": "北京",
-        "requested_limit": 6,
-        "clean_spots": _sample_spots(6),
-        "documents": [{"url": f"https://example.com/article/{i+1}", "title": f"攻略{i+1}"} for i in range(6)],
-    }
-    answer = "随便挑三个北京机位：先去清河站西侧高架，顺路可去永定门外天桥，傍晚去北京西站南广场天桥。"
-    cleaned, curated = card_curation.curate(answer, [card])
-    assert cleaned == answer
-    names = [s["name"] for s in curated[0]["clean_spots"]]
-    # Preserves order mentioned by AI!
-    assert names == ["清河站西侧高架", "永定门外天桥", "北京西站南广场天桥"], names
+def test_inline_marker_preserves_following_markdown():
+    text = '第一段\n<!--cards:{"show":[]}-->\n### 进一步分析\n保留这一段'
+    cleaned, _ = card_curation.curate(text, [])
+    assert cleaned == '第一段\n\n### 进一步分析\n保留这一段'
+
+
+def test_card_selection_is_local_to_each_insertion():
+    card = {"kind": "photo_spots", "card_id": "tc_1:0", "clean_spots": _sample_spots()}
+    assert card_curation.curate("清河站西侧高架", [card]) == ("清河站西侧高架", [])
+    raw = ('北边<!--cards:{"show":["tc_1:0"],"spots":["bj_4"]}-->'
+           '南边<!--cards:{"show":["unknown","tc_1:0"],"spots":["永定门外天桥"]}-->'
+           '<!--cards:{"show":["tc_1:0"],"spots":["bj_4"]}-->'
+           '<!--cards:{"show":["tc_1:0"],"spots":["无效"]}-->完')
+    intro, first, transition, second, end = card_curation.compose(raw, [card])
+    assert (intro, transition, end) == ("北边", "南边", "完")
+    assert first["card_id"] != second["card_id"]
+    assert [sp["spot_id"] for sp in first["clean_spots"]] == ["bj_4"]
+    assert [sp["spot_id"] for sp in second["clean_spots"]] == ["bj_1"]
+    assert len(card["clean_spots"]) == 6
+
+
+def test_batch_can_be_shown_whole_or_as_individual_schedules():
+    batch = {"kind": "train_schedule_batch", "card_id": "tc_1:0", "items": [
+        {"kind": "train_schedule", "train_code": code, "stops": [{"station": "北京南"}]}
+        for code in ("G1", "G3")
+    ]}
+    summary, = card_curation.summarize_cards_for_observation([batch])
+    first, second = [item["card_id"] for item in summary["items"]]
+    assert all("stops" not in item for item in summary["items"])
+    def show(cid):
+        return '<!--cards:{"show":["' + cid + '"]}-->'
+    assert card_curation.compose(show("tc_1:0"), [batch]) == [batch]
+    blocks = card_curation.compose(show(second) + "再看另一趟" + show(first), [batch])
+    assert [blocks[0]["train_code"], blocks[2]["train_code"]] == ["G3", "G1"]
+    assert blocks[2]["stops"] == [{"station": "北京南"}]
+    assert "card_id" not in batch["items"][0]
 
 
 def test_projection_projects_photo_spot_search_into_card():
@@ -91,7 +110,7 @@ def test_projection_projects_photo_spot_search_into_card():
     assert len(cards[0]["clean_spots"]) == 5
 
 
-def test_runtime_defers_display_result_until_ai_curates_and_emits_before_answer():
+def test_runtime_places_trailing_card_after_answer():
     turns = iter([
         {
             "type": "turn",
@@ -137,8 +156,7 @@ def test_runtime_defers_display_result_until_ai_curates_and_emits_before_answer(
     events = asyncio.run(run())
     types = [e["type"] for e in events]
     assert "display_result" in types and "answer" in types
-    # display_result must come AFTER tool_result and BEFORE answer
-    assert types.index("tool_result") < types.index("display_result") < types.index("answer")
+    assert types.index("tool_result") < types.index("answer") < types.index("display_result")
     card_ev = next(e["card"] for e in events if e["type"] == "display_result")
     assert [s["spot_id"] for s in card_ev["clean_spots"]] == ["bj_1", "bj_3", "bj_4"]
     done = events[-1]
@@ -150,7 +168,9 @@ def test_runtime_defers_display_result_until_ai_curates_and_emits_before_answer(
 if __name__ == "__main__":
     test_explicit_directive_selects_exact_spots_and_strips_tag()
     test_explicit_directive_can_suppress_all_cards()
-    test_prose_fallback_aligns_photo_spots_when_model_omits_directive()
+    test_inline_marker_preserves_following_markdown()
+    test_card_selection_is_local_to_each_insertion()
+    test_batch_can_be_shown_whole_or_as_individual_schedules()
     test_projection_projects_photo_spot_search_into_card()
-    test_runtime_defers_display_result_until_ai_curates_and_emits_before_answer()
+    test_runtime_places_trailing_card_after_answer()
     print("test_card_curation ALL PASS ✔")

@@ -2,6 +2,7 @@
 const KINDS = new Set([
   "train_schedule",
   "train_schedule_batch",
+  "train_comparison",
   "ticket_fare",
   "emu_routing",
   "rail_code_alias",
@@ -12,6 +13,7 @@ const KINDS = new Set([
   "raillog_summary",
   "raillog_draft",
   "spotting_window",
+  "photo_spots",
   "transfer_plan",
   "memory_candidates",
   "memory_results",

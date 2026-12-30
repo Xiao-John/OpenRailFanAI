@@ -83,7 +83,10 @@ async def check(path: Path) -> dict:
     releases=[]
     for page in range(1,21):
         endpoint='releases?per_page=50'+(f'&page={page}' if page>1 else '')
-        batch=await github.metadata(github.APP_REPO,endpoint)
+        batch = await github.metadata(github.APP_REPO, endpoint, accepts=lambda rows: any(
+            isinstance(row, dict) and not row.get("draft") and not row.get("prerelease")
+            and pack_tag_key(row.get("tag_name")) and any(isinstance(a,dict) and a.get("name") == ASSET_NAME
+                                                       for a in row.get("assets", [])) for row in rows))
         if not isinstance(batch,list):
             raise github.UpdateError('metadata','数据包发布信息格式无效')
         releases.extend(batch)

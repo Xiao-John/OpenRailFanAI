@@ -124,7 +124,11 @@ class TransportTests(unittest.IsolatedAsyncioTestCase):
             captured.append(kwargs)
             return stream
         with patch.object(client,"get_settings",return_value=NS(llm_mock=False)),patch.object(client,"current_provider",return_value=self.provider),patch.object(client,"_get_async_client",AsyncMock(return_value=object())),patch.object(client,"_create_stream",side_effect=create),patch.object(client,"effective_max_tokens",return_value=1000),patch.object(client,"_kwargs_for",return_value={}):
-            events = [e async for e in agent.stream_agent_turn(messages,[])]
+            from app.agent_v2.tools import schemas
+            schedule = next(t for t in schemas() if t['function']['name'] == 'train_schedule')
+            events = [e async for e in agent.stream_agent_turn(messages,[schedule])]
+        self.assertIs(captured[0]['tools'][0]['strict'], False)
+        self.assertEqual(captured[0]['tools'][0]['parameters']['required'], [])
         self.assertEqual(captured[0]["input"][0], reasoning)
         self.assertEqual(captured[0]["input"][2], {"type":"function_call_output","call_id":"call1","output":"observed"})
         self.assertEqual(events[-1]["answer"], "done")

@@ -229,6 +229,14 @@ fun FareResultList(
                 },
             )
 
+            val comparisons = results.mapNotNull { row ->
+                row.value.comparison?.let { "${row.value.trainCode} · $it" }
+            }
+            if (comparisons.isNotEmpty()) {
+                BasicText("同日同区间、同席别比较 · 排除已知无票及候补", style = fareCaptionStyle())
+                comparisons.take(6).forEach { BasicText(it, style = fareBodyStyle()) }
+            }
+
             // Decision insight anchors
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 FareAnchorTile(
@@ -753,6 +761,7 @@ internal fun StructuredFareCard(
         }
     }
     FareCardFrame(modifier, fallbackTitle, badge, headerContent = headerSlot) {
+        value.comparison?.let { FareNotice("同日同区间比价 · $it", RailTone.POSITIVE) }
         val usePriceTimes = value.priceStatus in setOf("success", "partial") &&
             (value.startTime != null || value.arriveTime != null)
         val useAvailabilityTimes = !usePriceTimes &&

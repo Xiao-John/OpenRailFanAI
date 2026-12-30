@@ -27,6 +27,7 @@ _MAX_ENTRIES = 100
 _RING: deque[dict[str, Any]] = deque(maxlen=_MAX_ENTRIES)
 
 _SECRET_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
+    (re.compile(r"""(?i)(["']?(?:api[_-]?key|token|access_token|secret|password|cookie|authorization)["']?\s*[:=]\s*)(?:"[^"]*"|'[^']*'|[^\r\n,}]+)"""), r"\1[REDACTED]"),
     (re.compile(r"(?i)(authorization\s*[:=]\s*bearer\s+)[^\s\"',;]+"), r"\1[REDACTED]"),
     (re.compile(r"(?i)(bearer\s+)[A-Za-z0-9._\-]{16,}"), r"\1[REDACTED]"),
     (re.compile(r"(?i)\b(sk-[A-Za-z0-9_\-]{12,})"), "[REDACTED_KEY]"),
@@ -76,20 +77,16 @@ def _cause_chain(exc: BaseException) -> list[str]:
             break
         seen.add(id(cur))
         etype = f"{type(cur).__module__}.{type(cur).__name__}".removeprefix("builtins.")
-        msg = redact_secrets(str(cur)).strip()
-        chain.append(f"{etype}: {msg[:400]}" if msg else etype)
+        # Provider messages can contain request bodies, cookies or user content.
+        chain.append(f"{etype}: [REDACTED]" if cur.args else etype)
         cur = cur.__cause__ or cur.__context__
     return chain
 
 
 def _compact_traceback(exc: BaseException) -> str:
-    tb_lines = traceback.format_exception(type(exc), exc, exc.__traceback__)
-    raw = "".join(tb_lines)
-    redacted = redact_secrets(raw)
-    lines = [ln.rstrip() for ln in redacted.splitlines() if ln.strip()]
-    if len(lines) > 20:
-        lines = lines[:2] + ["  ... (中间堆栈已折叠) ..."] + lines[-16:]
-    return "\n".join(lines)[:3200]
+    # Store code locations only. format_exception also embeds source and raw values.
+    frames = traceback.extract_tb(exc.__traceback__, limit=-16)
+    return "\n".join(f"{Path(f.filename).name}:{f.lineno} in {f.name}" for f in frames)[:3200]
 
 
 def format_error_detail(entry: dict[str, Any]) -> str:
@@ -125,13 +122,14 @@ def record_error(
     entry: dict[str, Any] = {
         "error_id": error_id,
         "timestamp": ts,
-        "source": source,
+        "source": redact_secrets(source)[:160],
         "category": category,
         "exc_type": exc_type,
         "http_status": _http_status(exc),
         "user_message": redact_secrets(user_message) if user_message else "",
         "cause_chain": _cause_chain(exc),
-        "context": {str(k): redact_secrets(str(v))[:200] for k, v in (context or {}).items()},
+        "context": {k: redact_secrets(str(v))[:200] for k, v in (context or {}).items()
+                    if k in {"tool", "steps_done", "cards_count", "train"}},
         "traceback": _compact_traceback(exc),
     }
     entry["detail"] = format_error_detail(entry)
@@ -152,7 +150,7 @@ def record_error(
     _log.error(
         "[%s] source=%s category=%s type=%s status=%s cause=%s",
         error_id,
-        source,
+        entry["source"],
         category,
         exc_type,
         entry["http_status"] or "-",

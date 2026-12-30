@@ -19,7 +19,14 @@ function setNav(open) {
   $('#nav').classList.toggle('open', open);
   $('#menu').setAttribute('aria-expanded', String(open));
 }
-$('#menu').onclick = () => setNav(!$('#nav').classList.contains('open'));
+$('#menu').onclick = event => {
+  const open = !$('#nav').classList.contains('open');
+  setNav(open);
+  if (open && event.detail === 0) $('#nav a').focus();
+};
+document.addEventListener('focusin', event => {
+  if (!event.target.closest('#nav, #menu') && $('#nav').classList.contains('open')) setNav(false);
+});
 document.addEventListener('click', event => {
   if (!event.target.closest('#menu')) setNav(false);
 });
@@ -57,16 +64,6 @@ $('#copy-group').onclick = async () => {
     $('#copy-state').textContent = '已选中群号，请手动复制。';
   }
 };
-
-const choices = $$('.choices button');
-for (const button of choices) {
-  button.onclick = () => {
-    for (const other of choices) {
-      other.setAttribute('aria-pressed', String(button === other));
-      document.getElementById(other.getAttribute('aria-controls')).hidden = button !== other;
-    }
-  };
-}
 
 async function getJSON(path) {
   const response = await fetch(path, {signal: AbortSignal.timeout(15000)});
@@ -126,6 +123,7 @@ function renderProduct(id, slug, versions, label, note) {
   }
   const asset = latest.assets[0];
   const primary = link(label, mirrorPath(slug, latest, asset), 'btn');
+  primary.prepend($('.top-download .icon').cloneNode(true));
   primary.download = asset.name;
   const details = element('details');
   details.append(element('summary', '更多版本、下载线路与文件校验'), files(slug, versions));
@@ -316,7 +314,25 @@ async function loadHistory() {
   }
 }
 
-loadReleases('openrailfanai');
-loadReleases('railfanai');
-loadGTFS();
-loadHistory();
+if (location.protocol === 'file:') {
+  // The demo can run from a local copy. Live catalogs and checkout need the Pages worker.
+  const website = 'https://railfanai.pages.dev/';
+  for (const anchor of $$('a[href^="/"]')) {
+    anchor.href = new URL(anchor.getAttribute('href'), website);
+  }
+  for (const [id, section, label] of [
+    ['#desktop', 'downloads', '前往官网下载桌面版'],
+    ['#android', 'free', '前往官网下载 Android 版'],
+    ['#dict', 'data', '前往官网查看离线词典'],
+    ['#gtfs', 'data', '前往官网查看线路数据'],
+    ['#result', 'delays', '前往官网查询历史正晚点']
+  ]) {
+    $(id).replaceChildren(link(label, website + '#' + section, 'link'));
+  }
+  for (const control of $$('#lookup, .examples, #ranking')) control.hidden = true;
+} else {
+  loadReleases('openrailfanai');
+  loadReleases('railfanai');
+  loadGTFS();
+  loadHistory();
+}

@@ -1,0 +1,265 @@
+{
+  "commit": "52f757d8944f60a1a95edf444cf2cc264ead630f",
+  "version": "2.2.4",
+  "date": "2026-12-29",
+  "python": "3.12.15",
+  "offline": {
+    "total": 113,
+    "passed": 105,
+    "partial": 2,
+    "skipped": 0,
+    "failed": 6,
+    "failed_suites": [
+      "test_personality_runtime",
+      "test_assistant_runtime",
+      "test_agent_v2_runtime",
+      "test_agent_v2_api",
+      "test_hardening",
+      "test_data_sync_resilience"
+    ],
+    "partial_suites": [
+      "test_train_stops",
+      "test_station_screen"
+    ],
+    "failed_unittest_cases": [
+      "test_stream_adapter_error_and_early_end_keep_private_snapshot_metadata",
+      "test_unexpected_stream_failure_retains_internal_profile_without_capability",
+      "test_auth_and_network_categories_do_not_leak_details",
+      "test_failure_keeps_cards",
+      "test_failure_keeps_cards_and_emits_one_done",
+      "test_pack_apply_checks_paginated_releases_once_and_verifies_the_download"
+    ],
+    "script_failure": "test_hardening.py:367",
+    "unregistered_suites": [
+      "test_delay_history_and_cdn",
+      "test_error_journal",
+      "test_fare_analytics",
+      "test_service_calendar"
+    ],
+    "supplementary_unittest": 15
+  },
+  "android_jvm": {
+    "org.openrailfanai.app.AppAgentTest": {
+      "tests": 4,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    "org.openrailfanai.app.ChatStateMachineTest": {
+      "tests": 6,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    "org.openrailfanai.app.MainPageNavigationTest": {
+      "tests": 8,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    }
+  },
+  "compileReleaseKotlin": "passed",
+  "node_test_files_passed": 11,
+  "probes": {
+    "transport": "in-process FastAPI and mocked providers, temporary SQLite, isolated Chromium mobile fixture",
+    "api_checks": [
+      "ask train_schedule 422 ['body', 'ui_context', 'source_page']",
+      "ask ticket_query 422 ['body', 'ui_context', 'source_page']",
+      "ask emu_routing 422 ['body', 'ui_context', 'source_page']",
+      "ask photo_spot_search 422 ['body', 'ui_context', 'source_page']",
+      "ask rail_knowledge_lookup 422 ['body', 'ui_context', 'source_page']",
+      "ask data_export 422 ['body', 'ui_context', 'source_page']",
+      "control station_screen",
+      "history 16000 valid",
+      "history 16001 422 ['body', 'history', 0, 'content']",
+      "delay True agent schema []",
+      "train.delay_history 422 未知工具",
+      "train_delay_history 422 未知工具",
+      "delay_history 422 未知工具",
+      "lore emu_nickname 200 ok",
+      "lore rail_basics 200 ok",
+      "lore rail_meme 200 ok",
+      "synthetic marker preserved: {'detail': True, 'traceback': True, 'cause_chain': True} file True"
+    ],
+    "gtfs_fixture_expected": {
+      "2026-12-29": "甲→乙",
+      "2026-12-30": "甲→丙",
+      "2026-12-31": "no matching service"
+    },
+    "gtfs_returned": {
+      "2026-12-29": [
+        [
+          1,
+          "甲",
+          "08:00"
+        ],
+        [
+          1,
+          "甲",
+          "12:00"
+        ],
+        [
+          2,
+          "乙",
+          "09:00"
+        ],
+        [
+          2,
+          "丙",
+          "13:00"
+        ]
+      ],
+      "2026-12-30": [
+        [
+          1,
+          "甲",
+          "08:00"
+        ],
+        [
+          1,
+          "甲",
+          "12:00"
+        ],
+        [
+          2,
+          "乙",
+          "09:00"
+        ],
+        [
+          2,
+          "丙",
+          "13:00"
+        ]
+      ],
+      "2026-12-31": [
+        [
+          1,
+          "甲",
+          "08:00"
+        ],
+        [
+          1,
+          "甲",
+          "12:00"
+        ],
+        [
+          2,
+          "乙",
+          "09:00"
+        ],
+        [
+          2,
+          "丙",
+          "13:00"
+        ]
+      ]
+    },
+    "agent_fixture": [
+      {
+        "simulated_answer": "G1 今天二等座仅剩 5 张。",
+        "degraded": false
+      },
+      {
+        "simulated_answer": "G1今天晚了12分钟。",
+        "degraded": false
+      },
+      {
+        "simulated_answer": "G1今天08:00发车。",
+        "degraded": true
+      },
+      "done answer len 16001",
+      "invalid 1 validation error for ChatRequest",
+      "spots ['机位2'] marker []",
+      "spots ['机位0', '机位1', '机位2', '机位3', '机位4'] marker ['error', 'done']"
+    ],
+    "mirror_fixture": [
+      "pack mirror ['mirror.example'] None False 尚未发布独立的离线数据包版本",
+      "pack origin ['api.github.com'] data-20261201 True ",
+      "app mirror ['mirror.example'] not_published",
+      "app origin ['api.github.com'] 2.2.4 True "
+    ],
+    "resilience_test_with_ORFA_CDN_HOSTS_empty": "passed",
+    "web_mobile_390x844": {
+      "plain": {
+        "classes": "row assistant has-loading",
+        "actions": "none",
+        "loadingText": "可停止生成，已返回内容会保留",
+        "footHeight": 18,
+        "order": [
+          "bubble",
+          "query-loading",
+          "query-loading-foot",
+          "actions"
+        ],
+        "stats_hidden": true,
+        "regenerate_height_px": 0
+      },
+      "after reload": {
+        "classes": "row assistant",
+        "actions": "flex",
+        "loadingText": "可停止生成，已返回内容会保留",
+        "footHeight": 0,
+        "order": [
+          "bubble",
+          "actions"
+        ],
+        "stats_hidden": false,
+        "regenerate_height_px": 44
+      },
+      "train_schedule": {
+        "classes": "row assistant has-structured has-schedule-result",
+        "actions": "flex",
+        "loadingText": "可停止生成，已返回内容会保留",
+        "footHeight": 0,
+        "order": [
+          "bubble",
+          "query-loading",
+          "query-loading-foot",
+          "structured-results",
+          "actions"
+        ],
+        "stats_hidden": true,
+        "regenerate_height_px": 24
+      },
+      "emu_routing": {
+        "classes": "row assistant has-structured has-routing-result",
+        "actions": "none",
+        "loadingText": "可停止生成，已返回内容会保留",
+        "footHeight": 0,
+        "order": [
+          "bubble",
+          "query-loading",
+          "query-loading-foot",
+          "structured-results",
+          "actions"
+        ],
+        "stats_hidden": true,
+        "regenerate_height_px": 0
+      },
+      "long": {
+        "classes": "row assistant has-loading",
+        "actions": "none",
+        "loadingText": "可停止生成，已返回内容会保留",
+        "footHeight": 18,
+        "order": [
+          "bubble",
+          "query-loading",
+          "query-loading-foot",
+          "actions"
+        ],
+        "stats_hidden": true,
+        "regenerate_height_px": 0
+      }
+    },
+    "web_next_request_history_lengths": [
+      10,
+      11,
+      19,
+      11,
+      16,
+      11,
+      9,
+      16001
+    ]
+  }
+}

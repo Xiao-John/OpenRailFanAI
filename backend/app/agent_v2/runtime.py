@@ -114,7 +114,6 @@ async def _batch(raw_calls, seen, steps, cards, sources, user_context, *, defer_
                 )
                 result = _failure(f"数据工具执行失败（{entry['error_id']} · {entry['exc_type']}）")
                 result["error_id"] = entry["error_id"]
-                result["error_detail"] = entry["detail"]
         return index, call, result, round((time.perf_counter() - started) * 1000, 2)
 
     try:
@@ -167,7 +166,7 @@ async def _batch(raw_calls, seen, steps, cards, sources, user_context, *, defer_
                     yield {"type": "display_result", "card": deepcopy(card)}
             obs_payload = result.get("observation", result)
             if defer_cards and step_cards and isinstance(obs_payload, dict):
-                obs_payload = {**obs_payload, "_available_cards": card_curation.summarize_cards_for_observation(step_cards)}
+                obs_payload = {"_available_cards": card_curation.summarize_cards_for_observation(step_cards), **obs_payload}
             yield {"_evidence": result.get("observation", {}), "_observation": {"role": "tool", "tool_call_id": call["id"],
                                     "content": _compact(obs_payload)}}
     finally:
@@ -190,7 +189,7 @@ async def _produce(queue, message, history, llm, display_action, client_capabili
     observations = []
     output_degraded = repeated = False
     answer = ""
-    error = error_category = error_id = error_type = error_detail = None
+    error = error_category = error_id = error_type = None
     usage_available = True
     direct = display_action is not None
     cards_emitted = direct
@@ -269,17 +268,38 @@ async def _produce(queue, message, history, llm, display_action, client_capabili
                     answer = turn.get("answer", "")
                     if not answer:
                         raise ProtocolError("模型没有返回回答或工具调用。")
-                    answer, curated_cards = card_curation.curate(answer, cards)
-                    cards[:] = curated_cards
-                    publication = output.publish(answer, cards, observations)
-                    answer = publication["answer"]
-                    output_degraded = publication["degraded"]
-                    repeated = publication["repeated"] or turn.get("repeated", False)
-                    if not cards_emitted:
-                        for card in cards:
-                            await queue.put({"type": "display_result", "card": deepcopy(card)})
-                        cards_emitted = True
-                    await queue.put({"type": "answer", "delta": answer})
+                    blocks = card_curation.compose(
+                        answer, cards,
+                        allow_comparison="train_comparison_v1" in (client_capabilities or ()),
+                    )
+                    if not any(isinstance(b, dict) or b.strip() for b in blocks):
+                        raise ProtocolError("模型未返回可展示的内容。")
+                    evidence, cards = cards, []
+                    answer = ""
+                    offset = 0
+                    repeated = turn.get("repeated", False)
+                    for block in blocks:
+                        if isinstance(block, dict):
+                            # Android and JavaScript both index strings in UTF-16.
+                            block["answer_offset_utf16"] = offset
+                            cards.append(block)
+                            await queue.put({"type": "display_result", "card": deepcopy(block)})
+                        else:
+                            publication = output.publish(block, evidence, observations)
+                            text = publication["answer"]
+                            output_degraded |= publication["degraded"]
+                            repeated |= publication["repeated"]
+                            await queue.put({"type": "answer", "delta": text})
+                            answer += text
+                            offset += len(text.encode("utf-16-le")) // 2
+                    cards_emitted = True
+                    for obs in observations:
+                        for receipt in obs.get("results", []):
+                            if isinstance(receipt, dict) and receipt.get("tool") == "train.delay_history":
+                                archive = receipt.get("text") or receipt.get("error")
+                                if archive and archive not in answer:
+                                    answer += "\n\n" + archive
+                                    await queue.put({"type": "answer", "delta": "\n\n" + archive})
                     break
                 assistant_message = {"role": "assistant", "content": "", "tool_calls": [
                     {"id": c["id"], "type": "function", "function": {"name": c["name"], "arguments": json.dumps(c["arguments"], ensure_ascii=False)}} for c in raw_calls]}
@@ -323,6 +343,9 @@ async def _produce(queue, message, history, llm, display_action, client_capabili
             thinking.clear()
             cards[:] = [c for c in cards if not c.get('kind', '').startswith('memory_')]
             await queue.put({'type':'memory_context', **memory.receipt()})
+        if not cards_emitted:
+            # Keep factual receipts on interruption, never publish raw recommendations.
+            cards[:] = [c for c in cards if c.get("kind") != "photo_spots"]
         if not cards_emitted and cards:
             for card in cards:
                 await queue.put({"type": "display_result", "card": deepcopy(card)})
@@ -341,7 +364,6 @@ async def _produce(queue, message, history, llm, display_action, client_capabili
         )
         error_id = err_entry["error_id"]
         error_type = err_entry["exc_type"]
-        error_detail = err_entry["detail"]
         for step in steps:
             if step["status"] == "running":
                 step.update(status="error", summary="本次查询已中断。", sources=[],
@@ -353,7 +375,6 @@ async def _produce(queue, message, history, llm, display_action, client_capabili
             "category": error_category,
             "error_id": error_id,
             "error_type": error_type,
-            "detail": error_detail,
         })
         answer = ("已保留取得的查询结果。" if cards else "") + error
         await queue.put({"type": "replace", "text": answer})
@@ -386,7 +407,7 @@ async def _produce(queue, message, history, llm, display_action, client_capabili
                      "usage_available": usage_available and error is None,
                      "latency_ms": round((time.perf_counter() - started) * 1000, 2),
                      "error": error, "error_category": error_category,
-                     "error_id": error_id, "error_type": error_type, "error_detail": error_detail,
+                     "error_id": error_id, "error_type": error_type,
                      "intent": intent, "slots": slots, "question_type": policy,
                      "process_logs": [s["label"] + "：" + s["summary"] for s in steps],
                      "truncated": client.was_truncated() or repeated, "truncate_reason": "repetition" if repeated else "length" if client.was_truncated() else None,

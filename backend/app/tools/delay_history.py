@@ -71,6 +71,34 @@ class DelayHistoryTool(Tool):
     }
 
     async def invoke(self, params: dict[str, Any]) -> ToolResult:
+        result = await self._query(params)
+        if not result.ok:
+            return result
+        data = result.data
+        meta = data["meta"]
+        dates = sorted(str(v) for v in meta["dates_covered"])
+        coverage = f"{dates[0]} 至 {dates[-1]}，共 {len(dates)} 天" if dates else "覆盖日期未知"
+        lines = [f"历史正晚点 · {coverage} · 12306 停站样本"]
+        if "found" in data:
+            lines.append(result.note)
+            if not data["found"]:
+                result.status = "empty"
+        else:
+            for key, title in (("top_delayed_trains", "车次"), ("top_delayed_stations", "车站")):
+                if data[key]:
+                    lines.append(f"{title}平均晚点排行")
+                for i, row in enumerate(data[key], 1):
+                    label = row.get("train") or row.get("name") or row.get("station_code")
+                    lines.append(f"{i}. {label} · 平均 {row['avg_delay_min']} 分 · 准点率 "
+                                 f"{_format_rate(row['ontime_rate'])} · {row['samples']} 个样本")
+            if len(lines) == 1:
+                result.status = "empty"
+                lines.append("本期暂无停站记录。")
+        result.text = "\n".join(lines)
+        result.fetched_at = meta["generated_at"]
+        return result
+
+    async def _query(self, params: dict[str, Any]) -> ToolResult:
         train = str(params.get("train") or "").strip().upper()
         station = str(params.get("station") or "").strip()
         try:
@@ -80,8 +108,8 @@ class DelayHistoryTool(Tool):
 
         try:
             summary = await fetch_delay_summary()
-        except Exception as exc:  # noqa: BLE001
-            return ToolResult(ok=False, error=f"历史正晚点数据拉取失败：{exc}")
+        except Exception:
+            return ToolResult(ok=False, error="历史正晚点归档暂时不可用，请稍后重试。")
 
         dates = summary.get("dates_covered") or []
         gen_at = summary.get("generated_at") or ""

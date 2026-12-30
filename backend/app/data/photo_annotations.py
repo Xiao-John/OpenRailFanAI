@@ -3,6 +3,8 @@ import hashlib
 import json
 import sqlite3
 
+from app.data.photo_location import PhotoLocation
+
 TABLES = ('photo_annotation_doc', 'photo_annotation_issue')
 SCHEMA = '''
 CREATE TABLE IF NOT EXISTS photo_annotation_doc (
@@ -142,7 +144,10 @@ def eligible(record,o):
 
 def candidates(conn, scope='', filters=None, limit=3):
     if not exists(conn): return dict(items=[],total=0,shown=0,truncated=False,available=False)
-    filters=filters or {}; hits=[]
+    filters=dict(filters or {}); hits=[]
+    location = PhotoLocation.resolve(conn, scope, filters.get('city'))
+    if location.city:
+        filters['city'] = location.city
     for row in conn.execute('SELECT url FROM photo_annotation_doc'):
         record=load(conn,row['url'])
         if record['stale'] or not record['reviewed']: continue
@@ -153,10 +158,10 @@ def candidates(conn, scope='', filters=None, limit=3):
                 if claim['group_id'] and claim['value'] is not None:
                     group_fields.setdefault(claim['group_id'],set()).add(claim['field'])
             searchable=[o['name_raw'] or ''] + [str(v) for c in cs for v in (c['value'].values() if isinstance(c['value'],dict) else [c['value']]) if v is not None]
-            if scope and not any(scope in value for value in searchable): continue
+            if not location.matches(*searchable): continue
             groups=None
             for field,wanted in filters.items():
-                found=[c for c in cs if (c['field']=='location' and field=='city' and c['value']['city']==wanted)
+                found=[c for c in cs if (c['field']=='location' and field=='city' and (c['value'].get('city') or '').removesuffix('市')==wanted)
                        or (c['field']==field and c['value']==wanted)]
                 if not found: break
                 # Unconditional claims apply to every group; conditional filters must coexist.
