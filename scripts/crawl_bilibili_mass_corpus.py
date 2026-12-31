@@ -1,21 +1,12 @@
 #!/usr/bin/env python3
-"""Mass-route Bilibili railway knowledge corpus crawler (Articles + Videos/Subtitles/Top Comments).
+"""Mass-route Bilibili railway knowledge corpus crawler (interleaved discover-and-fetch + cross-source dedup).
 
-Designed to complement RailFanLM's academic/journal corpus (`oss://railfanlm-cn-bff9235a9b/round2/`)
-by collecting high-signal public railfan & commuter knowledge under `oss://railfanlm-cn-bff9235a9b/mass/`:
-  - Bilibili Articles / Opus (专栏长文): EMU reviews, timetable interpretations, trip reports, rail lore, photo spots.
-  - Bilibili Videos (视频知识包): Title + description + CC/AI subtitles + high-value top comments.
-
-Features:
-  - Pure `httpx` + official WBI request signing (zero heavy dependencies; runs identically on macOS and Ubuntu ECS).
-  - Resumable JSONL state + SHA-256 content deduplication.
-  - Unified JSONL schema aligned with `round2/corpus.jsonl.gz`.
-  - Built-in periodic gzip & Aliyun OSS upload (`aliyun oss cp`) so auto-releasing ECS never loses progress.
-
-Auth (never commit cookies to git):
-  export BILI_SESSDATA="..."
-  export BILI_BILI_JCT="..."   # optional
-  export BILI_BUVID3="..."     # optional (auto-fetched via SPI if omitted)
+Improvements over v1:
+  - Interleaved page-by-page discovery & body fetch (harvests full texts immediately before rate limits).
+  - Multi-layer dedup via `corpus_dedup.DedupIndex` (doc_id + raw SHA-256 + normalized SHA-256 + 64-bit SimHash LSH).
+  - Optional seeding from existing OSS corpora (`--seed-files` or `--seed-oss`) to dedup against GPT's `round2` & prior runs.
+  - Supports `--cookie-file` (0600 temp file, never logged/uploaded) for AI subtitles & higher search quota.
+  - Safe backoff on HTTP 412/429 & API -352/-412; periodic gzip + manifest sync to OSS.
 """
 from __future__ import annotations
 
@@ -38,6 +29,9 @@ from urllib.parse import urlencode
 
 import httpx
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from corpus_dedup import DedupIndex  # noqa: E402
+
 _BROWSER_UA = (
     "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "
     "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
@@ -59,7 +53,6 @@ _MULTI_NL_RE = re.compile(r"\n{3,}")
 _MULTI_SPACE_RE = re.compile(r"[ \t]{2,}")
 _CJK_RE = re.compile(r"[\u4e00-\u9fff]")
 
-# Curated mass-route railway query bank grouped by semantic category
 MASS_QUERY_BANK: list[tuple[str, str]] = [
     # 1. 动车组与机车大众科普 / 实乘测评
     ("emu_review", "CR400BF-S 测评"),
@@ -67,12 +60,17 @@ MASS_QUERY_BANK: list[tuple[str, str]] = [
     ("emu_review", "CR450 动车组 科普"),
     ("emu_review", "CR400BF-Z 智能复兴号"),
     ("emu_review", "CR400AF-Z 龙凤呈祥"),
+    ("emu_review", "CR400BF-GZ 高寒"),
     ("emu_review", "CR300BF 蓝暖男"),
     ("emu_review", "CR300AF 蓝妹妹"),
     ("emu_review", "CR200J 绿巨人 测评"),
     ("emu_review", "CR200J3-C 动卧"),
+    ("emu_review", "CR200J1-C 测评"),
     ("emu_review", "CRH380A CRH380B 区别"),
+    ("emu_review", "CRH380D 科普"),
     ("emu_review", "CRH2A CRH1A 科普"),
+    ("emu_review", "CRH5A 科普"),
+    ("emu_review", "CRH6 城际 动车组"),
     ("emu_review", "复兴号 车型 区别 科普"),
     ("emu_review", "和谐号 复兴号 区别"),
     ("emu_review", "优选一等座 体验 测评"),
@@ -116,6 +114,9 @@ MASS_QUERY_BANK: list[tuple[str, str]] = [
     ("timetable_line", "福厦高铁 跨海大桥 科普"),
     ("timetable_line", "兰新高铁 线路 科普"),
     ("timetable_line", "京哈高铁 高寒动车组"),
+    ("timetable_line", "池黄高铁 宣绩高铁 解读"),
+    ("timetable_line", "集大原高铁 线路 解读"),
+    ("timetable_line", "包银高铁 渝昆高铁 科普"),
     # 4. 车迷文化 / 热梗 / 大众铁路常识问答
     ("railfan_culture", "火车迷 黑话 术语 科普"),
     ("railfan_culture", "铁道迷 梗 盘点"),
@@ -144,6 +145,9 @@ MASS_QUERY_BANK: list[tuple[str, str]] = [
     ("station_spot", "南京 杭州 拍火车 机位"),
     ("station_spot", "成都 重庆 拍火车 机位"),
     ("station_spot", "武汉 长沙 拍火车 机位"),
+    ("station_spot", "西安 郑州 拍火车 机位"),
+    ("station_spot", "天津 济南 青岛 拍火车 机位"),
+    ("station_spot", "沈阳 哈尔滨 拍火车 机位"),
     # 6. 中国铁路历史与大众专题
     ("rail_history", "中国高铁 发展史 科普"),
     ("rail_history", "中国铁路 六次大提速 历史"),
@@ -172,10 +176,6 @@ def estimate_tokens(text: str) -> int:
 
 def make_doc_id(canonical_key: str) -> str:
     return hashlib.sha256(canonical_key.encode("utf-8")).hexdigest()[:24]
-
-
-def text_sha256(text: str) -> str:
-    return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
 def _extract_nodes_text(text_obj: dict[str, Any]) -> str:
@@ -232,18 +232,39 @@ def extract_opus_text(opus_info: dict[str, Any]) -> tuple[str, dict[str, Any]]:
     return strip_to_plain_text("\n".join(parts)), meta
 
 
+def load_cookie_values(cookie_file: str) -> tuple[str, str, str]:
+    sd = os.environ.get("BILI_SESSDATA", "").strip()
+    jct = os.environ.get("BILI_BILI_JCT", "").strip()
+    b3 = os.environ.get("BILI_BUVID3", "").strip()
+    if cookie_file and Path(cookie_file).exists():
+        raw = Path(cookie_file).read_text(encoding="utf-8", errors="replace").strip()
+        if "SESSDATA=" in raw:
+            for part in re.split(r"[;\n]+", raw):
+                if "=" not in part:
+                    continue
+                k, v = (x.strip() for x in part.split("=", 1))
+                if k == "SESSDATA" and not sd:
+                    sd = v
+                elif k == "bili_jct" and not jct:
+                    jct = v
+                elif k == "buvid3" and not b3:
+                    b3 = v
+        elif raw:
+            sd = sd or raw.strip().strip('"\'`')
+    return sd, jct, b3
+
+
 class BiliClient:
-    """Lightweight async Bilibili client with WBI signing and cookie support."""
+    """Lightweight async Bilibili client with WBI signing, cookie header support, and rate-limit backoff."""
 
     def __init__(self, sessdata: str = "", bili_jct: str = "", buvid3: str = "") -> None:
-        self.headers = {
+        self.headers: dict[str, str] = {
             "User-Agent": _BROWSER_UA,
             "Referer": "https://www.bilibili.com/",
             "Origin": "https://www.bilibili.com",
             "Accept": "application/json, text/plain, */*",
             "Accept-Language": "zh-CN,zh;q=0.9",
         }
-        self.client = httpx.AsyncClient(follow_redirects=True, headers=self.headers, timeout=20.0)
         self.cookies: dict[str, str] = {}
         if sessdata:
             self.cookies["SESSDATA"] = sessdata
@@ -251,8 +272,13 @@ class BiliClient:
             self.cookies["bili_jct"] = bili_jct
         if buvid3:
             self.cookies["buvid3"] = buvid3
+        self.client = httpx.AsyncClient(follow_redirects=True, headers=self.headers, timeout=20.0)
         self.img_key = ""
         self.sub_key = ""
+        self.is_login = False
+
+    def _cookie_header(self) -> str:
+        return "; ".join(f"{k}={v}" for k, v in self.cookies.items() if v)
 
     async def init_session(self) -> None:
         if "buvid3" not in self.cookies:
@@ -265,12 +291,17 @@ class BiliClient:
                     self.cookies["buvid4"] = str(data["b_4"])
             except Exception:
                 pass
-        self.client.cookies.update(self.cookies)
+        if self.cookies:
+            self.headers["Cookie"] = self._cookie_header()
+            self.client.headers["Cookie"] = self._cookie_header()
         await self.refresh_wbi_keys()
 
     async def refresh_wbi_keys(self) -> None:
         r = await self.client.get("https://api.bilibili.com/x/web-interface/nav")
-        wbi_img = ((r.json() or {}).get("data") or {}).get("wbi_img") or {}
+        j = r.json() or {}
+        d = j.get("data") or {}
+        self.is_login = bool(d.get("isLogin"))
+        wbi_img = d.get("wbi_img") or {}
         img_url = str(wbi_img.get("img_url") or "")
         sub_url = str(wbi_img.get("sub_url") or "")
         self.img_key = img_url.rsplit("/", 1)[-1].split(".")[0] if img_url else ""
@@ -284,33 +315,45 @@ class BiliClient:
         signed = {k: str(v) for k, v in params.items()}
         signed["wts"] = str(int(time.time()))
         signed = dict(sorted(signed.items()))
-        cleaned = {
-            k: "".join(ch for ch in v if ch not in "!'()*")
-            for k, v in signed.items()
-        }
+        cleaned = {k: "".join(ch for ch in v if ch not in "!'()*") for k, v in signed.items()}
         query = urlencode(cleaned)
         signed["w_rid"] = hashlib.md5((query + mixin_key).encode("utf-8")).hexdigest()
         return signed
 
     async def search_type(self, keyword: str, search_type: str, page: int = 1, order: str = "totalrank") -> list[dict[str, Any]]:
-        params = self.sign_wbi({
-            "search_type": search_type,
-            "keyword": keyword,
-            "page": page,
-            "order": order,
-        })
-        r = await self.client.get("https://api.bilibili.com/x/web-interface/wbi/search/type", params=params)
-        if r.status_code == 200:
-            payload = r.json()
-            if payload.get("code") == 0:
-                res = (payload.get("data") or {}).get("result") or []
-                if res:
-                    return res
-        # Fallback to classic search endpoint (more permissive for anonymous video/article search)
+        for attempt in range(3):
+            params = self.sign_wbi({
+                "search_type": search_type,
+                "keyword": keyword,
+                "page": page,
+                "order": order,
+            })
+            r = await self.client.get("https://api.bilibili.com/x/web-interface/wbi/search/type", params=params)
+            if r.status_code in (412, 429):
+                wait = 20 * (attempt + 1)
+                print(f"  [BACKOFF] search HTTP {r.status_code} ({keyword} p{page}), sleep {wait}s", flush=True)
+                await asyncio.sleep(wait)
+                continue
+            if r.status_code == 200:
+                payload = r.json()
+                code = payload.get("code")
+                if code == 0:
+                    res = (payload.get("data") or {}).get("result") or []
+                    if res:
+                        return res
+                    break
+                if code in (-352, -412):
+                    wait = 25 * (attempt + 1)
+                    print(f"  [BACKOFF] search API code={code} ({keyword} p{page}), sleep {wait}s", flush=True)
+                    await asyncio.sleep(wait)
+                    continue
+        # Fallback classic search endpoint
         r2 = await self.client.get(
             "https://api.bilibili.com/x/web-interface/search/type",
             params={"search_type": search_type, "keyword": keyword, "page": page},
         )
+        if r2.status_code in (412, 429):
+            raise RuntimeError(f"HTTP {r2.status_code}")
         if r2.status_code != 200:
             raise RuntimeError(f"HTTP {r2.status_code}")
         payload2 = r2.json()
@@ -318,24 +361,27 @@ class BiliClient:
             raise RuntimeError(f"API code={payload2.get('code')} msg={payload2.get('message')}")
         return (payload2.get("data") or {}).get("result") or []
 
-    async def fetch_article_text(self, cv_id: int) -> tuple[str, dict[str, Any]]:
+    async def fetch_article_text(self, cv_id: int) -> tuple[str, dict[str, Any], int]:
+        """Return (text, meta, http_status)."""
         url = f"https://www.bilibili.com/read/cv{cv_id}/"
         for attempt in range(3):
             try:
                 r = await self.client.get(url, headers={**self.headers, "Accept": "text/html,application/xhtml+xml"})
                 if r.status_code in (412, 429):
-                    await asyncio.sleep(5 * (attempt + 1))
+                    wait = 20 * (attempt + 1)
+                    print(f"  [BACKOFF] cv{cv_id} HTTP {r.status_code}, sleep {wait}s", flush=True)
+                    await asyncio.sleep(wait)
                     continue
                 if r.status_code != 200:
-                    return "", {}
+                    return "", {}, r.status_code
                 m = _INITIAL_STATE_RE.search(r.text)
                 if not m:
-                    return "", {}
+                    return "", {}, 200
                 state = json.loads(m.group(1))
                 if isinstance(state.get("detail"), dict):
                     txt, meta = extract_opus_text(state["detail"])
                     if txt:
-                        return txt, meta
+                        return txt, meta, 200
                 read_info = state.get("readInfo")
                 if isinstance(read_info, dict) and read_info.get("content"):
                     txt = strip_to_plain_text(str(read_info["content"]))
@@ -343,11 +389,11 @@ class BiliClient:
                         "title": str(read_info.get("title") or ""),
                         "author": str((read_info.get("author") or {}).get("name") or ""),
                     }
-                    return txt, meta
-                return "", {}
+                    return txt, meta, 200
+                return "", {}, 200
             except Exception:
-                await asyncio.sleep(2 * (attempt + 1))
-        return "", {}
+                await asyncio.sleep(3 * (attempt + 1))
+        return "", {}, 412
 
     async def fetch_video_bundle(self, bvid: str) -> dict[str, Any] | None:
         r = await self.client.get("https://api.bilibili.com/x/web-interface/view", params={"bvid": bvid})
@@ -371,21 +417,13 @@ class BiliClient:
         likes = int(stat.get("like") or 0)
         duration = int(v.get("duration") or 0)
 
-        # Fetch CC / AI subtitles (requires SESSDATA for AI subtitles)
         subtitle_text = ""
         try:
             sp = self.sign_wbi({"aid": aid, "cid": cid})
             pr = await self.client.get("https://api.bilibili.com/x/player/wbi/v2", params=sp)
             if pr.status_code == 200:
                 sub_list = (((pr.json() or {}).get("data") or {}).get("subtitle") or {}).get("subtitles") or []
-                chosen = None
-                for sub in sub_list:
-                    lan = str(sub.get("lan") or "")
-                    if lan.startswith("zh") or "zh" in lan:
-                        chosen = sub
-                        break
-                if chosen is None and sub_list:
-                    chosen = sub_list[0]
+                chosen = next((s for s in sub_list if "zh" in str(s.get("lan") or "")), None) or (sub_list[0] if sub_list else None)
                 if chosen and chosen.get("subtitle_url"):
                     sub_url = str(chosen["subtitle_url"])
                     if sub_url.startswith("//"):
@@ -398,7 +436,6 @@ class BiliClient:
         except Exception:
             pass
 
-        # Fetch top high-value comments (railfan explanations, corrections, pinned notes)
         top_comments: list[str] = []
         try:
             cr = await self.client.get(
@@ -458,7 +495,6 @@ class BiliClient:
 
 
 def _join_subtitle_lines(lines: list[str]) -> str:
-    """Merge short Bilibili subtitle cues into readable paragraphs."""
     if not lines:
         return ""
     buf: list[str] = []
@@ -482,57 +518,13 @@ def _join_subtitle_lines(lines: list[str]) -> str:
     return "\n".join(buf)
 
 
-def load_existing_state(jsonl_path: Path) -> tuple[set[str], set[str]]:
-    seen_ids: set[str] = set()
-    seen_hashes: set[str] = set()
-    if not jsonl_path.exists():
-        return seen_ids, seen_hashes
-    with jsonl_path.open("r", encoding="utf-8") as f:
-        for line in f:
-            line = line.strip()
-            if not line:
-                continue
-            try:
-                obj = json.loads(line)
-                if obj.get("doc_id"):
-                    seen_ids.add(str(obj["doc_id"]))
-                if obj.get("text_sha256"):
-                    seen_hashes.add(str(obj["text_sha256"]))
-            except Exception:
-                continue
-    return seen_ids, seen_hashes
-
-
-def _upload_file_oss(local_file: Path, oss_uri: str, oss_endpoint: str, ram_role: str = "") -> bool:
-    if ram_role:
-        try:
-            import oss2
-            from oss2.credentials import EnvironmentVariableCredentialsProvider  # noqa: F401
-            # Fetch STS credentials from Aliyun ECS Instance Metadata Service
-            meta_url = f"http://100.100.100.200/latest/meta-data/ram/security-credentials/{ram_role}"
-            creds = httpx.get(meta_url, timeout=5.0).json()
-            auth = oss2.StsAuth(creds["AccessKeyId"], creds["AccessKeySecret"], creds["SecurityToken"])
-            without_scheme = oss_uri.replace("oss://", "", 1)
-            bucket_name, key = without_scheme.split("/", 1)
-            bucket = oss2.Bucket(auth, oss_endpoint, bucket_name)
-            bucket.put_object_from_file(key, str(local_file))
-            return True
-        except Exception as exc:
-            print(f"[WARN] oss2 STS upload failed for {local_file.name}: {exc}", file=sys.stderr, flush=True)
-            return False
-
-    cmd = [
-        "aliyun", "oss", "cp", str(local_file), oss_uri,
-        "--endpoint", oss_endpoint, "-f",
-    ]
-    res = subprocess.run(cmd, capture_output=True, text=True)
-    if res.returncode != 0:
-        print(f"[WARN] OSS CLI upload failed for {local_file.name}: {res.stderr.strip()}", file=sys.stderr, flush=True)
-        return False
-    return True
-
-
-def sync_to_oss(out_dir: Path, oss_prefix: str, oss_endpoint: str, ram_role: str = "") -> None:
+def sync_to_oss(
+    out_dir: Path,
+    oss_prefix: str,
+    oss_endpoint: str,
+    stats: dict[str, int],
+    is_login: bool,
+) -> None:
     if not oss_prefix:
         return
     jsonl_path = out_dir / "corpus.jsonl"
@@ -541,11 +533,10 @@ def sync_to_oss(out_dir: Path, oss_prefix: str, oss_endpoint: str, ram_role: str
     gz_path = out_dir / "corpus.jsonl.gz"
     manifest_path = out_dir / "manifest.json"
 
-    docs = 0
-    total_chars = 0
-    total_tokens = 0
+    docs = total_chars = total_tokens = 0
     by_source: dict[str, int] = {}
     by_category: dict[str, int] = {}
+    with_subtitles = 0
     with jsonl_path.open("r", encoding="utf-8") as src, gzip.open(gz_path, "wt", encoding="utf-8") as dst:
         for line in src:
             line = line.strip()
@@ -561,6 +552,8 @@ def sync_to_oss(out_dir: Path, oss_prefix: str, oss_endpoint: str, ram_role: str
                 c = str(obj.get("category") or "unknown")
                 by_source[s] = by_source.get(s, 0) + 1
                 by_category[c] = by_category.get(c, 0) + 1
+                if obj.get("has_subtitle"):
+                    with_subtitles += 1
             except Exception:
                 continue
 
@@ -569,19 +562,28 @@ def sync_to_oss(out_dir: Path, oss_prefix: str, oss_endpoint: str, ram_role: str
         "docs": docs,
         "total_chars": total_chars,
         "est_tokens": total_tokens,
+        "with_subtitles": with_subtitles,
+        "bili_login_active": is_login,
         "by_source": by_source,
         "by_category": by_category,
+        "dedup_stats": stats,
         "oss_prefix": oss_prefix,
     }
     manifest_path.write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
     prefix = oss_prefix.rstrip("/")
     for local_file, remote_name in [(gz_path, "corpus.jsonl.gz"), (manifest_path, "manifest.json")]:
-        ok = _upload_file_oss(local_file, f"{prefix}/{remote_name}", oss_endpoint, ram_role=ram_role)
-        if ok:
+        cmd = [
+            "aliyun", "oss", "cp", str(local_file), f"{prefix}/{remote_name}",
+            "--endpoint", oss_endpoint, "-f",
+        ]
+        res = subprocess.run(cmd, capture_output=True, text=True)
+        if res.returncode != 0:
+            print(f"[WARN] OSS upload failed for {remote_name}: {res.stderr.strip()}", file=sys.stderr, flush=True)
+        else:
             print(
                 f"[OSS] Synced {remote_name} -> {prefix}/{remote_name} "
-                f"(docs={docs}, chars={total_chars:,}, est_tokens={total_tokens:,})",
+                f"(docs={docs}, chars={total_chars:,}, est_tokens={total_tokens:,}, dups={stats.get('dup_total', 0)})",
                 flush=True,
             )
 
@@ -591,244 +593,265 @@ async def run_crawl(args: argparse.Namespace) -> None:
     out_dir.mkdir(parents=True, exist_ok=True)
     jsonl_path = out_dir / "corpus.jsonl"
 
-    sessdata = os.environ.get("BILI_SESSDATA", "").strip()
-    bili_jct = os.environ.get("BILI_BILI_JCT", "").strip()
-    buvid3 = os.environ.get("BILI_BUVID3", "").strip()
-    if not sessdata:
-        print("[WARN] BILI_SESSDATA 未设置：专栏正文和视频 AI 字幕可能受限。", file=sys.stderr, flush=True)
+    dedup = DedupIndex(max_hamming=args.max_hamming, dedup_titles=False)
+    for seed_raw in args.seed_files:
+        sp = Path(seed_raw)
+        if sp.exists():
+            n = dedup.seed_file(sp)
+            print(f"[DEDUP] Seeded {n:,} docs from {sp}", flush=True)
+    if jsonl_path.exists():
+        n = dedup.seed_file(jsonl_path)
+        print(f"[DEDUP] Resumed {n:,} existing docs from {jsonl_path}", flush=True)
 
-    seen_ids, seen_hashes = load_existing_state(jsonl_path)
+    sd, jct, b3 = load_cookie_values(args.cookie_file)
+    bili = BiliClient(sessdata=sd, bili_jct=jct, buvid3=b3)
+    await bili.init_session()
+
     queries = list(MASS_QUERY_BANK)
     if args.categories:
         allowed = {c.strip() for c in args.categories.split(",") if c.strip()}
         queries = [(cat, q) for cat, q in queries if cat in allowed]
+    if args.shuffle:
+        random.shuffle(queries)
     if args.max_queries > 0:
         queries = queries[: args.max_queries]
+    modes = {m.strip() for m in args.modes.split(",") if m.strip()}
 
     print(
-        f"[INFO] Start mass-route Bilibili crawl | dir={out_dir} | existing={len(seen_ids)} docs | "
-        f"queries={len(queries)} | modes={args.modes} | has_cookie={bool(sessdata)}",
+        f"[INFO] Start interleaved Bilibili crawl | queries={len(queries)} | modes={sorted(modes)} | "
+        f"cookie_provided={bool(sd)} | is_login={bili.is_login} | seeded={dedup.seeded_count}",
         flush=True,
     )
 
-    modes = {m.strip() for m in args.modes.split(",") if m.strip()}
-    bili = BiliClient(sessdata=sessdata, bili_jct=bili_jct, buvid3=buvid3)
-    await bili.init_session()
-
+    stats: dict[str, int] = {
+        "dup_total": 0,
+        "dup_doc_id": 0,
+        "dup_exact_raw": 0,
+        "dup_exact_norm": 0,
+        "dup_near_simhash": 0,
+        "skipped_short": 0,
+        "rate_limited": 0,
+    }
     new_docs = 0
-    article_queue: dict[int, tuple[str, str, dict[str, Any]]] = {}
-    video_queue: dict[str, tuple[str, str, dict[str, Any]]] = {}
+    seen_candidates: set[str] = set()
+    consec_412 = 0
+    aborted_412 = False
 
     try:
-        # Phase 1: Discovery
-        for cat, q in queries:
-            if "article" in modes:
-                for page in range(1, args.article_pages + 1):
-                    try:
-                        rows = await bili.search_type(q, "article", page=page)
-                    except Exception as exc:
-                        print(f"[WARN] Article search failed ({q} p{page}): {exc}", file=sys.stderr, flush=True)
-                        await asyncio.sleep(args.delay * 2)
-                        break
-                    if not rows:
-                        break
-                    added = 0
-                    for r in rows:
-                        try:
-                            cv_id = int(r["id"])
-                        except Exception:
-                            continue
-                        doc_id = make_doc_id(f"bilibili:article:cv{cv_id}")
-                        if doc_id in seen_ids or cv_id in article_queue:
-                            continue
-                        pub_ts = int(r.get("pub_time") or 0)
-                        pub_year = datetime.fromtimestamp(pub_ts, tz=timezone.utc).year if pub_ts else 0
-                        if args.min_year and pub_year and pub_year < args.min_year:
-                            continue
-                        article_queue[cv_id] = (cat, q, r)
-                        added += 1
-                    print(f"  [DISC-ART] {q} p{page}: {len(rows)} hits, +{added} queued (total={len(article_queue)})", flush=True)
-                    await asyncio.sleep(args.delay + random.uniform(0.2, 0.6))
-
-            if "video" in modes:
-                for page in range(1, args.video_pages + 1):
-                    try:
-                        rows = await bili.search_type(q, "video", page=page)
-                    except Exception as exc:
-                        print(f"[WARN] Video search failed ({q} p{page}): {exc}", file=sys.stderr, flush=True)
-                        await asyncio.sleep(args.delay * 2)
-                        break
-                    if not rows:
-                        break
-                    added = 0
-                    for r in rows:
-                        bvid = str(r.get("bvid") or "").strip()
-                        if not bvid:
-                            continue
-                        doc_id = make_doc_id(f"bilibili:video:{bvid}")
-                        if doc_id in seen_ids or bvid in video_queue:
-                            continue
-                        pub_ts = int(r.get("pubdate") or 0)
-                        pub_year = datetime.fromtimestamp(pub_ts, tz=timezone.utc).year if pub_ts else 0
-                        if args.min_year and pub_year and pub_year < args.min_year:
-                            continue
-                        play = int(r.get("play") or 0) if str(r.get("play") or "").isdigit() else 0
-                        if play < args.min_video_views:
-                            continue
-                        video_queue[bvid] = (cat, q, r)
-                        added += 1
-                    print(f"  [DISC-VID] {q} p{page}: {len(rows)} hits, +{added} queued (total={len(video_queue)})", flush=True)
-                    await asyncio.sleep(args.delay + random.uniform(0.2, 0.6))
-
-        print(f"[INFO] Discovery done: {len(article_queue)} articles, {len(video_queue)} videos.", flush=True)
-
-        # Phase 2A: Fetch Articles
-        art_items = list(article_queue.items())
-        if args.max_articles > 0:
-            art_items = art_items[: args.max_articles]
-
-        consec_err = 0
         with jsonl_path.open("a", encoding="utf-8") as out_f:
-            for idx, (cv_id, (cat, q, meta_row)) in enumerate(art_items, start=1):
-                txt, info = await bili.fetch_article_text(cv_id)
-                if not txt or len(txt) < args.min_chars:
-                    consec_err += 1
-                    if consec_err >= args.max_consecutive_errors:
-                        print(f"[WARN] Article fetch hit {consec_err} consecutive empties, moving on.", file=sys.stderr, flush=True)
-                        break
-                    await asyncio.sleep(args.delay * 2)
-                    continue
-                consec_err = 0
-                h = text_sha256(txt)
-                if h in seen_hashes:
-                    continue
-                seen_hashes.add(h)
+            for qi, (cat, q) in enumerate(queries, start=1):
+                if aborted_412:
+                    break
 
-                title = strip_to_plain_text(str(info.get("title") or meta_row.get("title") or ""))
-                author = str(info.get("author") or meta_row.get("author") or "")
-                pub_ts = int(info.get("pub_ts") or meta_row.get("pub_time") or 0)
-                doc_id = make_doc_id(f"bilibili:article:cv{cv_id}")
-                rec = {
-                    "doc_id": doc_id,
-                    "raw_id": f"cv{cv_id}",
-                    "title": title,
-                    "source": "bilibili_article",
-                    "url": f"https://www.bilibili.com/read/cv{cv_id}",
-                    "group": "railfan_article",
-                    "category": cat,
-                    "query": q,
-                    "author": author,
-                    "pub_time": datetime.fromtimestamp(pub_ts, tz=timezone.utc).strftime("%Y-%m-%d") if pub_ts else "",
-                    "views": int(meta_row.get("view") or 0),
-                    "likes": int(meta_row.get("like") or 0),
-                    "lang": "zh",
-                    "chars": len(txt),
-                    "tokens": estimate_tokens(txt),
-                    "text_sha256": h,
-                    "timestamp": datetime.now(timezone.utc).isoformat(timespec="seconds"),
-                    "text": txt,
-                }
-                out_f.write(json.dumps(rec, ensure_ascii=False) + "\n")
-                out_f.flush()
-                seen_ids.add(doc_id)
-                new_docs += 1
-                if new_docs % args.sync_every == 0:
-                    sync_to_oss(out_dir, args.oss_prefix, args.oss_endpoint, ram_role=args.ecs_ram_role)
-                if idx % 15 == 0 or idx == len(art_items):
-                    print(f"  [ART] {idx}/{len(art_items)} | new_total={new_docs} | last=cv{cv_id} ({len(txt)} chars)", flush=True)
-                await asyncio.sleep(args.delay + random.uniform(0.3, 0.7))
+                # Interleaved Article search -> fetch immediately
+                if "article" in modes:
+                    for page in range(1, args.article_pages + 1):
+                        if aborted_412:
+                            break
+                        try:
+                            rows = await bili.search_type(q, "article", page=page)
+                        except Exception as exc:
+                            print(f"[WARN] Article search failed ({q} p{page}): {exc}", file=sys.stderr, flush=True)
+                            if "412" in str(exc) or "429" in str(exc):
+                                stats["rate_limited"] += 1
+                                await asyncio.sleep(45)
+                            break
+                        if not rows:
+                            break
+                        print(f"[Q {qi}/{len(queries)}] ART '{q}' p{page}: {len(rows)} hits", flush=True)
+                        for r in rows:
+                            try:
+                                cv_id = int(r["id"])
+                            except Exception:
+                                continue
+                            ckey = f"cv{cv_id}"
+                            if ckey in seen_candidates:
+                                continue
+                            seen_candidates.add(ckey)
+                            doc_id = make_doc_id(f"bilibili:article:{ckey}")
+                            if doc_id in dedup.doc_ids:
+                                stats["dup_total"] += 1
+                                stats["dup_doc_id"] += 1
+                                continue
+                            pub_ts = int(r.get("pub_time") or 0)
+                            pub_year = datetime.fromtimestamp(pub_ts, tz=timezone.utc).year if pub_ts else 0
+                            if args.min_year and pub_year and pub_year < args.min_year:
+                                continue
 
-            # Phase 2B: Fetch Videos (Subtitles + Top Comments + Desc)
-            vid_items = list(video_queue.items())
-            if args.max_videos > 0:
-                vid_items = vid_items[: args.max_videos]
+                            txt, info, status = await bili.fetch_article_text(cv_id)
+                            if status in (412, 429):
+                                stats["rate_limited"] += 1
+                                consec_412 += 1
+                                if consec_412 >= args.max_consecutive_errors:
+                                    print(f"[STOP] 连续 {consec_412} 次触发 412，安全保存并中止专栏通道。", file=sys.stderr, flush=True)
+                                    aborted_412 = True
+                                    break
+                                continue
+                            if not txt or len(txt) < args.min_chars:
+                                stats["skipped_short"] += 1
+                                consec_412 = 0
+                                await asyncio.sleep(args.delay * 0.6)
+                                continue
+                            consec_412 = 0
 
-            consec_err = 0
-            for idx, (bvid, (cat, q, meta_row)) in enumerate(vid_items, start=1):
-                bundle = await bili.fetch_video_bundle(bvid)
-                if not bundle:
-                    consec_err += 1
-                    if consec_err >= args.max_consecutive_errors:
-                        print(f"[WARN] Video fetch hit {consec_err} consecutive failures, stopping.", file=sys.stderr, flush=True)
-                        break
-                    await asyncio.sleep(args.delay * 2)
-                    continue
-                consec_err = 0
-                txt = bundle["text"]
-                # Keep videos that have subtitle OR rich comments/description
-                if len(txt) < args.min_video_chars or (not bundle["has_subtitle"] and bundle["top_comments_count"] < 2):
-                    await asyncio.sleep(args.delay * 0.6)
-                    continue
-                h = text_sha256(txt)
-                if h in seen_hashes:
-                    continue
-                seen_hashes.add(h)
+                            reason, fp, rh, nh = dedup.check_and_add(doc_id=doc_id, text=txt)
+                            if reason is not None:
+                                stats["dup_total"] += 1
+                                stats[f"dup_{reason}"] = stats.get(f"dup_{reason}", 0) + 1
+                                continue
 
-                doc_id = make_doc_id(f"bilibili:video:{bvid}")
-                rec = {
-                    "doc_id": doc_id,
-                    "raw_id": bvid,
-                    "title": bundle["title"],
-                    "source": "bilibili_video",
-                    "url": f"https://www.bilibili.com/video/{bvid}",
-                    "group": "railfan_video",
-                    "category": cat,
-                    "query": q,
-                    "author": bundle["author"],
-                    "pub_time": bundle["pub_time"],
-                    "views": bundle["views"],
-                    "likes": bundle["likes"],
-                    "duration_sec": bundle["duration_sec"],
-                    "has_subtitle": bundle["has_subtitle"],
-                    "subtitle_chars": bundle["subtitle_chars"],
-                    "top_comments_count": bundle["top_comments_count"],
-                    "lang": "zh",
-                    "chars": len(txt),
-                    "tokens": estimate_tokens(txt),
-                    "text_sha256": h,
-                    "timestamp": datetime.now(timezone.utc).isoformat(timespec="seconds"),
-                    "text": txt,
-                }
-                out_f.write(json.dumps(rec, ensure_ascii=False) + "\n")
-                out_f.flush()
-                seen_ids.add(doc_id)
-                new_docs += 1
-                if new_docs % args.sync_every == 0:
-                    sync_to_oss(out_dir, args.oss_prefix, args.oss_endpoint, ram_role=args.ecs_ram_role)
-                if idx % 15 == 0 or idx == len(vid_items):
-                    print(
-                        f"  [VID] {idx}/{len(vid_items)} | new_total={new_docs} | last={bvid} "
-                        f"(sub={bundle['subtitle_chars']}c, cmts={bundle['top_comments_count']})",
-                        flush=True,
-                    )
-                await asyncio.sleep(args.delay + random.uniform(0.3, 0.7))
+                            title = strip_to_plain_text(str(info.get("title") or r.get("title") or ""))
+                            author = str(info.get("author") or r.get("author") or "")
+                            eff_ts = int(info.get("pub_ts") or pub_ts or 0)
+                            rec = {
+                                "doc_id": doc_id,
+                                "raw_id": ckey,
+                                "title": title,
+                                "source": "bilibili_article",
+                                "url": f"https://www.bilibili.com/read/{ckey}",
+                                "group": "railfan_article",
+                                "category": cat,
+                                "query": q,
+                                "author": author,
+                                "pub_time": datetime.fromtimestamp(eff_ts, tz=timezone.utc).strftime("%Y-%m-%d") if eff_ts else "",
+                                "views": int(r.get("view") or 0),
+                                "likes": int(r.get("like") or 0),
+                                "lang": "zh",
+                                "chars": len(txt),
+                                "tokens": estimate_tokens(txt),
+                                "text_sha256": rh,
+                                "norm_sha256": nh,
+                                "simhash64": f"{fp:016x}",
+                                "timestamp": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+                                "text": txt,
+                            }
+                            out_f.write(json.dumps(rec, ensure_ascii=False) + "\n")
+                            out_f.flush()
+                            new_docs += 1
+                            if new_docs % args.sync_every == 0:
+                                sync_to_oss(out_dir, args.oss_prefix, args.oss_endpoint, stats, bili.is_login)
+                            await asyncio.sleep(args.delay + random.uniform(0.3, 0.9))
+
+                            if args.max_docs > 0 and new_docs >= args.max_docs:
+                                aborted_412 = True
+                                break
+                        await asyncio.sleep(args.delay * 1.4 + random.uniform(0.3, 0.8))
+
+                # Interleaved Video search -> fetch immediately
+                if "video" in modes and not aborted_412:
+                    for page in range(1, args.video_pages + 1):
+                        if aborted_412:
+                            break
+                        try:
+                            rows = await bili.search_type(q, "video", page=page)
+                        except Exception as exc:
+                            print(f"[WARN] Video search failed ({q} p{page}): {exc}", file=sys.stderr, flush=True)
+                            await asyncio.sleep(args.delay * 3)
+                            break
+                        if not rows:
+                            break
+                        print(f"[Q {qi}/{len(queries)}] VID '{q}' p{page}: {len(rows)} hits", flush=True)
+                        for r in rows:
+                            bvid = str(r.get("bvid") or "").strip()
+                            if not bvid or bvid in seen_candidates:
+                                continue
+                            seen_candidates.add(bvid)
+                            doc_id = make_doc_id(f"bilibili:video:{bvid}")
+                            if doc_id in dedup.doc_ids:
+                                stats["dup_total"] += 1
+                                stats["dup_doc_id"] += 1
+                                continue
+                            pub_ts = int(r.get("pubdate") or 0)
+                            pub_year = datetime.fromtimestamp(pub_ts, tz=timezone.utc).year if pub_ts else 0
+                            if args.min_year and pub_year and pub_year < args.min_year:
+                                continue
+                            play_raw = str(r.get("play") or "0")
+                            play = int(play_raw) if play_raw.isdigit() else 0
+                            if play < args.min_video_views:
+                                continue
+
+                            bundle = await bili.fetch_video_bundle(bvid)
+                            if not bundle:
+                                await asyncio.sleep(args.delay * 0.8)
+                                continue
+                            txt = bundle["text"]
+                            if len(txt) < args.min_video_chars or (not bundle["has_subtitle"] and bundle["top_comments_count"] < 2):
+                                stats["skipped_short"] += 1
+                                await asyncio.sleep(args.delay * 0.6)
+                                continue
+
+                            reason, fp, rh, nh = dedup.check_and_add(doc_id=doc_id, text=txt)
+                            if reason is not None:
+                                stats["dup_total"] += 1
+                                stats[f"dup_{reason}"] = stats.get(f"dup_{reason}", 0) + 1
+                                continue
+
+                            rec = {
+                                "doc_id": doc_id,
+                                "raw_id": bvid,
+                                "title": bundle["title"],
+                                "source": "bilibili_video",
+                                "url": f"https://www.bilibili.com/video/{bvid}",
+                                "group": "railfan_video",
+                                "category": cat,
+                                "query": q,
+                                "author": bundle["author"],
+                                "pub_time": bundle["pub_time"],
+                                "views": bundle["views"],
+                                "likes": bundle["likes"],
+                                "duration_sec": bundle["duration_sec"],
+                                "has_subtitle": bundle["has_subtitle"],
+                                "subtitle_chars": bundle["subtitle_chars"],
+                                "top_comments_count": bundle["top_comments_count"],
+                                "lang": "zh",
+                                "chars": len(txt),
+                                "tokens": estimate_tokens(txt),
+                                "text_sha256": rh,
+                                "norm_sha256": nh,
+                                "simhash64": f"{fp:016x}",
+                                "timestamp": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+                                "text": txt,
+                            }
+                            out_f.write(json.dumps(rec, ensure_ascii=False) + "\n")
+                            out_f.flush()
+                            new_docs += 1
+                            if new_docs % args.sync_every == 0:
+                                sync_to_oss(out_dir, args.oss_prefix, args.oss_endpoint, stats, bili.is_login)
+                            await asyncio.sleep(args.delay + random.uniform(0.3, 0.9))
+
+                            if args.max_docs > 0 and new_docs >= args.max_docs:
+                                aborted_412 = True
+                                break
+                        await asyncio.sleep(args.delay * 1.4 + random.uniform(0.3, 0.8))
     finally:
         await bili.aclose()
 
-    sync_to_oss(out_dir, args.oss_prefix, args.oss_endpoint, ram_role=args.ecs_ram_role)
-    print(f"[DONE] Mass-route crawl finished: +{new_docs} new docs (total={len(seen_ids)}).", flush=True)
+    sync_to_oss(out_dir, args.oss_prefix, args.oss_endpoint, stats, bili.is_login)
+    print(f"[DONE] Bilibili crawl finished: +{new_docs} new docs | stats={json.dumps(stats)}", flush=True)
 
 
 def main() -> None:
     p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument("--output-dir", default="/tmp/railfanlm_mass", help="Local working directory for corpus.jsonl & gz")
-    p.add_argument("--modes", default="article,video", help="Comma-separated modes: article,video")
-    p.add_argument("--categories", default="", help="Optional filter on MASS_QUERY_BANK categories")
-    p.add_argument("--max-queries", type=int, default=0, help="Limit number of queries (0 = all 80+ queries)")
-    p.add_argument("--article-pages", type=int, default=2, help="Search pages per query for articles")
-    p.add_argument("--video-pages", type=int, default=2, help="Search pages per query for videos")
-    p.add_argument("--max-articles", type=int, default=0, help="Max articles to fetch (0 = unlimited)")
-    p.add_argument("--max-videos", type=int, default=0, help="Max videos to fetch (0 = unlimited)")
-    p.add_argument("--min-year", type=int, default=2021, help="Skip items older than year")
-    p.add_argument("--min-chars", type=int, default=150, help="Min chars for an article")
-    p.add_argument("--min-video-chars", type=int, default=220, help="Min chars for a video knowledge bundle")
-    p.add_argument("--min-video-views", type=int, default=2000, help="Min video view count")
-    p.add_argument("--delay", type=float, default=1.8, help="Base delay seconds between requests")
-    p.add_argument("--max-consecutive-errors", type=int, default=8, help="Stop channel after N consecutive failures")
-    p.add_argument("--sync-every", type=int, default=40, help="Upload gzipped corpus + manifest to OSS every N new docs")
-    p.add_argument("--oss-prefix", default="", help="OSS target prefix, e.g. oss://railfanlm-cn-bff9235a9b/mass/bili_v1")
-    p.add_argument("--oss-endpoint", default="https://oss-cn-hangzhou.aliyuncs.com", help="OSS endpoint URL")
-    p.add_argument("--ecs-ram-role", default="", help="Optional Aliyun ECS RAM role name for keyless STS OSS uploads")
+    p.add_argument("--output-dir", default="/tmp/railfanlm_bili")
+    p.add_argument("--modes", default="article,video")
+    p.add_argument("--categories", default="")
+    p.add_argument("--max-queries", type=int, default=0)
+    p.add_argument("--shuffle", action="store_true")
+    p.add_argument("--article-pages", type=int, default=3)
+    p.add_argument("--video-pages", type=int, default=2)
+    p.add_argument("--max-docs", type=int, default=0)
+    p.add_argument("--min-year", type=int, default=2021)
+    p.add_argument("--min-chars", type=int, default=150)
+    p.add_argument("--min-video-chars", type=int, default=220)
+    p.add_argument("--min-video-views", type=int, default=2000)
+    p.add_argument("--delay", type=float, default=2.2)
+    p.add_argument("--max-consecutive-errors", type=int, default=6)
+    p.add_argument("--max-hamming", type=int, default=3)
+    p.add_argument("--sync-every", type=int, default=20)
+    p.add_argument("--seed-files", nargs="*", default=[])
+    p.add_argument("--cookie-file", default="")
+    p.add_argument("--oss-prefix", default="")
+    p.add_argument("--oss-endpoint", default="https://oss-cn-hangzhou-internal.aliyuncs.com")
     args = p.parse_args()
     asyncio.run(run_crawl(args))
 
