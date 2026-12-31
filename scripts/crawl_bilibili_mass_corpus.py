@@ -607,6 +607,14 @@ async def run_crawl(args: argparse.Namespace) -> None:
     bili = BiliClient(sessdata=sd, bili_jct=jct, buvid3=b3)
     await bili.init_session()
 
+    if (args.require_login or (sd and not args.allow_anonymous)) and not bili.is_login:
+        await bili.aclose()
+        raise SystemExit(
+            "[ERROR] Bilibili login check failed (`isLogin=False`, code -101). "
+            "Blocked instead of silently degrading to anonymous crawling. "
+            "Provide a valid SESSDATA (or pass --allow-anonymous explicitly)."
+        )
+
     queries = list(MASS_QUERY_BANK)
     if args.categories:
         allowed = {c.strip() for c in args.categories.split(",") if c.strip()}
@@ -850,6 +858,8 @@ def main() -> None:
     p.add_argument("--sync-every", type=int, default=20)
     p.add_argument("--seed-files", nargs="*", default=[])
     p.add_argument("--cookie-file", default="")
+    p.add_argument("--require-login", action="store_true", help="Exit immediately if Bilibili nav isLogin is False")
+    p.add_argument("--allow-anonymous", action="store_true", help="Explicitly allow unauthenticated crawling even if a cookie was supplied")
     p.add_argument("--oss-prefix", default="")
     p.add_argument("--oss-endpoint", default="https://oss-cn-hangzhou-internal.aliyuncs.com")
     args = p.parse_args()
